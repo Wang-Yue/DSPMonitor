@@ -3,12 +3,12 @@
 // allocation-free in steady state.
 //
 // The `< 10` bound is enforced only in release builds. In debug, Swift
-// doesn't inline `@inlinable` Array helpers (notably
-// `Array.withUnsafeBufferPointer`), so closure-context heap boxes plus
-// extra ARC traffic on captured Array storage refs produce thousands of
-// allocations per call that disappear entirely under `-c release`. The
-// debug path still prints the count so a curious reader sees it; only
-// release fails on regression.
+// doesn't inline generic and `@inlinable` helpers, so closure contexts and
+// extra ARC traffic produce allocations that disappear under `-c release`.
+// The debug path still prints the count; only release fails on regression.
+//
+// The logger is deliberately not covered: it formats on the calling thread
+// and is never used on an IO thread.
 
 import Darwin
 import Foundation
@@ -20,6 +20,7 @@ import Testing
 @testable import DSPFilters
 @testable import DSPLogging
 @testable import DSPMixer
+@testable import DSPPipeline
 
 // MARK: - Allocation counter
 //
@@ -127,15 +128,14 @@ private enum AllocationCounter {
   @Test func Biquad_AllocationFree() {
     // Lowpass-ish coefficients. The hot path is the same regardless of
     // values; we just need a stable, non-zero filter so the inner loop
-    // exercises the FMAs.
+    // exercises the multiply-adds.
     let coeffs = BiquadCoefficients(b0: 0.25, b1: 0.5, b2: 0.25, a1: -0.5, a2: 0.1)
-    let filter = BiquadFilter(coefficients: coeffs)
-    let buffer = AudioBuffers(channels: 1, capacity: 1024)
-    let wave = buffer[0]
-    fillSine(wave, frames: 1024, freqHz: 1000, sampleRate: 44100)
+    var filter = BiquadFilter(coefficients: coeffs)
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
 
     assertAllocationFree(label: "Biquad") { _ in
-      filter.process(waveform: wave)
+      var span = wave.mutableSpan
+      filter.process(&span)
     }
   }
 
@@ -143,27 +143,25 @@ private enum AllocationCounter {
     var fp = GainParameters()
     fp.gain = -6.0
     fp.scale = .dB
-    let filter = GainFilter(parameters: fp)
-    let buffer = AudioBuffers(channels: 1, capacity: 1024)
-    let wave = buffer[0]
-    fillSine(wave, frames: 1024, freqHz: 1000, sampleRate: 44100)
+    var filter = GainFilter(parameters: fp)
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
 
     assertAllocationFree(label: "Gain") { _ in
-      filter.process(waveform: wave)
+      var span = wave.mutableSpan
+      filter.process(&span)
     }
   }
 
   @Test func Volume_AllocationFree() {
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let params = ProcessingParameters()
     params.targetVolume = -6.0
     params.isMuted = false
-    let filter = VolumeFilter(processingParameters: params)
-    let buffer = AudioBuffers(channels: 1, capacity: 1024)
-    let wave = buffer[0]
-    fillSine(wave, frames: 1024, freqHz: 1000, sampleRate: 44100)
+    var filter = VolumeFilter(processingParameters: params)
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
 
     assertAllocationFree(label: "Volume") { _ in
-      filter.process(waveform: wave)
+      var span = wave.mutableSpan
+      filter.process(&span)
     }
   }
 
@@ -173,21 +171,20 @@ private enum AllocationCounter {
     fp.highBoost = 10.0
     fp.lowBoost = 10.0
     fp.attenuateMid = false
-    let filter = LoudnessFilter(
-      parameters: fp,
-      sampleRate: 44100)
-    // Loudness needs a `processingParameters` reference, otherwise it
-    // early-returns and the test doesn't exercise the inner biquads.
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    var filter = LoudnessFilter(parameters: fp, sampleRate: 44100)
+    // Loudness needs `processingParameters`, otherwise it is a no-op and
+    // the test doesn't exercise the inner biquads.
+    let params = ProcessingParameters()
     params.currentVolume = -45.0  // 20 dB below reference → full boost
     filter.processingParameters = params
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
 
-    let buffer = AudioBuffers(channels: 1, capacity: 1024)
-    let wave = buffer[0]
-    fillSine(wave, frames: 1024, freqHz: 1000, sampleRate: 44100)
-
-    assertAllocationFree(label: "Loudness") { _ in
-      filter.process(waveform: wave)
+    assertAllocationFree(label: "Loudness") { i in
+      // Move the volume every iteration so the shelf coefficients are
+      // recomputed on the hot path too.
+      params.currentVolume = -45.0 + Double(i % 2)
+      var span = wave.mutableSpan
+      filter.process(&span)
     }
   }
 
@@ -219,49 +216,77 @@ private enum AllocationCounter {
     }
   }
 
-  @Test func Logger_AllocationFree() {
+  // MARK: - Pipeline
 
-    let logger = Logger(label: "test.alloc.free")
-    let staticStr: StaticString = "Static string argument value"
-    // 1. Assert logging with various arguments without dynamic string has no allocations
-    assertAllocationFree(label: "Logger various arguments") { i in
-      logger.info(
-        "Test event: int=%d, float=%f, static=%s",
-        .int(i),
-        .double(3.14159 + Double(i)),
-        .staticString(staticStr)
-      )
-    }
+  @Test func Pipeline_AllocationFree() throws {
+    var config = DSPConfiguration(
+      devices: DevicesConfig(
+        samplerate: 48000, chunksize: 1024,
+        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
+        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 4)))
+    var loudness = LoudnessParameters()
+    loudness.referenceLevel = -25
+    var gain = GainParameters()
+    gain.gain = -3
+    config.filters = [
+      "lp": .biquad(BiquadParameters(type: .lowpass, freq: 5000, q: 0.7)),
+      "loud": .loudness(loudness),
+      "gain": .gain(gain),
+    ]
+    config.mixers = [
+      "up": MixerConfig(
+        channelsIn: 2, channelsOut: 4,
+        mapping: [
+          MixerMapping(dest: 0, sources: [MixerSource(channel: 0, gain: 0)]),
+          MixerMapping(dest: 1, sources: [MixerSource(channel: 1, gain: 0)]),
+          MixerMapping(
+            dest: 2,
+            sources: [MixerSource(channel: 0, gain: -3), MixerSource(channel: 1, gain: -3)]),
+          MixerMapping(dest: 3, sources: [MixerSource(channel: 1, gain: -6)]),
+        ])
+    ]
+    config.pipeline = [
+      PipelineStep(type: .filter, names: ["lp", "loud"]),
+      PipelineStep(type: .mixer, name: "up"),
+      PipelineStep(type: .filter, channels: [2, 3], names: ["gain"]),
+    ]
+    let params = ProcessingParameters()
+    params.targetVolume = -30
+    var pipeline = try Pipeline(config: config, processingParams: params)
+    let inputs = makeRandomChunks(count: 32, channels: 2, frames: 1024)
+    var output = AudioChunk(frames: 1024, channels: 4)
 
-    // 2. Assert .string("\(Double(i) * 2.71828)") has allocations
-    // To guarantee a heap allocation that bypasses Small String Optimization across iterations,
-    // we ensure the string length exceeds 15 bytes by adding a descriptive prefix.
-    let (allocationsWithString, _) = AllocationCounter.count {
-      for i in 0..<30 {
-        logger.info(
-          "Test event: dynamic=%s",
-          .string(
-            "A sufficiently long dynamic string prefix to guarantee heap allocation: \(Double(i) * 2.71828)"
-          )
-        )
-      }
-    }
-    if let n = allocationsWithString {
-      print("[Logger with string] allocations=\(n) over 30 iterations")
-      #if !DEBUG
-        #expect(n > 0, "Logger operations with dynamic .string should trigger heap allocations")
-      #endif
+    let inputCount = inputs.count
+    assertAllocationFree(label: "Pipeline") { i in
+      params.targetVolume = -30 + Double(i % 3)
+      try! pipeline.process(input: inputs[i % inputCount], into: &output)
     }
   }
 
-  // MARK: - ProcessingParameters
+  // MARK: - Ring and silence detection
 
-  @Test func ProcessingParameters_AllocationFree() {
-    let params = ProcessingParameters()
+  @Test func SampleRing_AllocationFree() {
+    let ring = SampleRing(channels: 2, minimumFrames: 4096)
     let chunks = makeRandomChunks(count: 32, channels: 2, frames: 1024)
     let chunkCount = chunks.count
-    assertAllocationFree(label: "ProcessingParameters updateLevels") { i in
-      _ = params.updateCaptureLevels(from: chunks[i % chunkCount])
+    assertAllocationFree(label: "SampleRing") { i in
+      ring.write(chunks[i % chunkCount])
+      var sum: Float = 0
+      for frame in 0..<ring.availableToRead {
+        sum += ring.peek(frameOffset: frame, channel: i % 2)
+      }
+      ring.consume(ring.availableToRead)
+      _ = sum
+    }
+  }
+
+  @Test func SilenceDetection_AllocationFree() {
+    var detector = SilenceDetector(
+      thresholdDb: -60, timeoutSeconds: 1, samplerate: 48000, chunksize: 1024)
+    let chunks = makeRandomChunks(count: 32, channels: 2, frames: 1024)
+    let chunkCount = chunks.count
+    assertAllocationFree(label: "Silence detection") { i in
+      _ = detector.isSilent(afterPeakDb: chunks[i % chunkCount].peakDB())
     }
   }
 
@@ -300,11 +325,7 @@ private enum AllocationCounter {
     }
   }
 
-  private func fillSine(
-    _ buf: MutableWaveform, frames: Int, freqHz: Double, sampleRate: Double
-  ) {
-    for i in 0..<frames {
-      buf[i] = sin(2.0 * .pi * freqHz * Double(i) / sampleRate)
-    }
+  private func sine(frames: Int, freqHz: Double, sampleRate: Double) -> [PrcFmt] {
+    (0..<frames).map { sin(2.0 * .pi * freqHz * Double($0) / sampleRate) }
   }
 }

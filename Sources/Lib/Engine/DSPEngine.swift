@@ -1,112 +1,110 @@
+// The control side of the engine.
+//
+// All lifecycle decisions happen here, on the actor: starting and stopping
+// sessions, hot-reloading pipelines, and a ~100 ms monitor that turns the
+// atomics published by the IO threads (device watchers, render heartbeat,
+// faults, counters) into state changes and log lines.
+
 import DSPAudio
 import DSPBackend
 import DSPConfig
 import DSPLogging
 import DSPPipeline
 import Foundation
-import Synchronization
 
 public actor SwiftDSPEngine {
   private let logger = Logger(label: "dsp.engine")
-  private var core: DSPEngineCore?
-  private var desiredVolumeDb: PrcFmt = 0.0
-  private var desiredMute: Bool = false
+  /// Shared by every session, so volume and mute survive restarts.
+  private let processingParams = ProcessingParameters()
+  private var session: EngineSession?
   private var lastStopReason: ProcessingStopReason?
+  private var monitor: Task<Void, Never>?
+
+  // Stall watchdog: no capture IO cycle for `stallTimeout` means stalled.
+  private static let stallTimeout: Duration = .milliseconds(500)
+  private var stalled = false
+  private var lastCycles = 0
+  private var lastProgress = ContinuousClock.now
+
+  // Counters accumulated between periodic log lines.
+  private var underruns = 0
+  private var droppedFrames = 0
+  private var skippedCycles = 0
+  private var lastCounterLog = ContinuousClock.now
 
   public init() {}
 
+  // MARK: Configuration
+
   public func setConfig(json: String) async throws {
-    logger.info("Set config: %s", .string(json))
+    logger.info("Set config: \(json)")
     let parsed: DSPConfiguration
     do {
       parsed = try ConfigLoader.parse(json: json)
     } catch {
-      if let existing = core {
-        existing.stop(reason: .none)
-        core = nil
-      }
+      end(.none)
       throw AudioBackendError.configParse(message: "\(error)")
     }
 
-    if let existing = core,
-      existing.state != .inactive,
-      existing.currentConfig.devices == parsed.devices
-    {
+    if let session, session.config.devices == parsed.devices {
       do {
-        try existing.reloadConfig(parsed)
+        try session.reload(parsed)
+        logger.info("Pipeline rebuilt without audio-device restart")
       } catch {
-        existing.stop(reason: .none)
-        core = nil
+        end(.none)
         throw AudioBackendError.configParse(message: "\(error)")
       }
       return
     }
 
-    if let previous = core, previous.state != .inactive {
-      previous.stop(reason: .none)
-    }
-
-    if let previous = core {
-      var waited: TimeInterval = 0
-      while previous.state != .inactive, waited < 1.0 {
-        try? await Task.sleep(nanoseconds: 5_000_000)
-        waited += 0.005
-      }
-    }
-    core = nil
-
-    let engine = DSPEngineCore(config: parsed)
-    engine.processingParams.targetVolume = desiredVolumeDb
-    engine.processingParams.currentVolume = desiredVolumeDb
-    engine.processingParams.isMuted = desiredMute
-
+    end(.none)
     do {
-      try engine.start()
+      session = try EngineSession(config: parsed, processingParams: processingParams)
     } catch {
       throw AudioBackendError.commandSend(message: "\(error)")
     }
-    self.core = engine
-    self.lastStopReason = nil
+    lastStopReason = nil
+    stalled = false
+    lastCycles = 0
+    lastProgress = .now
+    startMonitor()
+    logger.info(
+      "DSP engine started: \(parsed.devices.samplerate)Hz, chunk=\(parsed.devices.chunksize)")
   }
 
   public func stop() {
-    if let engine = core, engine.state != .inactive {
-      engine.stop(reason: .none)
-      lastStopReason = ProcessingStopReason.none
-    }
-    core = nil
+    if session != nil { end(.none) }
   }
 
+  // MARK: Controls
+
   public func setVolume(_ db: Float) {
-    desiredVolumeDb = PrcFmt(db)
-    core?.processingParams.targetVolume = PrcFmt(db)
+    processingParams.targetVolume = PrcFmt(db)
   }
 
   public func setMute(_ mute: Bool) {
-    desiredMute = mute
-    core?.processingParams.isMuted = mute
-  }
-
-  public func getStatus() -> StateUpdate {
-    let state: ProcessingState
-    let reason: ProcessingStopReason
-    if let core {
-      state = core.state
-      reason = core.stopReason ?? lastStopReason ?? .none
-    } else {
-      state = .inactive
-      reason = lastStopReason ?? .none
-    }
-    return StateUpdate(state: state, stopReason: reason)
+    processingParams.isMuted = mute
   }
 
   public func setLogLevel(_ level: LogLevel) {
-    MutableLogLevel.current = level
+    Logger.level = level
   }
+
+  // MARK: Status
+
+  public func getStatus() -> StateUpdate {
+    guard let session else {
+      return StateUpdate(state: .inactive, stopReason: lastStopReason ?? .none)
+    }
+    let state: ProcessingState =
+      stalled ? .stalled : session.render.isPaused ? .paused : .running
+    return StateUpdate(state: state, stopReason: .none)
+  }
+
   public func getAvailableDevices(backend: String, input: Bool) -> [AudioDevice] {
     guard backend.lowercased() == "coreaudio" else { return [] }
-    let raw = input ? CoreAudioCapture.listDevices() : CoreAudioPlayback.listDevices()
-    return raw.map { AudioDevice(name: $0.name) }
+    // Capture taps an output device, so both lists are output devices.
+    return AudioDevices.outputDeviceNames().map(AudioDevice.init(name:))
   }
 
   public func getDeviceCapabilities(backend: String, device: String, isCapture: Bool)
@@ -114,5 +112,99 @@ public actor SwiftDSPEngine {
   {
     guard backend.lowercased() == "coreaudio" else { return nil }
     return CoreAudioCapabilities.describe(deviceName: device, isCapture: isCapture)
+  }
+
+  // MARK: Lifecycle
+
+  /// Tear down the running session (if any) and remember why.
+  private func end(_ reason: ProcessingStopReason) {
+    monitor?.cancel()
+    monitor = nil
+    guard let session else { return }
+    logger.info("Stopping engine: \(reason)")
+    session.stop()
+    session.render.collectRetired()
+    self.session = nil
+    stalled = false
+    lastStopReason = reason
+    logger.info("Engine stopped")
+  }
+
+  private func startMonitor() {
+    monitor?.cancel()
+    monitor = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(100))
+        guard let self, !Task.isCancelled else { return }
+        await self.poll()
+      }
+    }
+  }
+
+  /// One monitor tick: react to device events, faults, and stalls.
+  private func poll() {
+    guard let session else { return }
+
+    if let rate = session.capture.watcher.rateChange {
+      logger.info("Capture device rate changed to \(rate) Hz; stopping engine")
+      return end(.captureFormatChange(Int(rate.rounded())))
+    }
+    if let rate = session.playback.watcher.rateChange {
+      logger.info("Playback device rate changed to \(rate) Hz; stopping engine")
+      return end(.playbackFormatChange(Int(rate.rounded())))
+    }
+    if !session.capture.watcher.isAlive {
+      logger.error("Capture device disconnected")
+      return end(.captureError("Capture device disconnected"))
+    }
+    if !session.playback.watcher.isAlive {
+      logger.error("Playback device disconnected")
+      return end(.playbackError("Playback device disconnected"))
+    }
+    if let fault = session.render.takeFault() {
+      logger.error("Processing error: \(fault)")
+      return end(.unknownError(fault.description))
+    }
+
+    session.render.collectRetired()
+    checkStall(cycles: session.render.cycles)
+    logCounters(session)
+  }
+
+  private func checkStall(cycles: Int) {
+    let now = ContinuousClock.now
+    if cycles != lastCycles {
+      lastCycles = cycles
+      lastProgress = now
+      if stalled {
+        stalled = false
+        logger.info("Capture recovered from stall")
+      }
+    } else if !stalled, now - lastProgress > Self.stallTimeout {
+      stalled = true
+      logger.warning("Capture device stalled — no data for \(Self.stallTimeout)")
+    }
+  }
+
+  /// Log non-zero glitch counters at most once a second.
+  private func logCounters(_ session: EngineSession) {
+    underruns += session.playback.state.takeUnderruns()
+    droppedFrames += session.render.takeDroppedFrames()
+    skippedCycles += session.render.takeSkippedCycles()
+    let now = ContinuousClock.now
+    guard now - lastCounterLog >= .seconds(1) else { return }
+    lastCounterLog = now
+    if underruns > 0 {
+      logger.warning("Playback underrun: \(underruns) cycle(s) filled with silence")
+    }
+    if droppedFrames > 0 {
+      logger.warning("Playback FIFO full: dropped \(droppedFrames) frame(s)")
+    }
+    if skippedCycles > 0 {
+      logger.warning("Render state busy: skipped \(skippedCycles) capture cycle(s)")
+    }
+    underruns = 0
+    droppedFrames = 0
+    skippedCycles = 0
   }
 }

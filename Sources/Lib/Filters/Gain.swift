@@ -1,8 +1,7 @@
-import Accelerate
 import DSPAudio
 import DSPConfig
 
-final class GainFilter: Filter {
+public struct GainFilter: Filter {
   private let linearGain: PrcFmt
   private let muted: Bool
 
@@ -10,19 +9,22 @@ final class GainFilter: Filter {
     self.muted = parameters.mute ?? false
     let gainValue = parameters.gain ?? 0.0
     var computedGain = parameters.scale == .linear ? gainValue : PrcFmt.fromDB(gainValue)
-
     if parameters.inverted == true {
       computedGain *= -1.0
     }
-
     self.linearGain = computedGain
   }
 
-  func process(waveform: MutableWaveform) {
+  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+    apply(&samples)
+  }
+
+  /// Stateless, so it can also be applied without mutating the filter.
+  func apply(_ samples: inout MutableSpan<PrcFmt>) {
     if muted {
-      DSPOps.clear(waveform)
+      DSPOps.clear(&samples)
     } else if linearGain != 1.0 {
-      DSPOps.scalarMultiply(waveform, by: linearGain)
+      DSPOps.scalarMultiply(&samples, by: linearGain)
     }
   }
 }

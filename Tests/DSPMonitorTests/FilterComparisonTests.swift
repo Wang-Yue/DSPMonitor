@@ -154,7 +154,7 @@ import Testing
     // Run the same filter in Swift. Use the scalar DF2T path so the output
     // matches.
     let coeffs = BiquadCoefficients(b0: b0, b1: b1, b2: b2, a1: a1, a2: a2)
-    let filter = BiquadFilter(coefficients: coeffs)
+    var filter = BiquadFilter(coefficients: coeffs)
     var swiftOut = input
     var idx = 0
     while idx < swiftOut.count {
@@ -220,7 +220,7 @@ import Testing
     fp.inverted = inverted
     fp.mute = mute
     fp.scale = .dB
-    let filter = GainFilter(parameters: fp)
+    var filter = GainFilter(parameters: fp)
     var swiftOut = input
     var idx = 0
     while idx < swiftOut.count {
@@ -280,11 +280,11 @@ import Testing
     // Build the Swift VolumeFilter via the direct initialiser with
     // rampTimeMs=0 — matches the Rust harness's ramp_time_ms=0 path so the
     // filter applies its target_linear_gain immediately.
-    let params = ProcessingParameters(captureChannels: 1, playbackChannels: 1)
+    let params = ProcessingParameters()
     params.targetVolume = currentVolumeDB
     params.isMuted = mute
     params.currentVolume = mute ? -100.0 : currentVolumeDB
-    let filter = VolumeFilter(processingParameters: params)
+    var filter = VolumeFilter(processingParameters: params)
 
     var swiftOut = input
     var idx = 0
@@ -363,10 +363,10 @@ import Testing
     lp.highBoost = highBoost
     lp.lowBoost = lowBoost
     lp.attenuateMid = attenuateMid
-    let params = ProcessingParameters(captureChannels: 1, playbackChannels: 1)
+    let params = ProcessingParameters()
     params.currentVolume = volumeDB
 
-    let filter = LoudnessFilter(
+    var filter = LoudnessFilter(
       parameters: lp,
       sampleRate: Self.sampleRate)
     filter.processingParameters = params
@@ -404,7 +404,7 @@ import Testing
   // MARK: - Mixer
   //
   // The mixer is rate- and channel-routing only with a linear sum per output
-  // channel: out[d][n] = sum_{s in mapping[d]} input[s.channel][n] * s.gain
+  // channel: out[d, n] = sum_{s in mapping[d]} input[s.channel][n] * s.gain
   // where `s.gain = pow(10, gain_db/20)` for dB scale, optionally negated when
   // inverted, zero when muted. We compute the analytical reference inline (no
   // Rust harness needed) and assert the Swift mixer matches exactly.

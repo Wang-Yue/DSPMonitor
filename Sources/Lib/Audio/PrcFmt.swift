@@ -1,19 +1,16 @@
-// Internal processing precision type
-// Default is Double (f64). Change to Float for 32-bit processing.
+// Internal processing precision and the small set of vector helpers the
+// filters and mixer need.
+//
+// Every helper works on `Span` / `MutableSpan`, so it is bounds-checked and
+// memory safe. The loops are simple enough for the optimiser to vectorise.
 
-import Accelerate
+import Foundation
 
 /// Internal processing precision type. All audio math uses this type.
 public typealias PrcFmt = Double
 
-/// A high-performance descriptive view of a single channel's mutable buffer pointer
-public typealias MutableWaveform = UnsafeMutableBufferPointer<PrcFmt>
-
-/// A high-performance descriptive view of a single channel's buffer pointer
-public typealias Waveform = UnsafeBufferPointer<PrcFmt>
-
 extension PrcFmt {
-  /// Convert dB to linear gain
+  /// Convert dB to linear gain.
   @inlinable
   public static func fromDB(_ db: PrcFmt) -> PrcFmt {
     pow(10.0, db / 20.0)
@@ -27,132 +24,53 @@ extension PrcFmt {
   }
 }
 
-/// Vectorized DSP operations using Accelerate's Swift `vDSP` namespace.
+/// Allocation-free sample operations, safe to call on the audio thread.
 ///
-/// The partial-count ops (`add`, `multiply`, `multiplyAdd`) need to
-/// operate on the first `count` elements of arrays that may be longer
-/// (chunks have a `validFrames` ≤ `frames`). Swift `vDSP.add(_:_:result:)`
-/// derives the length from the buffer, so the partial-count ops slice
-/// the buffers via `UnsafeBufferPointer(rebasing:)` to give vDSP an
-/// exact-length view without copying.
+/// These are plain loops, not Accelerate calls: at small chunk sizes (128
+/// frames) a vDSP call costs about as much as the work itself. In release
+/// builds each loop compiles to NEON code with the bounds checks done once
+/// before the loop, and `@inline(__always)` removes the call per channel.
 public enum DSPOps {
-  /// Multiply vector by scalar in-place: buffer *= scalar
-  @inlinable
-  public static func scalarMultiply(_ buffer: inout [PrcFmt], by scalar: PrcFmt) {
-    buffer.withUnsafeMutableBufferPointer { ptr in
-      vDSP.multiply(scalar, ptr, result: &ptr)
-    }
+  /// `buffer[i] *= scalar`.
+  @inlinable @inline(__always)
+  public static func scalarMultiply(_ buffer: inout MutableSpan<PrcFmt>, by scalar: PrcFmt) {
+    for i in buffer.indices { buffer[i] *= scalar }
   }
 
-  /// Add `a[0..<count]` into `b[0..<count]` (in-place on `b`).
-  @inlinable
-  public static func add(_ a: [PrcFmt], _ b: inout [PrcFmt], count: Int) {
-    a.withUnsafeBufferPointer { aFull in
-      b.withUnsafeMutableBufferPointer { bFull in
-        let aSub = UnsafeBufferPointer(rebasing: aFull.prefix(count))
-        var bSub = UnsafeMutableBufferPointer(rebasing: bFull.prefix(count))
-        vDSP.add(aSub, bSub, result: &bSub)
-      }
-    }
+  /// `buffer[i] = 0`.
+  @inlinable @inline(__always)
+  public static func clear(_ buffer: inout MutableSpan<PrcFmt>) {
+    buffer.update(repeating: 0)
   }
 
-  /// Multiply two vectors element-wise: result[0..<count] = a[0..<count] * b[0..<count]
-  @inlinable
-  public static func multiply(_ a: [PrcFmt], _ b: [PrcFmt], result: inout [PrcFmt], count: Int) {
-    a.withUnsafeBufferPointer { aFull in
-      b.withUnsafeBufferPointer { bFull in
-        result.withUnsafeMutableBufferPointer { rFull in
-          let aSub = UnsafeBufferPointer(rebasing: aFull.prefix(count))
-          let bSub = UnsafeBufferPointer(rebasing: bFull.prefix(count))
-          var rSub = UnsafeMutableBufferPointer(rebasing: rFull.prefix(count))
-          vDSP.multiply(aSub, bSub, result: &rSub)
-        }
-      }
-    }
+  /// `accumulator[i] += a[i]`. Both spans must have the same length.
+  @inlinable @inline(__always)
+  public static func add(_ a: Span<PrcFmt>, to accumulator: inout MutableSpan<PrcFmt>) {
+    precondition(a.count == accumulator.count)
+    for i in a.indices { accumulator[i] += a[i] }
   }
 
-  /// Multiply-accumulate: accumulator[0..<count] += a[0..<count] * b
-  @inlinable
+  /// `accumulator[i] += a[i] * scalar`. Both spans must have the same length.
+  @inlinable @inline(__always)
   public static func multiplyAdd(
-    _ a: [PrcFmt], _ b: PrcFmt, accumulator: inout [PrcFmt], count: Int
+    _ a: Span<PrcFmt>, _ scalar: PrcFmt, to accumulator: inout MutableSpan<PrcFmt>
   ) {
-    a.withUnsafeBufferPointer { aFull in
-      accumulator.withUnsafeMutableBufferPointer { accFull in
-        let aSub = UnsafeBufferPointer(rebasing: aFull.prefix(count))
-        var accSub = UnsafeMutableBufferPointer(rebasing: accFull.prefix(count))
-        // result = (a * b) + accumulator, written into accumulator.
-        vDSP.add(multiplication: (a: aSub, b: b), accSub, result: &accSub)
-      }
+    precondition(a.count == accumulator.count)
+    for i in a.indices { accumulator[i] = accumulator[i].addingProduct(a[i], scalar) }
+  }
+
+  /// Largest absolute sample value.
+  ///
+  /// Compares magnitudes as integers: with the sign bit cleared, the bit
+  /// patterns of non-NaN doubles sort the same way as their values, and an
+  /// integer max vectorizes where a floating-point max (which has to keep
+  /// NaN ordering) does not. A NaN sample makes the result NaN.
+  @inlinable @inline(__always)
+  public static func peakAbsolute(_ buffer: Span<PrcFmt>) -> PrcFmt {
+    var peak: UInt64 = 0
+    for i in buffer.indices {
+      peak = max(peak, buffer[i].bitPattern & 0x7FFF_FFFF_FFFF_FFFF)
     }
-  }
-
-  /// Find peak absolute value across the entire buffer.
-  @inlinable
-  public static func peakAbsolute(_ buffer: [PrcFmt]) -> PrcFmt {
-    vDSP.maximumMagnitude(buffer)
-  }
-
-  /// Compute root-mean-square of the entire buffer.
-  @inlinable
-  public static func rms(_ buffer: [PrcFmt]) -> PrcFmt {
-    vDSP.rootMeanSquare(buffer)
-  }
-
-  // MARK: - Pointer-based hot-path overloads
-  //
-  // These accept `UnsafeBufferPointer` / `UnsafeMutableBufferPointer` directly
-  // so callers holding stable pointers (e.g. an `AudioBuffers` channel view)
-  // can avoid Swift's `Array.withUnsafeMutableBufferPointer` uniqueness check
-  // — the operation that historically triggered Copy-On-Write allocations on
-  // the audio thread.
-
-  /// In-place multiply: `buffer[i] *= scalar` for `i < buffer.count`.
-  @inlinable
-  public static func scalarMultiply(
-    _ buffer: MutableWaveform, by scalar: PrcFmt
-  ) {
-    var b = buffer
-    vDSP.multiply(scalar, b, result: &b)
-  }
-
-  /// Zero `buffer.count` samples in-place.
-  @inlinable
-  public static func clear(_ buffer: MutableWaveform) {
-    var b = buffer
-    vDSP.clear(&b)
-  }
-
-  /// `b += a` over the first `count` samples (must satisfy
-  /// `count <= a.count` and `count <= b.count`).
-  @inlinable
-  public static func add(
-    _ a: Waveform,
-    _ b: MutableWaveform,
-    count: Int
-  ) {
-    let aSub = UnsafeBufferPointer(start: a.baseAddress, count: count)
-    var bSub = UnsafeMutableBufferPointer(start: b.baseAddress, count: count)
-    vDSP.add(aSub, bSub, result: &bSub)
-  }
-
-  /// `accumulator += a * scalar` over the first `count` samples.
-  @inlinable
-  public static func multiplyAdd(
-    _ a: Waveform,
-    _ scalar: PrcFmt,
-    accumulator: MutableWaveform,
-    count: Int
-  ) {
-    let aSub = UnsafeBufferPointer(start: a.baseAddress, count: count)
-    var accSub = UnsafeMutableBufferPointer(start: accumulator.baseAddress, count: count)
-    vDSP.add(multiplication: (a: aSub, b: scalar), accSub, result: &accSub)
-  }
-
-  /// Peak absolute value across the first `count` samples.
-  @inlinable
-  public static func peakAbsolute(
-    _ buffer: Waveform, count: Int
-  ) -> PrcFmt {
-    vDSP.maximumMagnitude(UnsafeBufferPointer(start: buffer.baseAddress, count: count))
+    return PrcFmt(bitPattern: peak)
   }
 }

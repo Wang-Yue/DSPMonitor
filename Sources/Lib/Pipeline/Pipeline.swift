@@ -4,12 +4,13 @@ import DSPFilters
 import DSPMixer
 import Foundation
 
-enum PipelineError: Error, Sendable, CustomStringConvertible {
+public enum PipelineError: Error, Sendable, CustomStringConvertible {
   case inputSizeMismatch(needed: Int, got: Int)
   case outputBufferTooSmall(needed: Int, got: Int)
   case channelCountMismatch(needed: Int, got: Int)
+  case mixer(MixerError)
 
-  var description: String {
+  public var description: String {
     switch self {
     case .inputSizeMismatch(let needed, let got):
       return "Pipeline input size mismatch: needed \(needed), got \(got)"
@@ -17,175 +18,158 @@ enum PipelineError: Error, Sendable, CustomStringConvertible {
       return "Pipeline output buffer too small: needed \(needed), got \(got)"
     case .channelCountMismatch(let needed, let got):
       return "Pipeline channel count mismatch: needed \(needed), got \(got)"
+    case .mixer(let error):
+      return error.description
     }
   }
 }
 
-/// A single step in the processing pipeline
-enum PipelineExecutionStep {
-  /// Filter chain applied to a single channel
-  case filter(channel: Int, filters: [Filter], bypassed: Bool)
-  /// Mixer that changes channel routing.
+/// One step of the processing graph.
+enum PipelineStep: Sendable {
+  /// Run filter chain `chain` (an index into `Pipeline.chains`) on `channel`.
+  case filter(channel: Int, chain: Int)
+  /// Re-route channels into the next working buffer.
   case mixer(AudioMixer)
 }
 
-/// The main audio processing pipeline.
-public final class Pipeline {
-  private var processingSteps: [PipelineExecutionStep] = []
-  /// Implicit main volume filter with smooth ramping (matches Rust Pipeline.volume field)
+/// The processing graph: master volume, then the configured filter and
+/// mixer steps.
+///
+/// `Pipeline` is a `Sendable` value. Everything it needs while processing
+/// (working buffers, filter state) is allocated in `init`, and `process`
+/// mutates it in place, so a uniquely owned pipeline processes without
+/// allocating.
+public struct Pipeline: Sendable {
+  private let steps: [PipelineStep]
+  /// Filter chains, mutated in place (kept apart from `steps` so mutating
+  /// a filter never copies the step list).
+  private var chains: [[AnyFilter]]
   private let masterVolume: VolumeFilter
-  /// Working scratch the pipeline copies the caller's input into at the start
-  /// of each `process(...)`. With class-owned `AudioBuffers`, we can no
-  /// longer rely on CoW to isolate mutations from the caller's `input`
-  /// chunk — so we copy explicitly into this pre-allocated buffer.
-  private var captureScratch: AudioChunk
-  /// Pre-allocated scratch chunks mapped by the sequential step index in `steps` array
-  /// to prevent Copy-On-Write allocations on the hot path.
-  private var scratchesForMixers: [AudioChunk] = []
+  /// `buffers[0]` holds the processed input; `buffers[k]` is the output of
+  /// the k-th mixer.
+  private var buffers: [AudioChunk]
 
-  private let framesPerChunk: Int
-  private let rate: Int
-  private let expectedInChannels: Int
-  private let expectedOutChannels: Int
+  public let framesPerChunk: Int
+  public let inputChannels: Int
+  public let outputChannels: Int
 
   public init(
     config: DSPConfiguration,
     processingParams: ProcessingParameters,
     explicitChunkSize: Int? = nil
   ) throws {
-    self.framesPerChunk = explicitChunkSize ?? config.devices.chunksize
-    self.rate = config.devices.samplerate
-    // Create the implicit master volume filter — equivalent to the
-    // `Pipeline.volume` slot in the Rust upstream (which keys off
-    // fader index 0). Reads its initial state from the shared
-    // `processingParameters` so the engine's pre-start
-    // `setVolume`/`setMute` calls are honoured without a 0 dB ramp.
-    self.masterVolume = VolumeFilter(processingParameters: processingParams)
+    let frames = explicitChunkSize ?? config.devices.chunksize
+    let rate = config.devices.samplerate
+    framesPerChunk = frames
+    masterVolume = VolumeFilter(processingParameters: processingParams)
+    inputChannels = config.devices.capture.channels
 
-    let inChannels = config.devices.capture.channels
-    self.expectedInChannels = inChannels
-    // Pre-allocate the input scratch sized for the capture-side channel count.
+    var steps: [PipelineStep] = []
+    var chains: [[AnyFilter]] = []
+    var buffers = [AudioChunk(frames: frames, channels: inputChannels)]
+    var currentChannels = inputChannels
 
-    self.captureScratch = AudioChunk(frames: framesPerChunk, channels: inChannels)
-
-    // Track current channel count as we walk pipeline steps (matches Rust num_channels)
-    var currentChannels = inChannels
-
-    if let steps = config.pipeline {
-      for step in steps {
-        switch step.type {
-        case .filter:
-          guard let filterNames = step.names, !filterNames.isEmpty else {
-            throw ConfigError.invalidPipeline("Filter step missing names")
-          }
-          let isBypassed = step.bypassed ?? false
-
-          let channelsToApply: [Int]
-          if let chs = step.channels {
-            channelsToApply = chs
-          } else if let ch = step.channel {
-            channelsToApply = [ch]
-          } else {
-            channelsToApply = Array(0..<currentChannels)
-          }
-
-          // Create a separate filter chain for each target channel
-          for ch in channelsToApply {
-            var filters: [Filter] = []
-            for name in filterNames {
-              guard let filterConfig = config.filters?[name] else {
-                throw ConfigError.invalidPipeline("Filter '\(name)' not defined")
-              }
-              let filter = try FilterFactory.create(
-                config: filterConfig, sampleRate: rate)
-              filters.append(filter)
-            }
-            processingSteps.append(.filter(channel: ch, filters: filters, bypassed: isBypassed))
-          }
-
-        case .mixer:
-          guard let mixerName = step.name, let mixerConfig = config.mixers?[mixerName] else {
-            throw ConfigError.invalidPipeline("Mixer step missing name or config")
-          }
-          let mixer = AudioMixer(config: mixerConfig, chunkSize: framesPerChunk)
-          currentChannels = mixerConfig.channelsOut
-
-          scratchesForMixers.append(AudioChunk(frames: framesPerChunk, channels: currentChannels))
-          processingSteps.append(.mixer(mixer))
+    for step in config.pipeline ?? [] {
+      switch step.type {
+      case .filter:
+        guard let names = step.names, !names.isEmpty else {
+          throw ConfigError.invalidPipeline("Filter step missing names")
         }
+        var configs: [FilterConfig] = []
+        for name in names {
+          guard let filterConfig = config.filters?[name] else {
+            throw ConfigError.invalidPipeline("Filter '\(name)' not defined")
+          }
+          configs.append(filterConfig)
+        }
+        if step.bypassed == true { continue }
+        let channels = step.channels ?? step.channel.map { [$0] } ?? Array(0..<currentChannels)
+        // Each target channel gets its own filter instances (own state).
+        for channel in channels {
+          var chain: [AnyFilter] = []
+          for filterConfig in configs {
+            var filter = try FilterFactory.create(config: filterConfig, sampleRate: rate)
+            filter.attach(processingParams)
+            chain.append(filter)
+          }
+          steps.append(.filter(channel: channel, chain: chains.count))
+          chains.append(chain)
+        }
+
+      case .mixer:
+        guard let name = step.name, let mixerConfig = config.mixers?[name] else {
+          throw ConfigError.invalidPipeline("Mixer step missing name or config")
+        }
+        currentChannels = mixerConfig.channelsOut
+        steps.append(.mixer(AudioMixer(config: mixerConfig, chunkSize: frames)))
+        buffers.append(AudioChunk(frames: frames, channels: currentChannels))
       }
     }
 
-    self.expectedOutChannels = currentChannels
+    self.steps = steps
+    self.chains = chains
+    self.buffers = buffers
+    self.outputChannels = currentChannels
   }
 
-  public func process(input: AudioChunk, into output: inout AudioChunk) throws {
-    let validFrames = input.validFrames
-    // 1. Validate input and output buffer shapes/capacities against pipeline configurations.
-
-    guard validFrames <= framesPerChunk else {
-      throw PipelineError.inputSizeMismatch(needed: framesPerChunk, got: validFrames)
+  public mutating func process(input: borrowing AudioChunk, into output: inout AudioChunk)
+    throws(PipelineError)
+  {
+    let frames = input.validFrames
+    guard frames <= framesPerChunk else {
+      throw .inputSizeMismatch(needed: framesPerChunk, got: frames)
     }
-    guard input.channels == expectedInChannels else {
-      throw PipelineError.channelCountMismatch(needed: expectedInChannels, got: input.channels)
+    guard input.channels == inputChannels else {
+      throw .channelCountMismatch(needed: inputChannels, got: input.channels)
     }
-    guard output.channels == expectedOutChannels else {
-      throw PipelineError.channelCountMismatch(needed: expectedOutChannels, got: output.channels)
+    guard output.channels == outputChannels else {
+      throw .channelCountMismatch(needed: outputChannels, got: output.channels)
     }
-    guard output.frames >= validFrames else {
-      throw PipelineError.outputBufferTooSmall(needed: validFrames, got: output.frames)
-    }
-    // 2. Copy input into our pre-allocated scratch. The class-backed
-    // `AudioBuffers` no longer shields the caller's chunk from in-place
-    // mutation, so we make our own working copy up front.
-    for ch in 0..<expectedInChannels {
-      let src = input[ch]
-      let dst = captureScratch[ch]
-      if let srcBase = src.baseAddress, let dstBase = dst.baseAddress {
-        dstBase.update(from: srcBase, count: validFrames)
-      }
-    }
-    captureScratch.validFrames = validFrames
-
-    var currentChunk = captureScratch
-    // 3. Implicit main volume with smooth ramp (matches Rust volume filter).
-    // Mutates workingChunk's samples in place.
-    for ch in 0..<currentChunk.channels {
-      let buf = currentChunk[ch]
-      let slice = UnsafeMutableBufferPointer(start: buf.baseAddress, count: validFrames)
-      masterVolume.process(waveform: slice)
+    guard output.frames >= frames else {
+      throw .outputBufferTooSmall(needed: frames, got: output.frames)
     }
 
-    // 4. Execute pipeline steps sequentially.
-    var mixerIdx = 0
+    // 1. Copy the input and apply the master volume.
+    let gain = masterVolume.currentGain()
+    for ch in 0..<inputChannels {
+      buffers[0].copyChannel(from: input, ch, to: ch)
+      buffers[0].withMutableChannel(ch) { VolumeFilter.apply(gain: gain, to: &$0) }
+    }
 
-    for step in processingSteps {
+    // 2. Run the steps. A value being mutated is swapped out of its array
+    // first, so no second reference (and so no copy-on-write) ever exists.
+    var current = 0
+    for step in steps {
       switch step {
-      case .filter(let ch, let filters, let bypassed):
-        if bypassed { continue }
-        guard ch < currentChunk.channels else { continue }
-        let buf = currentChunk[ch]
-        let slice = UnsafeMutableBufferPointer(start: buf.baseAddress, count: validFrames)
-        for filter in filters {
-          filter.process(waveform: slice)
+      case .filter(let channel, let chain):
+        guard channel < buffers[current].channels else { continue }
+        var filters: [AnyFilter] = []
+        swap(&filters, &chains[chain])
+        buffers[current].withMutableChannel(channel) { samples in
+          for i in filters.indices { filters[i].process(&samples) }
         }
+        swap(&filters, &chains[chain])
 
       case .mixer(let mixer):
-        var scratch = scratchesForMixers[mixerIdx]
-        try mixer.process(input: currentChunk, into: &scratch)
-        currentChunk = scratch
-        mixerIdx += 1
+        let next = current + 1
+        var mixed = AudioChunk()
+        swap(&mixed, &buffers[next])
+        var failure: MixerError?
+        do {
+          try mixer.process(input: buffers[current], into: &mixed)
+        } catch {
+          failure = error
+        }
+        swap(&mixed, &buffers[next])
+        if let failure { throw .mixer(failure) }
+        current = next
       }
     }
 
-    // 5. Copy the final computed samples from workingChunk to caller-supplied output buffer.
-    output.validFrames = validFrames
-    for ch in 0..<expectedOutChannels {
-      let src = currentChunk[ch]
-      let dst = output[ch]
-      if let srcBase = src.baseAddress, let dstBase = dst.baseAddress {
-        dstBase.update(from: srcBase, count: validFrames)
-      }
+    // 3. Hand the result to the caller.
+    for ch in 0..<outputChannels {
+      output.copyChannel(from: buffers[current], ch, to: ch)
     }
+    output.validFrames = frames
   }
 }

@@ -1,80 +1,55 @@
-// Tests for the silence-detection counter that drives the engine into
-// `.paused` when the capture signal stays below `silenceThreshold` for
-// more than `silenceTimeout` seconds.
+// Tests for the silence detector that drives the engine into `.paused`
+// when the capture signal stays at or below `silenceThreshold` for
+// `silenceTimeout` seconds.
 
-import Foundation
 import Testing
 
 @testable import DSPAudio
-@testable import DSPConfig
 
 @Suite struct SilenceCounterTests {
 
-  /// `SilenceCounter` is internal to DSPEngine and not exposed through
-  /// DSPLib, so this suite mirrors the logic without adding a test-target
-  /// dependency. Keep the mirror in sync with the audio-loop implementation.
-  private struct Mirror {
-    let limit: Int
-    let threshold: Double
-    var counter: Int = 0
-    init(thresholdDb: Double, timeoutSeconds: Double, samplerate: Int, chunksize: Int) {
-      self.threshold = thresholdDb
-      self.limit =
-        timeoutSeconds > 0 && chunksize > 0
-        ? Int((timeoutSeconds * Double(samplerate) / Double(chunksize)).rounded())
-        : 0
-    }
-    mutating func update(signalPeakDb: Double) -> ProcessingState {
-      guard limit > 0 else { return .running }
-      if signalPeakDb > threshold {
-        counter = 0
-        return .running
-      }
-      if counter < limit { counter += 1 }
-      return counter >= limit ? .paused : .running
-    }
+  /// Feeds `peaks` in order and returns the detector's verdict for each.
+  private func run(_ detector: inout SilenceDetector, _ peaks: [Double]) -> [Bool] {
+    peaks.map { detector.isSilent(afterPeakDb: $0) }
   }
 
   @Test func DisabledWhenTimeoutZero() {
-    var counter = Mirror(thresholdDb: -40, timeoutSeconds: 0, samplerate: 48000, chunksize: 1024)
-    for _ in 0..<10 {
-      #expect(counter.update(signalPeakDb: -100) == .running)
-    }
+    var detector = SilenceDetector(
+      thresholdDb: -40, timeoutSeconds: 0, samplerate: 48000, chunksize: 1024)
+    let verdicts = run(&detector, Array(repeating: -100, count: 10))
+    #expect(verdicts.allSatisfy { !$0 })
   }
 
   @Test func StaysRunningUntilLimitReached() {
     // 1.0 s timeout × 48000 Hz / 1024 chunk ≈ 47 chunks before triggering.
-    var counter = Mirror(thresholdDb: -40, timeoutSeconds: 1.0, samplerate: 48000, chunksize: 1024)
-    let limit = 47
-    for _ in 0..<limit - 1 {
-      #expect(counter.update(signalPeakDb: -100) == .running)
-    }
-    // The chunk that pushes the counter to `limit` flips us paused.
-    #expect(counter.update(signalPeakDb: -100) == .paused)
+    var detector = SilenceDetector(
+      thresholdDb: -40, timeoutSeconds: 1.0, samplerate: 48000, chunksize: 1024)
+    let verdicts = run(&detector, Array(repeating: -100, count: 47))
+    #expect(verdicts.prefix(46).allSatisfy { !$0 })
+    // The chunk that reaches the limit pauses.
+    #expect(verdicts.last == true)
   }
 
   @Test func RecoversWhenSignalReturns() {
-    var counter = Mirror(thresholdDb: -40, timeoutSeconds: 0.5, samplerate: 48000, chunksize: 1024)
-    // Drive into pause.
-    for _ in 0..<60 { _ = counter.update(signalPeakDb: -100) }
-    #expect(counter.update(signalPeakDb: -100) == .paused)
-    // A loud sample resets the counter immediately.
-    #expect(counter.update(signalPeakDb: -10) == .running)
-    // And we stay running on subsequent loud samples.
-    #expect(counter.update(signalPeakDb: -5) == .running)
+    var detector = SilenceDetector(
+      thresholdDb: -40, timeoutSeconds: 0.5, samplerate: 48000, chunksize: 1024)
+    let verdicts = run(&detector, Array(repeating: -100, count: 60) + [-10, -5])
+    #expect(verdicts[59])
+    // A loud chunk resumes immediately, and we stay running.
+    #expect(!verdicts[60])
+    #expect(!verdicts[61])
   }
 
   @Test func ThresholdIsExclusive() {
-    // upstream uses `value_range > threshold` to count as non-silent.
-    // 1 s × 48000 / 1024 ≈ 47 chunks of headroom before capping.
-    var counter = Mirror(thresholdDb: -40, timeoutSeconds: 1.0, samplerate: 48000, chunksize: 1024)
-    // Right at the threshold counts as silent — counter advances.
-    for _ in 0..<10 {
-      _ = counter.update(signalPeakDb: -40)
-    }
-    #expect(counter.counter == 10)
-    // Any value strictly above the threshold resets.
-    _ = counter.update(signalPeakDb: -39.99)
-    #expect(counter.counter == 0)
+    // Upstream uses `value_range > threshold` to count as non-silent.
+    var detector = SilenceDetector(
+      thresholdDb: -40, timeoutSeconds: 1.0, samplerate: 48000, chunksize: 1024)
+    // Right at the threshold counts as silent.
+    let atThreshold = run(&detector, Array(repeating: -40, count: 47))
+    #expect(atThreshold.last == true)
+    // Strictly above the threshold resets the count.
+    let afterReset = run(&detector, [-39.99] + Array(repeating: -40, count: 47))
+    #expect(afterReset.dropLast().allSatisfy { !$0 })
+    #expect(afterReset.last == true)
   }
 }

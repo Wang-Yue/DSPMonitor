@@ -30,7 +30,7 @@ import Testing
       $0.scale = .dB
       $0.inverted = true
     }
-    let filter = GainFilter(parameters: params)
+    var filter = GainFilter(parameters: params)
 
     var waveform: [PrcFmt] = [-0.5, 0.0, 0.5]
     filter.process(waveform: &waveform)
@@ -46,7 +46,7 @@ import Testing
       $0.gain = 20.0
       $0.scale = .dB
     }
-    let filter = GainFilter(parameters: params)
+    var filter = GainFilter(parameters: params)
 
     var waveform: [PrcFmt] = [-0.5, 0.0, 0.5]
     filter.process(waveform: &waveform)
@@ -62,7 +62,7 @@ import Testing
       $0.gain = 0.0
       $0.mute = true
     }
-    let filter = GainFilter(parameters: params)
+    var filter = GainFilter(parameters: params)
 
     var waveform: [PrcFmt] = [-0.5, 0.0, 0.5, 1.0, -1.0]
     filter.process(waveform: &waveform)
@@ -78,7 +78,7 @@ import Testing
       $0.gain = 0.5
       $0.scale = .linear
     }
-    let filter = GainFilter(parameters: params)
+    var filter = GainFilter(parameters: params)
 
     var waveform: [PrcFmt] = [1.0]
     filter.process(waveform: &waveform)
@@ -93,7 +93,7 @@ import Testing
     currentVolume: Double = 0.0,
     mute: Bool = false
   ) -> (VolumeFilter, ProcessingParameters) {
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let params = ProcessingParameters()
     params.targetVolume = currentVolume
     params.isMuted = mute
     let filter = VolumeFilter(
@@ -104,7 +104,7 @@ import Testing
 
   /// 0 dB → signal unchanged.
   @Test func VolumeUnityGain() throws {
-    let (filter, _) = makeVolumeFilter(currentVolume: 0.0)
+    var (filter, _) = makeVolumeFilter(currentVolume: 0.0)
     var waveform: [PrcFmt] = [1.0, -0.5, 0.25, 0.0]
     let original = waveform
     filter.process(waveform: &waveform)
@@ -115,7 +115,7 @@ import Testing
 
   /// −20 dB → signal × 0.1.
   @Test func VolumeAttenuation() throws {
-    let (filter, _) = makeVolumeFilter(currentVolume: -20.0)
+    var (filter, _) = makeVolumeFilter(currentVolume: -20.0)
     var waveform: [PrcFmt] = [1.0, -1.0, 0.5, -0.5]
     filter.process(waveform: &waveform)
     let gain = PrcFmt.fromDB(-20.0)
@@ -127,7 +127,7 @@ import Testing
 
   /// Mute → output is silence (with rampTime=0, the gain snaps to 0).
   @Test func VolumeMuteRampsToZero() throws {
-    let (filter, _) = makeVolumeFilter(currentVolume: 0.0, mute: true)
+    var (filter, _) = makeVolumeFilter(currentVolume: 0.0, mute: true)
     var waveform: [PrcFmt] = [1.0, 0.5, -0.5, -1.0]
     filter.process(waveform: &waveform)
     for sample in waveform {

@@ -9,26 +9,6 @@ public enum ProcessingState: String, Codable, Sendable, Equatable {
   case running = "Running"
   case paused = "Paused"
   case stalled = "Stalled"
-
-  public var rawByte: UInt8 {
-    switch self {
-    case .inactive: return 0
-    case .starting: return 1
-    case .running: return 2
-    case .paused: return 3
-    case .stalled: return 4
-    }
-  }
-
-  public init(rawByte: UInt8) {
-    switch rawByte {
-    case 1: self = .starting
-    case 2: self = .running
-    case 3: self = .paused
-    case 4: self = .stalled
-    default: self = .inactive
-    }
-  }
 }
 
 /// Why the engine stopped.

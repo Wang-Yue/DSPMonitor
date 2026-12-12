@@ -103,7 +103,7 @@ public enum CoreAudioCapabilities {
       mElement: kAudioObjectPropertyElementMain
     )
     var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(stream, &addr, 0, nil, &size) == noErr,
+    guard unsafe AudioObjectGetPropertyDataSize(stream, &addr, 0, nil, &size) == noErr,
       size > 0
     else { return [] }
     let count = Int(size) / MemoryLayout<AudioStreamRangedDescription>.size
@@ -111,7 +111,7 @@ public enum CoreAudioCapabilities {
       repeating: AudioStreamRangedDescription(),
       count: count
     )
-    guard AudioObjectGetPropertyData(stream, &addr, 0, nil, &size, &ranged) == noErr else {
+    guard unsafe AudioObjectGetPropertyData(stream, &addr, 0, nil, &size, &ranged) == noErr else {
       return []
     }
 

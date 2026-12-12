@@ -1,370 +1,204 @@
-// Shared CoreAudio HAL helpers used by both `CoreAudioBackend` (the
-// capture/playback runtime) and `CoreAudioCapabilities` (the device
-// description discovery). Keeps the boilerplate around
-// `AudioObjectGetPropertyData` and friends in one place so the two
-// backends don't carry near-identical copies of every enumeration helper.
+// CoreAudio HAL property helpers.
+//
+// Every HAL call goes through a handful of generic accessors, so the
+// pointer-taking C API (and its `unsafe` acknowledgement) is confined to
+// this file. Values are restricted to `BitwiseCopyable` types — plain C
+// structs and integers — which are safe to fill through a raw pointer;
+// strings get a dedicated accessor that takes ownership of the returned
+// `CFString`.
 
-import AudioToolbox
 import CoreAudio
 import Foundation
-import Synchronization
 
-/// Direction marker for HAL device queries. The `kAudioDevicePropertyScopeInput`
-/// and `kAudioDevicePropertyScopeOutput` constants are aliases of
-/// `kAudioObjectPropertyScopeInput`/`Output`, so the same value works
-/// for stream-config queries and stream-list queries.
+/// Direction of a HAL device query.
 enum CoreAudioScope {
   case input, output
 
-  var streamScope: AudioObjectPropertyScope {
+  var propertyScope: AudioObjectPropertyScope {
     switch self {
-    case .input: return kAudioDevicePropertyScopeInput
-    case .output: return kAudioDevicePropertyScopeOutput
+    case .input: kAudioObjectPropertyScopeInput
+    case .output: kAudioObjectPropertyScopeOutput
     }
   }
 
   var defaultDeviceSelector: AudioObjectPropertySelector {
     switch self {
-    case .input: return kAudioHardwarePropertyDefaultInputDevice
-    case .output: return kAudioHardwarePropertyDefaultOutputDevice
+    case .input: kAudioHardwarePropertyDefaultInputDevice
+    case .output: kAudioHardwarePropertyDefaultOutputDevice
     }
   }
 }
 
-/// Pure-helper namespace for enumerating and identifying CoreAudio HAL
-/// devices. None of the methods here mutate state; they're safe to call
-/// concurrently.
 enum CoreAudioDevice {
+  static let system = AudioObjectID(kAudioObjectSystemObject)
+
+  // MARK: Generic property access
+
+  static func address(
+    _ selector: AudioObjectPropertySelector,
+    _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+  ) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(
+      mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+  }
+
+  static func hasProperty(_ object: AudioObjectID, _ addr: AudioObjectPropertyAddress) -> Bool {
+    var addr = addr
+    return unsafe AudioObjectHasProperty(object, &addr)
+  }
+
+  /// Read a fixed-size property value.
+  static func get<T: BitwiseCopyable>(
+    _ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, initial: T
+  ) -> T? {
+    var addr = addr
+    var value = initial
+    var size = UInt32(MemoryLayout<T>.size)
+    let status = unsafe AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value)
+    return status == noErr && size == UInt32(MemoryLayout<T>.size) ? value : nil
+  }
+
+  /// Read a fixed-size property value that is selected by a qualifier.
+  static func get<T: BitwiseCopyable, Q: BitwiseCopyable>(
+    _ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, qualifier: Q, initial: T
+  ) -> T? {
+    var addr = addr
+    var qualifier = qualifier
+    var value = initial
+    var size = UInt32(MemoryLayout<T>.size)
+    let status = unsafe AudioObjectGetPropertyData(
+      object, &addr, UInt32(MemoryLayout<Q>.size), &qualifier, &size, &value)
+    return status == noErr ? value : nil
+  }
+
+  /// Read a variable-length array property.
+  static func getArray<T: BitwiseCopyable>(
+    _ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, filler: T
+  ) -> [T] {
+    var addr = addr
+    var size: UInt32 = 0
+    guard unsafe AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size) == noErr,
+      size > 0
+    else { return [] }
+    var values = [T](repeating: filler, count: Int(size) / MemoryLayout<T>.stride)
+    guard unsafe AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &values) == noErr
+    else { return [] }
+    // The property may have shrunk between the two calls.
+    values.removeLast(values.count - Int(size) / MemoryLayout<T>.stride)
+    return values
+  }
+
+  @discardableResult
+  static func set<T: BitwiseCopyable>(
+    _ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, _ value: T
+  ) -> Bool {
+    var addr = addr
+    var value = value
+    return unsafe AudioObjectSetPropertyData(
+      object, &addr, 0, nil, UInt32(MemoryLayout<T>.size), &value) == noErr
+  }
+
+  /// Read a `CFString` property. The HAL returns the string retained, and
+  /// storing it into a Swift `CFString?` hands that reference to ARC.
+  static func getString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector)
+    -> String?
+  {
+    var addr = address(selector)
+    var value: CFString? = nil
+    var size = UInt32(MemoryLayout<CFString?>.size)
+    let status = withUnsafeMutablePointer(to: &value) { pointer in
+      unsafe AudioObjectGetPropertyData(object, &addr, 0, nil, &size, pointer)
+    }
+    guard status == noErr, let value else { return nil }
+    return value as String
+  }
 
   // MARK: Enumeration
 
-  /// Every HAL device on the system, regardless of stream direction.
   static func allIDs() -> [AudioDeviceID] {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioHardwarePropertyDevices,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var size: UInt32 = 0
-    guard
-      AudioObjectGetPropertyDataSize(
-        AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size
-      ) == noErr, size > 0
-    else { return [] }
-    let count = Int(size) / MemoryLayout<AudioDeviceID>.size
-    var ids = [AudioDeviceID](repeating: 0, count: count)
-    guard
-      AudioObjectGetPropertyData(
-        AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids
-      ) == noErr
-    else { return [] }
-    return ids
+    getArray(system, address(kAudioHardwarePropertyDevices), filler: AudioDeviceID(0))
   }
 
-  /// User-facing name of a device, or `nil` if the lookup fails.
-  static func name(of deviceID: AudioDeviceID) -> String? {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioObjectPropertyName,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var name: Unmanaged<CFString>?
-    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-    guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &name) == noErr else {
-      return nil
-    }
-    return name?.takeRetainedValue() as String?
+  static func name(of device: AudioDeviceID) -> String? {
+    getString(device, kAudioObjectPropertyName)
   }
 
-  /// True if the device exposes any streams in the given direction.
-  static func hasStream(deviceID: AudioDeviceID, scope: CoreAudioScope) -> Bool {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyStreams,
-      mScope: scope.streamScope,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var size: UInt32 = 0
-    let status = AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size)
-    return status == noErr && size >= UInt32(MemoryLayout<AudioStreamID>.size)
+  static func uid(of device: AudioDeviceID) -> String? {
+    getString(device, kAudioDevicePropertyDeviceUID)
   }
 
-  /// HAL stream IDs for the given device + direction.
-  static func streams(of deviceID: AudioDeviceID, scope: CoreAudioScope) -> [AudioStreamID] {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyStreams,
-      mScope: scope.streamScope,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &size) == noErr,
-      size > 0
-    else { return [] }
-    let count = Int(size) / MemoryLayout<AudioStreamID>.size
-    var ids = [AudioStreamID](repeating: 0, count: count)
-    guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &ids) == noErr else {
-      return []
-    }
-    return ids
+  static func streams(of device: AudioDeviceID, scope: CoreAudioScope) -> [AudioStreamID] {
+    getArray(
+      device, address(kAudioDevicePropertyStreams, scope.propertyScope),
+      filler: AudioStreamID(0))
   }
 
-  /// Devices that have at least one stream in the requested direction,
-  /// each paired with its user-facing name. Devices that fail the
-  /// stream-config check (e.g. an output-only device queried in
-  /// `.input` scope) are filtered out.
+  /// Devices with at least one stream in `scope`, with their names.
   static func devices(scope: CoreAudioScope) -> [(id: AudioDeviceID, name: String)] {
     allIDs()
-      .filter { hasStream(deviceID: $0, scope: scope) }
+      .filter { !streams(of: $0, scope: scope).isEmpty }
       .map { ($0, name(of: $0) ?? "") }
   }
 
-  // MARK: Lookup
-
-  /// HAL ID of the system-default device for the given direction.
-  static func defaultDeviceID(scope: CoreAudioScope) -> AudioDeviceID? {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: scope.defaultDeviceSelector,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var id: AudioDeviceID = 0
-    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-    guard
-      AudioObjectGetPropertyData(
-        AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id
-      ) == noErr
-    else { return nil }
-    return id
-  }
-
-  /// HAL ID of a named device, or the system default when `name` is
-  /// `nil`. Returns `nil` if the named device can't be found.
+  /// The named device, or the system default when `name` is `nil` or empty.
   static func deviceID(forName name: String?, scope: CoreAudioScope) -> AudioDeviceID? {
-    if let name {
+    if let name, !name.isEmpty {
       return devices(scope: scope).first(where: { $0.name == name })?.id
     }
-    return defaultDeviceID(scope: scope)
+    return get(system, address(scope.defaultDeviceSelector), initial: AudioDeviceID(0))
+      .flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
   }
 
-  // MARK: Sample-rate control
-
-  /// Push the device's nominal sample rate, then poll until the
-  /// change has been committed. CoreAudio applies the change
-  /// asynchronously on a HAL thread; if we proceed straight to
-  /// `AudioUnitInitialize` the AudioUnit can latch the *old* rate
-  /// and silently sample-rate-convert from then on. Returns `true`
-  /// only when both the set call succeeded *and* the device's
-  /// reported rate matches `rate` within `~0.5 Hz` after the poll.
-  ///
-  /// Devices that don't support the requested rate return a
-  /// non-zero status from the set call; we surface that as `false`
-  /// without polling.
-  @discardableResult
-  static func setNominalSampleRate(_ deviceID: AudioDeviceID, _ rate: Double) -> Bool {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyNominalSampleRate,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var value = rate
-    let status = AudioObjectSetPropertyData(
-      deviceID, &addr, 0, nil,
-      UInt32(MemoryLayout<Float64>.size), &value
-    )
-    guard status == noErr else { return false }
-    // Poll up to ~250 ms for the device to actually flip rates.
-    // 5 ms granularity is fast enough that callers don't notice
-    // the wait while still letting the HAL settle.
-    let deadline = Date().addingTimeInterval(0.25)
-    while Date() < deadline {
-      if let current = nominalSampleRate(deviceID), abs(current - rate) < 0.5 {
-        return true
-      }
-      Thread.sleep(forTimeInterval: 0.005)
+  /// Total channel count of a device's streams in `scope`, from each
+  /// stream's virtual format.
+  static func channelCount(of device: AudioDeviceID, scope: CoreAudioScope) -> Int {
+    streams(of: device, scope: scope).reduce(0) { total, stream in
+      let format = get(
+        stream, address(kAudioStreamPropertyVirtualFormat),
+        initial: AudioStreamBasicDescription())
+      return total + Int(format?.mChannelsPerFrame ?? 0)
     }
-    return false
   }
 
-  /// Read the device's current nominal sample rate. Used to verify
-  /// that `setNominalSampleRate` actually took effect — CoreAudio
-  /// applies the change asynchronously, so callers should poll this
-  /// for a short window before falling back.
-  static func nominalSampleRate(_ deviceID: AudioDeviceID) -> Double? {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyNominalSampleRate,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var rate: Float64 = 0
-    var size = UInt32(MemoryLayout<Float64>.size)
-    let status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &rate)
-    return status == noErr ? rate : nil
+  static func isAlive(_ device: AudioDeviceID) -> Bool {
+    (get(device, address(kAudioDevicePropertyDeviceIsAlive), initial: UInt32(1)) ?? 1) != 0
   }
 
-  // MARK: Buffer frame size control
+  // MARK: Rate and buffer size
 
-  /// Set the device's buffer frame size for a given scope. Returns `true` on success.
+  static func nominalSampleRate(_ device: AudioDeviceID) -> Double? {
+    get(device, address(kAudioDevicePropertyNominalSampleRate), initial: Float64(0))
+  }
+
+  /// Set the nominal rate and wait (up to ~250 ms) for the HAL to apply it,
+  /// since the change is asynchronous. Returns whether the device now runs
+  /// at `rate`.
   @discardableResult
-  static func setBufferFrameSize(_ deviceID: AudioDeviceID, _ frames: UInt32, scope: CoreAudioScope)
+  static func setNominalSampleRate(_ device: AudioDeviceID, _ rate: Double) -> Bool {
+    if let current = nominalSampleRate(device), abs(current - rate) < 0.5 { return true }
+    guard set(device, address(kAudioDevicePropertyNominalSampleRate), Float64(rate)) else {
+      return false
+    }
+    return waitFor(seconds: 0.25) {
+      nominalSampleRate(device).map { abs($0 - rate) < 0.5 } ?? false
+    }
+  }
+
+  @discardableResult
+  static func setBufferFrameSize(_ device: AudioDeviceID, _ frames: Int, scope: CoreAudioScope)
     -> Bool
   {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyBufferFrameSize,
-      mScope: scope.streamScope,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var value = frames
-    let status = AudioObjectSetPropertyData(
-      deviceID, &addr, 0, nil,
-      UInt32(MemoryLayout<UInt32>.size), &value
-    )
-    return status == noErr
+    set(device, address(kAudioDevicePropertyBufferFrameSize, scope.propertyScope), UInt32(frames))
   }
 
-  /// Read the device's current buffer frame size for a given scope.
-  static func bufferFrameSize(_ deviceID: AudioDeviceID, scope: CoreAudioScope) -> UInt32? {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyBufferFrameSize,
-      mScope: scope.streamScope,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    var frames: UInt32 = 0
-    var size = UInt32(MemoryLayout<UInt32>.size)
-    let status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &frames)
-    return status == noErr ? frames : nil
+  /// Poll `condition` every 5 ms until it holds or `seconds` elapse.
+  /// Control-thread only.
+  static func waitFor(seconds: Double, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while true {
+      if condition() { return true }
+      if Date() >= deadline { return false }
+      Thread.sleep(forTimeInterval: 0.005)
+    }
   }
-
-  // MARK: Stream-format builder
-
-  /// Returns true if the device exposes the nominal-sample-rate
-  /// property — needed before installing a `RateChangeWatcher` so we
-  /// don't churn HAL listener registrations on devices that can't
-  /// publish rate changes anyway.
-  static func hasNominalSampleRateProperty(_ deviceID: AudioDeviceID) -> Bool {
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyNominalSampleRate,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    return AudioObjectHasProperty(deviceID, &addr)
-  }
-
-  /// Standard interleaved 32-bit linear-PCM ASBD used by both backends.
-  static func float32StreamFormat(
-    sampleRate: Double,
-    channels: Int
-  ) -> AudioStreamBasicDescription {
-    let bytesPerFrame = UInt32(4 * channels)
-    let flags: AudioFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
-    return AudioStreamBasicDescription(
-      mSampleRate: sampleRate,
-      mFormatID: kAudioFormatLinearPCM,
-      mFormatFlags: flags,
-      mBytesPerPacket: bytesPerFrame,
-      mFramesPerPacket: 1,
-      mBytesPerFrame: bytesPerFrame,
-      mChannelsPerFrame: UInt32(channels),
-      mBitsPerChannel: 32,
-      mReserved: 0
-    )
-  }
-}
-
-/// Watches a CoreAudio device's `kAudioDevicePropertyNominalSampleRate`
-/// and reports any change away from the rate the engine asked for.
-///
-/// Mirrors the role of `RateListener` in the Rust upstream
-/// (`coreaudio_backend/device.rs`), which uses the equivalent
-/// `coreaudio-rs` listener registration. The audio thread polls
-/// `pendingRateChange` once per chunk; on a real change it stops the
-/// engine with `.captureFormatChange(rate)` / `.playbackFormatChange(rate)`
-/// so the host can rebuild at the new rate.
-///
-/// Lifetime: created by `CoreAudioCapture.open()` /
-/// `CoreAudioPlayback.open()` *after* `setNominalSampleRate` has been
-/// applied (so the watcher's expected rate is the one we just pushed).
-/// `dispose()` removes the HAL listener and must run before the owner
-/// is deallocated — `deinit` calls it as a backstop.
-final class RateChangeWatcher: Sendable {
-  private let deviceID: AudioDeviceID
-  private let expectedRate: Double
-  /// Latest observed nominal rate, encoded as Double bit-pattern.
-  /// `0` is the "no change observed yet" sentinel — `0.0.bitPattern`
-  /// is also `0`, but a sample rate of 0 Hz is not a meaningful state
-  /// to surface to the engine.
-  private let latestRateBits = Atomic<UInt64>(0)
-  private let registered = Atomic<Bool>(false)
-
-  init(deviceID: AudioDeviceID, expectedRate: Double) {
-    self.deviceID = deviceID
-    self.expectedRate = expectedRate
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyNominalSampleRate,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    let opaque = Unmanaged.passUnretained(self).toOpaque()
-    let status = AudioObjectAddPropertyListener(
-      deviceID, &addr, rateChangeListenerCallback, opaque
-    )
-    registered.store(status == noErr, ordering: .releasing)
-  }
-
-  deinit { dispose() }
-
-  /// Latest rate observed via the HAL listener, or `nil` if no change
-  /// has fired yet or the observed rate matches the rate we asked
-  /// for. The `≈ 0.5 Hz` tolerance filters out the listener firing
-  /// for our own `setNominalSampleRate` write.
-  var pendingRateChange: Double? {
-    let bits = latestRateBits.load(ordering: .acquiring)
-    guard bits != 0 else { return nil }
-    let rate = Double(bitPattern: bits)
-    if abs(rate - expectedRate) < 0.5 { return nil }
-    return rate
-  }
-
-  func dispose() {
-    guard registered.load(ordering: .acquiring) else { return }
-    var addr = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyNominalSampleRate,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain
-    )
-    let opaque = Unmanaged.passUnretained(self).toOpaque()
-    AudioObjectRemovePropertyListener(
-      deviceID, &addr, rateChangeListenerCallback, opaque
-    )
-    registered.store(false, ordering: .releasing)
-  }
-
-  fileprivate func record(_ rate: Double) {
-    // Sample rate of 0 would alias the "not observed" sentinel,
-    // which can't happen on a real device but is worth excluding
-    // explicitly so a malformed report can't suppress the next
-    // legitimate change.
-    guard rate > 0 else { return }
-    latestRateBits.store(rate.bitPattern, ordering: .releasing)
-  }
-}
-
-/// HAL listener callback. Runs on a CoreAudio dispatch thread, never on
-/// the render thread, so the `AudioObjectGetPropertyData` query here
-/// is safe — but we still keep it to a single read + atomic store so
-/// the listener returns promptly.
-private let rateChangeListenerCallback: AudioObjectPropertyListenerProc = {
-  (deviceID, _, _, refCon) -> OSStatus in
-  guard let refCon else { return noErr }
-  let watcher = Unmanaged<RateChangeWatcher>.fromOpaque(refCon).takeUnretainedValue()
-  var addr = AudioObjectPropertyAddress(
-    mSelector: kAudioDevicePropertyNominalSampleRate,
-    mScope: kAudioObjectPropertyScopeGlobal,
-    mElement: kAudioObjectPropertyElementMain
-  )
-  var rate: Float64 = 0
-  var size = UInt32(MemoryLayout<Float64>.size)
-  let status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &rate)
-  if status == noErr {
-    watcher.record(rate)
-  }
-  return noErr
 }

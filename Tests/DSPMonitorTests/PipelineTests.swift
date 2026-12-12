@@ -13,7 +13,7 @@ import Testing
         samplerate: 44100, chunksize: 1024,
         capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let params = ProcessingParameters()
     _ = try Pipeline(config: config, processingParams: params)
   }
 
@@ -23,14 +23,14 @@ import Testing
         samplerate: 44100, chunksize: 1024,
         capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: params)
+    let params = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: params)
 
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     // Fill with sine wave
     for ch in 0..<2 {
       for t in 0..<1024 {
-        chunk[ch][t] = sin(2.0 * .pi * 1000.0 * Double(t) / 44100.0)
+        chunk[ch, t] = sin(2.0 * .pi * 1000.0 * Double(t) / 44100.0)
       }
     }
 
@@ -60,13 +60,13 @@ import Testing
     let step = PipelineStep(type: .filter, channel: 0, names: ["mygain"])
     config.pipeline = [step]
 
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: procParams)
+    let procParams = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: procParams)
 
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
       for t in 0..<1024 {
-        chunk[ch][t] = 1.0
+        chunk[ch, t] = 1.0
       }
     }
 
@@ -95,14 +95,14 @@ import Testing
     let step = PipelineStep(type: .mixer, name: "swap")
     config.pipeline = [step]
 
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: params)
+    let params = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: params)
 
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     // Fill channel 0 with 1.0, channel 1 with 2.0
     for t in 0..<1024 {
-      chunk[0][t] = 1.0
-      chunk[1][t] = 2.0
+      chunk[0, t] = 1.0
+      chunk[1, t] = 2.0
     }
 
     var output = AudioChunk(frames: 1024, channels: 2)
@@ -130,13 +130,13 @@ import Testing
     let step = PipelineStep(type: .filter, channel: 0, names: ["mygain"], bypassed: true)
     config.pipeline = [step]
 
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: procParams)
+    let procParams = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: procParams)
 
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
       for t in 0..<1024 {
-        chunk[ch][t] = 1.0
+        chunk[ch, t] = 1.0
       }
     }
 
@@ -165,14 +165,14 @@ import Testing
     let step = PipelineStep(type: .filter, channel: 2, names: ["mygain"])
     config.pipeline = [step]
 
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let procParams = ProcessingParameters()
     // Pipeline init doesn't validate channel bounds against chunk at runtime, it trusts config.
-    let pipeline = try Pipeline(config: config, processingParams: procParams)
+    var pipeline = try Pipeline(config: config, processingParams: procParams)
 
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
       for t in 0..<1024 {
-        chunk[ch][t] = 1.0
+        chunk[ch, t] = 1.0
       }
     }
 
@@ -190,16 +190,16 @@ import Testing
         samplerate: 44100, chunksize: 1024,
         capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: params)
+    let params = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: params)
 
     // Set target volume to -10dB
     params.targetVolume = -10.0
 
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
       for t in 0..<1024 {
-        chunk[ch][t] = 1.0
+        chunk[ch, t] = 1.0
       }
     }
 
@@ -217,16 +217,16 @@ import Testing
         samplerate: 44100, chunksize: 1024,
         capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    let params = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: params)
+    let params = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: params)
 
     // Mute!
     params.isMuted = true
 
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
       for t in 0..<1024 {
-        chunk[ch][t] = 1.0
+        chunk[ch, t] = 1.0
       }
     }
 
@@ -247,7 +247,7 @@ import Testing
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
     var fullConfig = config
     fullConfig.pipeline = [step]
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let procParams = ProcessingParameters()
     do {
       _ = try Pipeline(config: fullConfig, processingParams: procParams)
       Issue.record("Expected error to be thrown")
@@ -273,7 +273,7 @@ import Testing
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
     config.filters = ["mygain": filter]
     config.pipeline = [step]
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let procParams = ProcessingParameters()
     _ = try Pipeline(config: config, processingParams: procParams)
   }
 
@@ -289,7 +289,7 @@ import Testing
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
     config.filters = ["mygain": filter]
     config.pipeline = [step]
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let procParams = ProcessingParameters()
     _ = try Pipeline(config: config, processingParams: procParams)
   }
 
@@ -301,7 +301,7 @@ import Testing
         capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
     config.pipeline = [step]
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let procParams = ProcessingParameters()
     do {
       _ = try Pipeline(config: config, processingParams: procParams)
       Issue.record("Expected error to be thrown")
@@ -324,7 +324,7 @@ import Testing
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
     var fullConfig = config
     fullConfig.pipeline = [step]
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
+    let procParams = ProcessingParameters()
     do {
       _ = try Pipeline(config: fullConfig, processingParams: procParams)
       Issue.record("Expected error to be thrown")
@@ -352,9 +352,34 @@ import Testing
     let step = PipelineStep(type: .filter, channel: 0, names: ["myloud"])
     config.pipeline = [step]
 
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    _ = try Pipeline(config: config, processingParams: procParams)
+    // A 50 Hz tone sits under the 70 Hz low shelf. At reference volume the
+    // filter is inactive; 20 dB below reference it applies the full boost.
+    func gainDb(atVolume volume: PrcFmt) throws -> PrcFmt {
+      let procParams = ProcessingParameters()
+      procParams.targetVolume = volume
+      var pipeline = try Pipeline(config: config, processingParams: procParams)
+      var output = AudioChunk(frames: 1024, channels: 2)
+      var result: PrcFmt = 0
+      for block in 0..<8 {
+        var input = AudioChunk(frames: 1024, channels: 2)
+        for t in 0..<1024 {
+          let n = PrcFmt(block * 1024 + t)
+          input[0, t] = 0.1 * sin(2 * .pi * 50 * n / 44100)
+        }
+        try pipeline.process(input: input, into: &output)
+        if block == 7 {
+          let peak = (0..<1024).map { abs(output[0, $0]) }.max() ?? 0
+          // Output level relative to input, with the master volume removed.
+          result = 20 * log10(peak / 0.1) - volume
+        }
+      }
+      return result
+    }
 
+    let flat = try gainDb(atVolume: -20)
+    let boosted = try gainDb(atVolume: -40)
+    #expect(abs(flat) < 0.1, "inactive at reference level, got \(flat) dB")
+    #expect(boosted > 5, "expected low-shelf boost, got \(boosted) dB")
   }
 
   @Test func PipelineSequentialMixersZeroAllocationRecovery() throws {
@@ -386,14 +411,14 @@ import Testing
       PipelineStep(type: .mixer, name: "4to2"),
     ]
 
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: procParams)
+    let procParams = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: procParams)
 
     // Run multiple audio blocks sequential to ensure self-healing and permutation restores perfect shape
-    let chunk = AudioChunk(frames: 1024, channels: 2)
+    var chunk = AudioChunk(frames: 1024, channels: 2)
     for t in 0..<1024 {
-      chunk[0][t] = 1.0
-      chunk[1][t] = 2.0
+      chunk[0, t] = 1.0
+      chunk[1, t] = 2.0
     }
 
     // Process Block 1
@@ -404,10 +429,10 @@ import Testing
     #expect(abs(output1.waveforms[1][0] - 3.0) <= 1e-5)  // Left + Right
 
     // Process Block 2 (will throw channelCountMismatch if scratch buffers are in wrong slot)
-    let chunk2 = AudioChunk(frames: 1024, channels: 2)
+    var chunk2 = AudioChunk(frames: 1024, channels: 2)
     for t in 0..<1024 {
-      chunk2[0][t] = 3.0
-      chunk2[1][t] = 4.0
+      chunk2[0, t] = 3.0
+      chunk2[1, t] = 4.0
     }
     var output2 = AudioChunk(frames: 1024, channels: 2)
     try pipeline.process(input: chunk2, into: &output2)
@@ -421,8 +446,8 @@ import Testing
         samplerate: 44100, chunksize: 1024,
         capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
         playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    let procParams = ProcessingParameters(captureChannels: 2, playbackChannels: 2)
-    let pipeline = try Pipeline(config: config, processingParams: procParams)
+    let procParams = ProcessingParameters()
+    var pipeline = try Pipeline(config: config, processingParams: procParams)
 
     // 1. Test inputSizeMismatch
     let tooLargeInput = AudioChunk(frames: 2048, channels: 2)

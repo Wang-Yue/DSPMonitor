@@ -7,27 +7,16 @@ public enum LogLevel: String, CaseIterable, Identifiable, Sendable {
   case trace = "Trace"
   public var id: String { rawValue }
 
-  /// Compact byte encoding for `Atomic<UInt8>` storage in
-  /// `MutableLogLevel`. The exact mapping is internal.
-  public var rawByte: UInt8 {
+  /// Lower is more severe; a message is printed when its severity is at
+  /// most the current threshold's.
+  public var severity: Int {
     switch self {
-    case .off: return 0
-    case .error: return 1
-    case .warn: return 2
-    case .info: return 3
-    case .debug: return 4
-    case .trace: return 5
-    }
-  }
-
-  public init(rawByte: UInt8) {
-    switch rawByte {
-    case 0: self = .off
-    case 1: self = .error
-    case 2: self = .warn
-    case 4: self = .debug
-    case 5: self = .trace
-    default: self = .info
+    case .off: 0
+    case .error: 1
+    case .warn: 2
+    case .info: 3
+    case .debug: 4
+    case .trace: 5
     }
   }
 }
