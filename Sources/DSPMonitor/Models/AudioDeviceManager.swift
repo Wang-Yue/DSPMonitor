@@ -1,6 +1,6 @@
 // AudioDeviceManager - Audio device enumeration, capability fetching, and config management
 
-import CoreAudio
+import DSPBackend
 import DSPConfig
 import DSPLib
 import DSPLogging
@@ -27,6 +27,7 @@ final class AudioDeviceManager {
   // is connected and printing spurious "notConnected" errors on every launch.
   private var isInitializing = true
   private var isValidating = false
+  @ObservationIgnored private var deviceListWatcher: DeviceListWatcher?
 
   var playbackConfig: DeviceConfig = DeviceConfig() {
     didSet {
@@ -122,15 +123,12 @@ final class AudioDeviceManager {
   // MARK: - System Device Change Listener
 
   func startDeviceChangeListener() {
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioHardwarePropertyDevices,
-      mScope: kAudioObjectPropertyScopeGlobal,
-      mElement: kAudioObjectPropertyElementMain)
-
-    AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) {
-      [weak self] _, _ in
-      log.info("Audio devices changed, refreshing list")
-      self?.refreshDevices()
+    guard deviceListWatcher == nil else { return }
+    deviceListWatcher = DeviceListWatcher { [weak self] in
+      Task { @MainActor in
+        log.info("Audio devices changed, refreshing list")
+        self?.refreshDevices()
+      }
     }
   }
 

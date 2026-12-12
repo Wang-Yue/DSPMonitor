@@ -58,7 +58,6 @@ class LogManager {
   }
 
   private let pending: PendingLogs
-  private var updateTask: Task<Void, Never>?
 
   init() {
     pending = PendingLogs(limit: maxEntries)
@@ -79,7 +78,8 @@ class LogManager {
 
     // Publish in batches at 10 Hz so bursts of logs don't re-render the
     // console view once per line.
-    updateTask = Task { [weak self] in
+    // Ends on its own once the owner is released (weak capture).
+    Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(100))
         guard let self else { return }

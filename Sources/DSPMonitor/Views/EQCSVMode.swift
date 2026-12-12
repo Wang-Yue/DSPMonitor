@@ -26,7 +26,10 @@ struct EQCSVMode: View {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(csvText, forType: .string)
           copyFeedback = true
-          DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copyFeedback = false }
+          Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copyFeedback = false
+          }
         } label: {
           Label(
             copyFeedback ? "Copied!" : "Copy Text",

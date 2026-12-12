@@ -1,7 +1,7 @@
 // swift-tools-version:6.2
 import PackageDescription
 
-/// Library targets opt in to strict memory safety: every use of an unsafe
+/// All targets opt in to strict memory safety: every use of an unsafe
 /// construct must be acknowledged with `unsafe`.
 let libSettings: [SwiftSetting] = [.strictMemorySafety()]
 
@@ -76,7 +76,8 @@ let package = Package(
         "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFilters",
         "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
-      path: "Sources/DSPLib"
+      path: "Sources/DSPLib",
+      swiftSettings: libSettings
     ),
     .executableTarget(
       name: "DSPMonitor",
@@ -85,7 +86,8 @@ let package = Package(
         "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFilters",
         "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
-      path: "Sources/DSPMonitor"
+      path: "Sources/DSPMonitor",
+      swiftSettings: libSettings
     ),
     .testTarget(
       name: "DSPMonitorTests",

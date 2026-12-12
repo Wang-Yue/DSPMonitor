@@ -29,7 +29,7 @@ struct VolumeControlView: View {
       )
       .frame(width: 400)
 
-      Text(String(format: "%+.1f dB", settings.volume))
+      Text("\(settings.volume.fixed(1, sign: true)) dB")
         .font(.system(.caption, design: .monospaced))
         .foregroundStyle(settings.volume > 0 ? .red : .primary)
         .frame(width: 50, alignment: .trailing)

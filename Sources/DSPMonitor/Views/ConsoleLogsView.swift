@@ -72,12 +72,12 @@ struct ConsoleLogsView: View {
           }
           .padding()
         }
-        .onChange(of: logManager.entries.count) { _, _ in
-          if autoScroll, let last = logManager.entries.last {
-            DispatchQueue.main.async {
-              proxy.scrollTo(last.id, anchor: .bottom)
-            }
-          }
+        // Keyed on the newest id, not the count: the count stops changing
+        // once the log is full and old entries are trimmed.
+        .onChange(of: logManager.entries.last?.id) { _, lastID in
+          guard autoScroll, let lastID else { return }
+          // Scroll after this update has been laid out.
+          Task { proxy.scrollTo(lastID, anchor: .bottom) }
         }
       }
     }

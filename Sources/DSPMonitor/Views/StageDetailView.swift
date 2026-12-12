@@ -246,7 +246,7 @@ struct CrossfeedOptions: View {
 
           if let preset = PipelineStage.crossfeedPresets[stage.crossfeedLevel] {
             Text(
-              "Fc = \(String(format: "%.0f", preset.fc)) Hz, Level = \(String(format: "%.1f", preset.db)) dB — \(stage.crossfeedLevel.description)"
+              "Fc = \(preset.fc.fixed(0)) Hz, Level = \(preset.db.fixed(1)) dB — \(stage.crossfeedLevel.description)"
             )
             .font(.caption)
             .foregroundStyle(.tertiary)
@@ -281,7 +281,7 @@ struct CrossfeedOptions: View {
                   .frame(maxWidth: .infinity)
                   .frame(minWidth: 300)
                   .onChange(of: stage.cxFc) { _, _ in dsp.applyConfig() }
-                Text("\(String(format: "%.0f", stage.cxFc))")
+                Text("\(stage.cxFc.fixed(0))")
                   .font(.system(.body, design: .monospaced))
                   .fixedSize()
                 Spacer()
@@ -295,7 +295,7 @@ struct CrossfeedOptions: View {
                   .frame(maxWidth: .infinity)
                   .frame(minWidth: 300)
                   .onChange(of: stage.cxDb) { _, _ in dsp.applyConfig() }
-                Text("\(String(format: "%.1f", stage.cxDb))")
+                Text("\(stage.cxDb.fixed(1))")
                   .font(.system(.body, design: .monospaced))
                   .fixedSize()
                 Spacer()
@@ -313,22 +313,22 @@ struct CrossfeedOptions: View {
         Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
           GridRow {
             Text("Lowshelf").foregroundStyle(.secondary).bold()
-            Text("\(String(format: "%.1f Hz", cx.hiFreq))").font(
+            Text("\("\(cx.hiFreq.fixed(1)) Hz")").font(
               .system(.body, design: .monospaced))
-            Text("\(String(format: "%.2f dB", cx.hiGain))").font(
+            Text("\("\(cx.hiGain.fixed(2)) dB")").font(
               .system(.body, design: .monospaced))
             Text("Q 0.5").font(.system(.body, design: .monospaced)).foregroundStyle(.tertiary)
           }
           GridRow {
             Text("Lowpass").foregroundStyle(.secondary).bold()
-            Text("\(String(format: "%.0f Hz", cx.loFreq))").font(
+            Text("\("\(cx.loFreq.fixed(0)) Hz")").font(
               .system(.body, design: .monospaced))
             Text("1st order").font(.caption).foregroundStyle(.tertiary)
             Text("")
           }
           GridRow {
             Text("Cross gain").foregroundStyle(.secondary).bold()
-            Text("\(String(format: "%.2f dB", cx.loGain))").font(
+            Text("\("\(cx.loGain.fixed(2)) dB")").font(
               .system(.body, design: .monospaced))
             Text("")
             Text("")
@@ -465,7 +465,7 @@ struct EQSummaryCard: View {
       HStack {
         Text("Preamp Gain").foregroundStyle(.secondary)
         Spacer()
-        Text("\(String(format: "%+.1f dB", preset.preampGain))").font(
+        Text("\("\(preset.preampGain.fixed(1, sign: true)) dB")").font(
           .system(.body, design: .monospaced))
       }
       EQFrequencyResponseView(
@@ -509,7 +509,7 @@ struct LoudnessOptions: View {
             .frame(maxWidth: .infinity)
             .frame(minWidth: 200)
             .onChange(of: stage.loudnessReference) { _, _ in dsp.applyConfig() }
-          Text("\(String(format: "%.0f dB", stage.loudnessReference))").font(
+          Text("\("\(stage.loudnessReference.fixed(0)) dB")").font(
             .system(.body, design: .monospaced)
           ).fixedSize()
           Spacer()
@@ -523,7 +523,7 @@ struct LoudnessOptions: View {
             .frame(maxWidth: .infinity)
             .frame(minWidth: 200)
             .onChange(of: stage.loudnessLowBoost) { _, _ in dsp.applyConfig() }
-          Text("\(String(format: "%.1f dB", stage.loudnessLowBoost))").font(
+          Text("\("\(stage.loudnessLowBoost.fixed(1)) dB")").font(
             .system(.body, design: .monospaced)
           ).fixedSize()
           Spacer()
@@ -537,7 +537,7 @@ struct LoudnessOptions: View {
             .frame(maxWidth: .infinity)
             .frame(minWidth: 200)
             .onChange(of: stage.loudnessHighBoost) { _, _ in dsp.applyConfig() }
-          Text("\(String(format: "%.1f dB", stage.loudnessHighBoost))").font(
+          Text("\("\(stage.loudnessHighBoost.fixed(1)) dB")").font(
             .system(.body, design: .monospaced)
           ).fixedSize()
           Spacer()

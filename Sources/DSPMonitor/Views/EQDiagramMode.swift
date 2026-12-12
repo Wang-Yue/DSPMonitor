@@ -58,7 +58,7 @@ struct EQDiagramMode: View {
           .font(.caption).foregroundStyle(.secondary)
         Slider(value: $preset.preampGain, in: -20...12, step: 0.1)
           .controlSize(.small)
-        Text(String(format: "%+.1f dB", preset.preampGain))
+        Text("\(preset.preampGain.fixed(1, sign: true)) dB")
           .font(.system(.caption, design: .monospaced))
           .frame(width: 50, alignment: .trailing)
       }
@@ -287,12 +287,12 @@ struct EQBandChip: View {
       VStack(alignment: .leading, spacing: 1) {
         Text("#\(index) \(band.type.rawValue)").font(
           .system(size: 9, weight: isSelected ? .bold : .regular))
-        Text(String(format: "%.0f Hz", band.freq)).font(.system(size: 8, design: .monospaced))
+        Text("\(band.freq.fixed(0)) Hz").font(.system(size: 8, design: .monospaced))
         if band.type.hasGain {
-          Text(String(format: "%+.1f dB", band.gain)).font(.system(size: 8, design: .monospaced))
+          Text("\(band.gain.fixed(1, sign: true)) dB").font(.system(size: 8, design: .monospaced))
         }
         if band.type.hasQ {
-          Text(String(format: "Q %.2f", band.q)).font(.system(size: 8, design: .monospaced))
+          Text("Q \(band.q.fixed(2))").font(.system(size: 8, design: .monospaced))
         }
       }
     }.padding(.horizontal, 6).padding(.vertical, 3).background(

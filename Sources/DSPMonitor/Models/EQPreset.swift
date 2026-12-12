@@ -155,12 +155,12 @@ final class EQPreset: Identifiable, Codable, Equatable {
   // MARK: - AutoEq / EqualizerAPO CSV Format
 
   func toCSV() -> String {
-    var lines = ["Preamp: \(String(format: "%.1f", preampGain)) dB"]
+    var lines = ["Preamp: \(preampGain.fixed(1)) dB"]
     for (i, band) in bands.enumerated() {
       let state = band.isEnabled ? "ON" : "OFF"
       let type = band.type.shortName
-      let gainStr = band.type.hasGain ? "Gain \(String(format: "%.1f", band.gain)) dB " : ""
-      let qStr = band.type.hasQ ? "Q \(String(format: "%.2f", band.q))" : ""
+      let gainStr = band.type.hasGain ? "Gain \(band.gain.fixed(1)) dB " : ""
+      let qStr = band.type.hasQ ? "Q \(band.q.fixed(2))" : ""
       lines.append("Filter \(i + 1): \(state) \(type) Fc \(Int(band.freq)) Hz \(gainStr)\(qStr)")
     }
     return lines.joined(separator: "\n")

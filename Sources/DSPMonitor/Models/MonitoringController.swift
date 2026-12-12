@@ -28,7 +28,6 @@ final class MonitoringController {
 
   /// Current status to avoid late VU updates during inactive state.
   private var currentStatus: ProcessingState = .inactive
-  private var pollingTask: Task<Void, Never>?
 
   // MARK: - Init
 
@@ -42,13 +41,19 @@ final class MonitoringController {
     let savedPollingRate = UserDefaults.standard.double(forKey: "pollingRate")
     self.pollingRate = savedPollingRate > 0 ? savedPollingRate : 10.0
 
-    pollingTask = Task { @MainActor [weak self] in
-      while !Task.isCancelled {
-        guard let self else { break }
-        await self.poll()
-        try? await Task.sleep(for: .seconds(1.0 / self.pollingRate))
+    // `self` is only held for the duration of each poll, never across the
+    // sleep, so the loop ends once the controller is released.
+    Task { @MainActor [weak self] in
+      while let interval = await self?.pollOnce() {
+        try? await Task.sleep(for: .seconds(interval))
       }
     }
+  }
+
+  /// Polls once and returns the delay before the next poll.
+  private func pollOnce() async -> Double {
+    await poll()
+    return 1.0 / pollingRate
   }
 
   private func poll() async {

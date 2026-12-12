@@ -86,10 +86,6 @@ public actor SwiftDSPEngine {
     processingParams.isMuted = mute
   }
 
-  public func setLogLevel(_ level: LogLevel) {
-    Logger.level = level
-  }
-
   // MARK: Status
 
   public func getStatus() -> StateUpdate {

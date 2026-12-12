@@ -96,7 +96,7 @@ struct DevicePickerView: View {
   }
 
   private var latencyText: String {
-    String(format: "(%.1f ms latency)", devices.latencyMs)
+    "(\(devices.latencyMs.fixed(1)) ms latency)"
   }
 }
 

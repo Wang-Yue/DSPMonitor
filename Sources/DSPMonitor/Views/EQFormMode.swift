@@ -15,7 +15,7 @@ struct EQFormMode: View {
         Label("Preamp Gain", systemImage: "speaker.wave.2")
           .font(.subheadline)
         Slider(value: $preset.preampGain, in: -20...12, step: 0.1)
-        Text(String(format: "%+.1f dB", preset.preampGain))
+        Text("\(preset.preampGain.fixed(1, sign: true)) dB")
           .font(.system(.body, design: .monospaced))
           .frame(width: 60, alignment: .trailing)
       }
