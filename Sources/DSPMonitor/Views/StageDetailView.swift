@@ -391,7 +391,7 @@ struct EQOptions: View {
               if let preset = pipeline.eqPresets.first(where: { $0.id == stage.eqPresetID }) {
                 EQSummaryCard(
                   preset: preset,
-                  sampleRate: devices.captureConfig.sampleRate)
+                  sampleRate: devices.playbackConfig.sampleRate)
               }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -416,7 +416,7 @@ struct EQOptions: View {
                 {
                   EQSummaryCard(
                     preset: lPreset,
-                    sampleRate: devices.captureConfig.sampleRate)
+                    sampleRate: devices.playbackConfig.sampleRate)
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -443,7 +443,7 @@ struct EQOptions: View {
                 }) {
                   EQSummaryCard(
                     preset: rPreset,
-                    sampleRate: devices.captureConfig.sampleRate)
+                    sampleRate: devices.playbackConfig.sampleRate)
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -598,92 +598,5 @@ struct DCProtectionDescription: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
     }
-  }
-}
-
-// MARK: - Resampler Detail View
-
-struct ResamplerDetailView: View {
-  @Environment(AudioSettings.self) var settings
-  @Environment(DSPEngineController.self) var dsp
-  @Environment(AudioDeviceManager.self) var devices
-
-  var body: some View {
-    @Bindable var settings = settings
-    ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        HStack {
-          Image(systemName: "arrow.triangle.2.circlepath")
-            .font(.title2)
-            .foregroundStyle(settings.resamplerEnabled ? Color.accentColor : .secondary)
-          Text("Sample Rate Converter")
-            .font(.title2.bold())
-          Spacer()
-          Toggle("Enabled", isOn: $settings.resamplerEnabled)
-            .onChange(of: settings.resamplerEnabled) { _, _ in dsp.applyConfig() }
-        }
-
-        Divider()
-
-        Group {
-          GroupBox("Resampler Type") {
-            VStack(alignment: .leading, spacing: 12) {
-              HStack(spacing: 16) {
-                Text("Type")
-                  .font(.subheadline)
-                  .foregroundStyle(.secondary)
-                  .fixedSize()
-
-                Text("Synchronous")
-                  .font(.body)
-                  .bold()
-                  .frame(maxWidth: .infinity, alignment: .leading)
-
-                Spacer()
-              }
-            }
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          }
-
-          GroupBox("Sample Rates") {
-            VStack(alignment: .leading, spacing: 8) {
-              HStack(spacing: 16) {
-                Text("Capture").foregroundStyle(.secondary).fixedSize()
-                Text("\(formatRate(devices.captureConfig.sampleRate))").font(
-                  .system(.body, design: .monospaced))
-                Spacer()
-              }
-              HStack(spacing: 16) {
-                Text("Playback").foregroundStyle(.secondary).fixedSize()
-                Text("\(formatRate(devices.playbackConfig.sampleRate))").font(
-                  .system(.body, design: .monospaced))
-                Spacer()
-              }
-              let ratio =
-                Double(devices.playbackConfig.sampleRate) / Double(devices.captureConfig.sampleRate)
-              Text("Conversion ratio: \(String(format: "%.4f", ratio))").font(.caption)
-                .foregroundStyle(.tertiary)
-            }
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          }
-
-          Text(
-            "Resamples audio between capture and playback sample rates. Configure sample rates in the Devices page."
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .disabled(!settings.resamplerEnabled)
-        .opacity(settings.resamplerEnabled ? 1.0 : 0.5)
-
-        Spacer()
-      }
-      .padding()
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .background(Color(nsColor: .controlBackgroundColor))
   }
 }

@@ -25,7 +25,7 @@ final class AppState {
 
     let monitoring = MonitoringController(
       engine: engine,
-      devices: devices, settings: settings)
+      devices: devices)
 
     let dsp = DSPEngineController(
       engine: engine, devices: devices, settings: settings, pipeline: pipeline,

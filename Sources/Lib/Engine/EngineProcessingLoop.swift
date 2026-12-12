@@ -1,23 +1,17 @@
 // Processing thread body. Drains the capture→processing SPSC queue,
-// runs each chunk through the (optional) resampler and the pipeline,
-// then enqueues the result on the processing→playback queue.
+// runs each chunk through the pipeline, then enqueues it for playback.
 //
 // State ownership
 // ---------------
-// The pre-allocated scratch chunks (`resamplerScratch`,
-// `pipelineScratch`) are owned by this loop and only mutated here.
-// The resampler's own internal state is also single-threaded: the
-// playback thread publishes a relative ratio via the shared atomic,
-// and the processing thread consumes it once per chunk through
-// `setRelativeRatio`. No cross-thread mutation of resampler state.
+// The pre-allocated pipeline scratch chunk is owned by this loop and
+// only mutated here.
 //
 // Audio-thread invariants
 // -----------------------
-//   * No allocations in the steady state. Both scratch chunks are
-//     sized at init for the worst case across the configured
-//     rate-adjust range.
+//   * No allocations in the steady state. The scratch chunk is
+//     allocated at init for the configured chunk size.
 //   * No locks. The shared SPSC queues + semaphores carry chunks
-//     and wakeups; the resampler ratio is an atomic Double.
+//     and wakeups.
 //   * The thread sets a real-time scheduling policy on entry so the
 //     OS prefers it over background work.
 
@@ -25,7 +19,6 @@ import DSPAudio
 import DSPConfig
 import DSPLogging
 import DSPPipeline
-import DSPResampler
 import Foundation
 import Synchronization
 
@@ -41,11 +34,9 @@ final class EngineProcessingLoop: @unchecked Sendable {
   private let shared: EngineSharedState
   private let stateMachine: EngineStateMachine
   private let pipelineRate: Int
-  private let resampler: AudioResampler?
 
   private let pipelineQueue = SPSCQueue<Pipeline>(minimumCapacity: 2)
   private var activePipeline: Pipeline
-  private var resamplerScratch: AudioChunk
   private var pipelineScratch: AudioChunk
 
   private let onStop: (ProcessingStopReason) -> Void
@@ -54,18 +45,14 @@ final class EngineProcessingLoop: @unchecked Sendable {
     shared: EngineSharedState,
     stateMachine: EngineStateMachine,
     pipelineRate: Int,
-    resampler: AudioResampler?,
     pipeline: Pipeline,
-    resamplerScratch: AudioChunk,
     pipelineScratch: AudioChunk,
     onStop: @escaping (ProcessingStopReason) -> Void
   ) {
     self.shared = shared
     self.stateMachine = stateMachine
     self.pipelineRate = pipelineRate
-    self.resampler = resampler
     self.activePipeline = pipeline
-    self.resamplerScratch = resamplerScratch
     self.pipelineScratch = pipelineScratch
     self.onStop = onStop
   }
@@ -96,24 +83,6 @@ final class EngineProcessingLoop: @unchecked Sendable {
         processedCount += 1
 
         do {
-          // Resample if configured. The desired ratio is published
-          // by the rate-adjust controller via `shared.resamplerRatio`;
-          // we sync the resampler to it once per chunk. The
-          // resampler's internal state is otherwise owned exclusively
-          // by this thread, so no lock is required.
-          if let resampler = resampler {
-            resampler.setRelativeRatio(shared.resamplerRatio.value)
-
-            // Write into the pre-sized output scratch (sized to
-            // `resampler.maxOutputFrames`), then make that scratch
-            // our working chunk. We can't `swap` here — a non-1:1
-            // resampler has different input/output chunk sizes, so
-            // swapping would leave scratch holding a too-small array
-            // on the next iteration.
-            try resampler.process(input: chunk, into: &resamplerScratch)
-            chunk = resamplerScratch
-          }
-
           // Run through the pipeline using pre-allocated output
           // scratch.
           if let nextPipeline = pipelineQueue.dequeue() {

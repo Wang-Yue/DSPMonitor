@@ -6,13 +6,12 @@
 //
 //   * `EngineCaptureLoop`     — capture → DoP-decode → level meter
 //                               → SPSC queue.
-//   * `EngineProcessingLoop`  — SPSC dequeue → resample → pipeline
+//   * `EngineProcessingLoop`  — SPSC dequeue → pipeline
 //                               → SPSC enqueue.
-//   * `EnginePlaybackLoop`    — SPSC dequeue → rate-adjust controller
-//                               → device write.
+//   * `EnginePlaybackLoop`    — SPSC dequeue → device write.
 //
-// All cross-thread state (the stop flag, the SPSC queues, the
-// resampler-ratio atomic) lives in `EngineSharedState`. State
+// All cross-thread state (the stop flag and SPSC queues) lives in
+// `EngineSharedState`. State
 // machine + stop-reason publication lives in `EngineStateMachine`.
 //
 // Lock-free / allocation-free guarantees
@@ -21,8 +20,7 @@
 //     only `DispatchSemaphore` is used for signal/wait, which is
 //     a kernel signaling primitive (not a lock).
 //   * Every per-chunk allocation is pre-allocated at `start()` —
-//     the working capture chunk, the resampler output scratch,
-//     and the pipeline output scratch.
+//     the working capture chunk and pipeline output scratch.
 //   * The stall watchdog uses `clock_gettime_nsec_np` (vDSO read,
 //     no syscall) — no `Date()` on the hot path.
 
@@ -31,7 +29,6 @@ import DSPBackend
 import DSPConfig
 import DSPLogging
 import DSPPipeline
-import DSPResampler
 import Foundation
 import Synchronization
 
@@ -59,9 +56,7 @@ internal final class DSPEngineCore {
   private var playback: PlaybackBackend?
   private var processingLoop: EngineProcessingLoop?
 
-  /// Playback-side chunk size — `resampler.maxOutputFrames` when a
-  /// resampler is in use, otherwise `effectiveChunkSize`.
-  private var effectivePlaybackChunkSize: Int = 0
+  private var chunkSize: Int = 0
 
   // MARK: - Threading
 
@@ -89,29 +84,20 @@ internal final class DSPEngineCore {
     let runtime = try buildRuntime()
     self.capture = runtime.capture
     self.playback = runtime.playback
-    self.effectivePlaybackChunkSize = runtime.playbackChunkSize
+    self.chunkSize = runtime.chunkSize
 
     try runtime.capture.open()
     try runtime.playback.open()
 
-    // Pre-fill the playback ring with zeros so the CoreAudio render
-    // thread has a buffer of silence to drain during startup. If
-    // rate adjust is enabled we match its target level; otherwise
-    // we pre-fill a safe 4-chunk headroom.
-    let prefillFrames: Int
-    if currentConfig.devices.enableRateAdjust == true {
-      prefillFrames = currentConfig.devices.targetLevel ?? (runtime.playbackChunkSize * 2)
-    } else {
-      prefillFrames = runtime.playbackChunkSize * 4
-    }
-    try runtime.playback.prefillSilence(frames: prefillFrames)
+    // Keep a few chunks ready for the CoreAudio render thread at startup.
+    try runtime.playback.prefillSilence(frames: runtime.chunkSize * 4)
 
     spawnThreads(runtime: runtime)
 
     stateMachine.setState(.running)
     logger.info(
       "DSP engine started: %dHz, chunk=%d", .int(currentConfig.devices.samplerate),
-      .int(runtime.captureChunkSize))
+      .int(runtime.chunkSize))
   }
 
   internal func stop(reason: ProcessingStopReason = .none) {
@@ -156,7 +142,7 @@ internal final class DSPEngineCore {
     guard state != .inactive else { return }
     let newPipeline = try Pipeline(
       config: currentConfig, processingParams: processingParams,
-      explicitChunkSize: effectivePlaybackChunkSize)
+      explicitChunkSize: chunkSize)
     processingLoop?.setPipeline(newPipeline)
     logger.info("Pipeline rebuilt without audio-device restart")
   }
@@ -169,83 +155,34 @@ internal final class DSPEngineCore {
   private struct Runtime {
     let capture: CaptureBackend
     let playback: PlaybackBackend
-    let resampler: AudioResampler?
     let pipeline: Pipeline
-    let resamplerScratch: AudioChunk
     let pipelineScratch: AudioChunk
-    let captureChunkSize: Int
-    let playbackChunkSize: Int
+    let chunkSize: Int
     let pipelineRate: Int
-    let captureRate: Int
   }
 
   private func buildRuntime() throws -> Runtime {
-    // Resolve capture/playback rates. `capture_samplerate` is the
-    // upstream knob for "capture device runs at a different rate
-    // than the engine pipeline" — when set it forces the capture
-    // backend to open at that rate and configures the resampler
-    // with a non-1:1 base ratio. When unset both rates collapse
-    // to `samplerate` and any resampler runs at 1:1 (used solely
-    // as a drift-correction surface for rate-adjust).
     let pipelineRate = currentConfig.devices.samplerate
-    let captureRate = currentConfig.devices.captureSamplerate ?? pipelineRate
-
-    // Create the resampler first so we can adopt its (possibly
-    // rounded) chunk size before opening the audio devices.
-    let resampler: AudioResampler?
-    if let resamplerConfig = currentConfig.devices.resampler {
-      resampler = try createResampler(
-        config: resamplerConfig,
-        inputRate: captureRate,
-        outputRate: pipelineRate,
-        channels: currentConfig.devices.capture.channels,
-        chunkSize: currentConfig.devices.chunksize)
-    } else {
-      resampler = nil
-    }
-
-    // Adopt the resampler's input chunk size. `SynchronousResampler`
-    // rounds the requested size up to the smallest valid multiple
-    // of `inputRate / gcd(in, out)`; the rest of the engine has to
-    // honour that rounded value or `process(input:into:)` will
-    // throw `inputSizeMismatch`. The async resamplers don't round,
-    // so this is a no-op for them.
-    let requestedChunkSize = currentConfig.devices.chunksize
-    let captureChunkSize = resampler?.chunkSize ?? requestedChunkSize
-    let playbackChunkSize = resampler?.maxOutputFrames ?? captureChunkSize
-    if captureChunkSize != requestedChunkSize {
-      logger.info(
-        "Adopting resampler chunkSize=%d (config requested %d)",
-        .int(captureChunkSize), .int(requestedChunkSize))
-    }
+    let chunkSize = currentConfig.devices.chunksize
 
     let capture = try createCaptureBackend(
       config: currentConfig.devices.capture,
-      sampleRate: captureRate, chunkSize: captureChunkSize)
+      sampleRate: pipelineRate, chunkSize: chunkSize)
     let playback = try createPlaybackBackend(
       config: currentConfig.devices.playback,
-      sampleRate: pipelineRate, chunkSize: playbackChunkSize)
-
-    // Pre-allocate scratch buffers sized for the worst case across
-    // the configured rate-adjust range.
-    var resamplerScratch = AudioChunk(
-      frames: resampler?.maxOutputFrames ?? captureChunkSize,
-      channels: currentConfig.devices.capture.channels)
-    resamplerScratch.validFrames = 0
+      sampleRate: pipelineRate, chunkSize: chunkSize)
 
     let pipeline = try Pipeline(
       config: currentConfig, processingParams: processingParams,
-      explicitChunkSize: playbackChunkSize)
+      explicitChunkSize: chunkSize)
 
     var pipelineScratch = AudioChunk(
-      frames: playbackChunkSize, channels: currentConfig.devices.playback.channels)
+      frames: chunkSize, channels: currentConfig.devices.playback.channels)
     pipelineScratch.validFrames = 0
 
     return Runtime(
-      capture: capture, playback: playback, resampler: resampler, pipeline: pipeline,
-      resamplerScratch: resamplerScratch, pipelineScratch: pipelineScratch,
-      captureChunkSize: captureChunkSize, playbackChunkSize: playbackChunkSize,
-      pipelineRate: pipelineRate, captureRate: captureRate
+      capture: capture, playback: playback, pipeline: pipeline,
+      pipelineScratch: pipelineScratch, chunkSize: chunkSize, pipelineRate: pipelineRate
     )
   }
 
@@ -258,9 +195,9 @@ internal final class DSPEngineCore {
       capture: runtime.capture,
       playback: runtime.playback,
       processingParams: processingParams,
-      chunkSize: runtime.captureChunkSize,
+      chunkSize: runtime.chunkSize,
       channels: currentConfig.devices.capture.channels,
-      samplerate: runtime.captureRate,
+      samplerate: runtime.pipelineRate,
       silenceThresholdDb: currentConfig.devices.silenceThreshold ?? 0,
       silenceTimeoutSeconds: currentConfig.devices.silenceTimeout ?? 0,
       onStop: { [weak self] reason in self?.stop(reason: reason) }
@@ -270,25 +207,16 @@ internal final class DSPEngineCore {
       shared: shared,
       stateMachine: stateMachine,
       pipelineRate: runtime.pipelineRate,
-      resampler: runtime.resampler,
       pipeline: runtime.pipeline,
-      resamplerScratch: runtime.resamplerScratch,
       pipelineScratch: runtime.pipelineScratch,
       onStop: { [weak self] reason in self?.stop(reason: reason) }
     )
 
-    let rateAdjustEnabled = currentConfig.devices.enableRateAdjust == true
-    let adjustPeriod = currentConfig.devices.adjustPeriod ?? 10.0
-    let targetLevel = currentConfig.devices.targetLevel ?? (runtime.playbackChunkSize * 2)
     let playbackLoop = EnginePlaybackLoop(
       shared: shared,
-      capture: runtime.capture,
       playback: runtime.playback,
       pipelineRate: runtime.pipelineRate,
-      chunkSize: runtime.playbackChunkSize,
-      rateAdjustEnabled: rateAdjustEnabled,
-      adjustPeriod: adjustPeriod,
-      targetLevel: targetLevel,
+      chunkSize: runtime.chunkSize,
       onStop: { [weak self] reason in self?.stop(reason: reason) }
     )
 

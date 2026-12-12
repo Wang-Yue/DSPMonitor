@@ -45,7 +45,7 @@ struct EQPresetDetailView: View {
       case .diagram:
         EQDiagramMode(
           preset: preset, selectedBandID: $selectedBandID,
-          sampleRate: devices.captureConfig.sampleRate)
+          sampleRate: devices.playbackConfig.sampleRate)
       case .form: EQFormMode(preset: preset, selectedBandID: $selectedBandID)
       case .csv: EQCSVMode(preset: preset)
       }

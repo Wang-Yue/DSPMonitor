@@ -78,6 +78,14 @@ public enum ConfigLoader {
     guard config.devices.playback.channels > 0 else {
       throw ConfigError.validationError("Playback channels must be positive")
     }
+    guard config.devices.capture.device == config.devices.playback.device else {
+      throw ConfigError.validationError(
+        "CoreAudio loopback capture must use the playback device")
+    }
+    guard config.devices.capture.channels == config.devices.playback.channels else {
+      throw ConfigError.validationError(
+        "CoreAudio loopback capture and playback channel counts must match")
+    }
   }
 
   /// Walk the pipeline tracking the channel count through each step.

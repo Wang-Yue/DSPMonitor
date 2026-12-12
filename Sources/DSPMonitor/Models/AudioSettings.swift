@@ -3,11 +3,6 @@
 import Foundation
 import Observation
 
-enum ResamplerType: String, Codable, Sendable, CaseIterable, Identifiable {
-  case synchronous = "Synchronous"
-  var id: String { rawValue }
-}
-
 @MainActor
 @Observable
 final class AudioSettings {
@@ -16,24 +11,6 @@ final class AudioSettings {
   var chunkSize: Int = 1024 {
     didSet {
       defaults.set(chunkSize, forKey: "chunksize")
-      onChanged?()
-    }
-  }
-  var enableRateAdjust: Bool = false {
-    didSet {
-      defaults.set(enableRateAdjust, forKey: "enableRateAdjust")
-      onChanged?()
-    }
-  }
-  var resamplerEnabled: Bool = false {
-    didSet {
-      defaults.set(resamplerEnabled, forKey: "resamplerEnabled")
-      onChanged?()
-    }
-  }
-  var resamplerType: ResamplerType = .synchronous {
-    didSet {
-      defaults.set(resamplerType.rawValue, forKey: "resamplerType")
       onChanged?()
     }
   }
@@ -66,14 +43,7 @@ final class AudioSettings {
     chunkSize = savedChunkSize > 0 ? savedChunkSize : 1024
     volume = defaults.float(forKey: "volume")
     isMuted = defaults.bool(forKey: "isMuted")
-    enableRateAdjust = defaults.bool(forKey: "enableRateAdjust")
-    resamplerEnabled = defaults.bool(forKey: "resamplerEnabled")
-
     silenceThreshold = defaults.object(forKey: "silenceThreshold") as? Int ?? -60
     silenceTimeout = defaults.object(forKey: "silenceTimeout") as? Int ?? 0
-
-    if let t = defaults.string(forKey: "resamplerType"), let type = ResamplerType(rawValue: t) {
-      resamplerType = type
-    }
   }
 }

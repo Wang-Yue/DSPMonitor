@@ -57,13 +57,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
 
   public var pendingRateChange: Double? { rateWatcher?.pendingRateChange }
 
-  public var bufferLevel: Int {
-    // SPSC rings carry the same available count across channels (the
-    // producer fills all of them in lockstep), so channel 0 is
-    // representative.
-    playbackRings.first?.availableToRead ?? 0
-  }
-
   public init(config: PlaybackDeviceConfig, sampleRate: Int, chunkSize: Int) {
     self.deviceName = config.device
     self.channels = config.channels
@@ -313,13 +306,9 @@ public final class CoreAudioPlayback: PlaybackBackend {
   }
 
   public func prefillSilence(frames: Int) throws {
-    // Push `frames` zeros into every channel ring so the
-    // playback callback finds the buffer pre-filled to roughly
-    // `target_level` before any real audio arrives. Without
-    // this, the rate-adjust controller's first measurements
-    // start from an empty buffer and have to climb to target —
-    // the integral term overshoots before settling. Cap at the
-    // ring's capacity to avoid blowing past the SPSC headroom.
+    // Prime the playback callback with silence before the first
+    // processed chunk arrives. Cap at the ring's capacity to avoid
+    // blowing past the SPSC headroom.
     guard frames > 0 else { return }
     let cap = ringBufferSize
     let toWrite = Swift.min(frames, cap)

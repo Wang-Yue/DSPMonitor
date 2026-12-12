@@ -26,26 +26,14 @@ let package = Package(
       path: "Sources/Lib/Logging"
     ),
     .target(
-      name: "DSPFFT",
-      dependencies: [],
-      path: "Sources/Lib/FFT",
-      linkerSettings: [.linkedFramework("Accelerate")]
-    ),
-    .target(
       name: "DSPMixer",
       dependencies: ["DSPConfig", "DSPAudio"],
       path: "Sources/Lib/Mixer"
     ),
     .target(
       name: "DSPFilters",
-      dependencies: ["DSPConfig", "DSPAudio", "DSPFFT"],
+      dependencies: ["DSPConfig", "DSPAudio"],
       path: "Sources/Lib/Filters",
-      linkerSettings: [.linkedFramework("Accelerate")]
-    ),
-    .target(
-      name: "DSPResampler",
-      dependencies: ["DSPConfig", "DSPAudio", "DSPFFT", "DSPLogging"],
-      path: "Sources/Lib/Resampler"
     ),
     .target(
       name: "DSPPipeline",
@@ -64,8 +52,7 @@ let package = Package(
     .target(
       name: "DSPEngine",
       dependencies: [
-        "DSPConfig", "DSPAudio", "DSPResampler", "DSPPipeline",
-        "DSPBackend", "DSPLogging",
+        "DSPConfig", "DSPAudio", "DSPPipeline", "DSPBackend", "DSPLogging",
       ],
       path: "Sources/Lib/Engine"
     ),
@@ -74,8 +61,8 @@ let package = Package(
     .target(
       name: "DSPLib",
       dependencies: [
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFFT", "DSPFilters",
-        "DSPLogging", "DSPMixer", "DSPPipeline", "DSPResampler",
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFilters",
+        "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
       path: "Sources/DSPLib"
     ),
@@ -83,8 +70,8 @@ let package = Package(
       name: "DSPMonitor",
       dependencies: [
         "DSPLib",
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFFT", "DSPFilters",
-        "DSPLogging", "DSPMixer", "DSPPipeline", "DSPResampler",
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFilters",
+        "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
       path: "Sources/DSPMonitor"
     ),

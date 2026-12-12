@@ -11,7 +11,6 @@ import Observation
 final class MonitoringController {
   let engine: DSPEngine
   let devices: AudioDeviceManager
-  let settings: AudioSettings
 
   var pollingRate: Double = 10.0 {
     didSet {
@@ -32,11 +31,10 @@ final class MonitoringController {
 
   init(
     engine: DSPEngine,
-    devices: AudioDeviceManager, settings: AudioSettings
+    devices: AudioDeviceManager
   ) {
     self.engine = engine
     self.devices = devices
-    self.settings = settings
 
     let savedPollingRate = UserDefaults.standard.double(forKey: "pollingRate")
     self.pollingRate = savedPollingRate > 0 ? savedPollingRate : 10.0
@@ -78,13 +76,7 @@ final class MonitoringController {
       print("[MonitoringController] Playback error: \(message)")
     case .captureFormatChange(let newRate):
       print("[MonitoringController] Capture format change detected, switching to \(newRate) Hz")
-      if settings.resamplerEnabled {
-        devices.captureConfig.sampleRate = newRate
-      } else {
-        // When the resampler is disabled, capture rate will follow the playback rate.
-        // So change the playback rate to the new capture rate.
-        devices.playbackConfig.sampleRate = newRate
-      }
+      devices.playbackConfig.sampleRate = newRate
       onRestartEngine?()
     case .playbackFormatChange(let newRate):
       print("[MonitoringController] Playback format change detected, switching to \(newRate) Hz")

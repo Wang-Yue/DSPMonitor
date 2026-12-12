@@ -12,7 +12,6 @@ public struct DeviceConfig: Equatable, Sendable, Codable {
   public var channels: Int
   public var sampleRate: Int
   public var format: String
-  public var isLoopback: Bool?
 
   /// `nil` -> system default (capabilities.name is "").
   /// Setting this replaces capabilities with a bare descriptor (capability_sets cleared),

@@ -79,14 +79,13 @@ final class DSPEngineController {
   func buildConfig() -> DSPConfiguration {
     let captureConfig = CaptureDeviceConfig(
       type: .coreAudio,
-      channels: 2,
-      device: devices.captureConfig.deviceName,
-      loopback: devices.captureConfig.isLoopback == true
+      channels: devices.playbackConfig.channels,
+      device: devices.playbackConfig.deviceName
     )
 
     let playbackConfig = PlaybackDeviceConfig(
       type: .coreAudio,
-      channels: 2,
+      channels: devices.playbackConfig.channels,
       device: devices.playbackConfig.deviceName,
       exclusive: devices.exclusiveMode
     )
@@ -102,14 +101,6 @@ final class DSPEngineController {
       devicesConfig.silenceThreshold = Double(settings.silenceThreshold)
       devicesConfig.silenceTimeout = Double(settings.silenceTimeout)
     }
-
-    if settings.resamplerEnabled {
-      devicesConfig.captureSamplerate = devices.captureConfig.sampleRate
-      let resampler = ResamplerConfig(type: .synchronous)
-      devicesConfig.resampler = resampler
-    }
-
-    if settings.enableRateAdjust { devicesConfig.enableRateAdjust = true }
 
     var filters: [String: FilterConfig] = [:]
     var mixers: [String: MixerConfig] = [:]
@@ -169,10 +160,10 @@ final class DSPEngineController {
       await engine.setMute(settings.isMuted)
       await engine.setVolume(settings.volume)
 
-      if devices.captureConfig.channels < 2 || devices.playbackConfig.channels < 2 {
+      if devices.playbackConfig.channels < 2 {
         throw AudioBackendError.configParse(
           message:
-            "Capture and Playback devices must have at least 2 channels selected for 2in-2out flow (Capture: \(devices.captureConfig.channels), Playback: \(devices.playbackConfig.channels))."
+            "The selected CoreAudio output must have at least 2 channels for the 2in-2out flow."
         )
       }
 

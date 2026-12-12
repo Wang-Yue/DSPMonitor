@@ -72,7 +72,7 @@ test:
 	@echo "🧪 Running Swift tests..."
 	$(SWIFT) test --skip FilterBenchmarkTests
 
-## bench: Run the resampler benchmark suite in release mode
+## bench: Run filter benchmarks in release mode
 bench:
 	@echo "⏱️  Running Filter benchmarks in release mode..."
 	$(SWIFT) test -c release --filter FilterBenchmarkTests

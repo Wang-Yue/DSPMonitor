@@ -26,8 +26,7 @@ import Testing
     return harnessPath(named: "cdsp_filter_compare")
   }
 
-  /// Locate a Rust harness binary alongside this test file. See the comment
-  /// in `ResamplerComparisonTests.harnessBinary(named:)` for the layout.
+  /// Locate a Rust harness binary alongside this test file.
   static func harnessPath(named name: String, file: String = #filePath) -> String {
     let url = URL(fileURLWithPath: file)
       .deletingLastPathComponent()  // DSPMonitorTests

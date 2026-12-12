@@ -40,16 +40,6 @@ public protocol CaptureBackend: AnyObject {
   /// `ProcessingStopReason.captureFormatChange` when a user (or
   /// another app) flips the device rate at runtime.
   var pendingRateChange: Double? { get }
-  /// `true` when the capture device exposes a tunable clock — at
-  /// the moment that's BlackHole 0.5.0+ on macOS, which advertises
-  /// an "Internal Adjustable" clock source. When `true`, the
-  /// rate-adjust loop sends corrections through `setPitch(_:)`
-  /// instead of nudging the resampler ratio (bit-perfect path).
-  var pitchControlSupported: Bool { get }
-  /// Apply a clock-pitch correction to the capture device.
-  /// `multiplier` is close to `1.0` (typically `1.0 ± 0.001`).
-  /// No-op for backends without tunable clocks.
-  func setPitch(_ multiplier: Double)
 
   /// Wait for new samples to become available, up to the given timeout.
   func wait(timeout: DispatchTime) -> Bool
@@ -57,8 +47,6 @@ public protocol CaptureBackend: AnyObject {
 
 extension CaptureBackend {
   public var pendingRateChange: Double? { nil }
-  public var pitchControlSupported: Bool { false }
-  public func setPitch(_ multiplier: Double) {}
   public func wait(timeout: DispatchTime) -> Bool {
     Thread.sleep(forTimeInterval: 0.001)
     return false
@@ -73,16 +61,12 @@ public protocol PlaybackBackend: AnyObject {
   func write(chunk: AudioChunk) throws
   /// Close the playback device
   func close()
-  /// Get the current playback buffer level in samples
-  var bufferLevel: Int { get }
   /// See `CaptureBackend.pendingRateChange`. Used to surface
   /// `ProcessingStopReason.playbackFormatChange`.
   var pendingRateChange: Double? { get }
   /// Push `frames` zero samples per channel into the output ring
   /// before the engine's first real chunk arrives. Used at startup
-  /// so the rate-adjust controller sees a buffer level near
-  /// `target_level` from its first measurement, instead of having
-  /// to ramp up from empty.
+  /// to avoid an initial underrun while the processing pipeline starts.
   func prefillSilence(frames: Int) throws
   /// Flag to indicate if the playback is currently paused, to suppress underrun warnings.
   var isPaused: Bool { get set }

@@ -17,8 +17,6 @@
 //                         consumer = playback.
 //   capturedSemaphore   — capture signals, processing waits.
 //   processedSemaphore  — processing signals, playback waits.
-//   resamplerRatio      — playback writes (rate-adjust controller),
-//                         processing reads (per chunk). 64-bit atomic.
 //   capturedDropCounter — capture writes (dropped enqueues),
 //                         actor reads (monitoring). Atomic<UInt64>.
 //
@@ -59,11 +57,6 @@ final class EngineSharedState: Sendable {
   /// Stop flag. Written exactly once (false → true) per engine run.
   /// Each loop polls between iterations and exits when set.
   let shouldStop = Atomic<Bool>(false)
-
-  /// Resampler relative-ratio (≈ 1.0). Published by the playback
-  /// thread (rate-adjust controller); consumed by the processing
-  /// thread once per chunk via `setRelativeRatio`.
-  let resamplerRatio = AtomicDouble(1.0)
 
   /// Monotonic count of chunks dropped at the capture→processing
   /// boundary because `capturedQueue` was full. Bumped from the

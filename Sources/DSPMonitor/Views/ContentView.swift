@@ -38,7 +38,6 @@ enum SidebarItem: Hashable {
   case devices
   case logs
   case dashboard
-  case resampler
   case stage(Int)
   /// Identified by UUID rather than array index so deleting a
   /// preset doesn't leave stale indices in `ForEach` closures
@@ -81,7 +80,7 @@ struct ToolbarView: ToolbarContent {
         }
       }
 
-      Text("\(devices.captureConfig.sampleRate) Hz")
+      Text("\(devices.playbackConfig.sampleRate) Hz")
         .font(.system(.body, design: .monospaced))
         .foregroundStyle(.secondary)
         .padding(.trailing, 8)
@@ -94,7 +93,6 @@ struct ToolbarView: ToolbarContent {
 // MARK: - Sidebar
 
 struct SidebarView: View {
-  @Environment(AudioSettings.self) var settings
   @Environment(PipelineStore.self) var pipeline
   @Environment(AppState.self) var appState
   @Binding var selection: SidebarItem?
@@ -115,9 +113,6 @@ struct SidebarView: View {
       }
 
       Section("Pipeline") {
-        ResamplerSidebarRow()
-          .tag(SidebarItem.resampler)
-
         ForEach(pipeline.stages.indices, id: \.self) { index in
           PipelineSidebarRow(stage: pipeline.stages[index])
             .tag(SidebarItem.stage(index))
@@ -185,12 +180,6 @@ struct DetailPanel: View {
       case .logs:
         ConsoleLogsView()
           .environment(appState.logManager)
-      case .resampler:
-        ResamplerDetailView()
-          .padding()
-          .frame(maxHeight: .infinity, alignment: .top)
-          .background(Color(nsColor: .controlBackgroundColor))
-
       case .eqPreset(let id):
         if let preset = pipeline.eqPresets.first(where: { $0.id == id }) {
           EQPresetDetailView(preset: preset)
@@ -210,26 +199,6 @@ struct DetailPanel: View {
 }
 
 // MARK: - Pipeline Sidebar Rows
-
-struct ResamplerSidebarRow: View {
-  @Environment(AudioSettings.self) var settings
-
-  var body: some View {
-    @Bindable var settings = settings
-    HStack {
-      Image(systemName: "arrow.triangle.2.circlepath")
-        .frame(width: 20)
-        .foregroundStyle(settings.resamplerEnabled ? Color.accentColor : Color.secondary)
-      Text("Resampler")
-        .foregroundStyle(settings.resamplerEnabled ? .primary : .secondary)
-      Spacer()
-      Toggle("", isOn: $settings.resamplerEnabled)
-        .labelsHidden()
-        .toggleStyle(.switch)
-        .controlSize(.mini)
-    }
-  }
-}
 
 struct EQPresetSidebarRow: View {
   let preset: EQPreset

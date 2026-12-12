@@ -136,21 +136,31 @@ public struct CaptureDeviceConfig: Codable, Equatable, Sendable {
   public var type: AudioBackendType
   public var channels: Int
   public var device: String?
-  public var loopback: Bool?
+  public var loopback: Bool { true }
 
   enum CodingKeys: String, CodingKey {
     case type, channels, device, loopback
   }
 
-  public init(
-    type: AudioBackendType, channels: Int, device: String? = nil, format: String? = nil,
-    loopback: Bool = false
-  ) {
-    _ = format
+  public init(type: AudioBackendType, channels: Int, device: String? = nil) {
     self.type = type
     self.channels = channels
     self.device = device
-    self.loopback = loopback ? true : nil
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    type = try container.decode(AudioBackendType.self, forKey: .type)
+    channels = try container.decode(Int.self, forKey: .channels)
+    device = try container.decodeIfPresent(String.self, forKey: .device)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(type, forKey: .type)
+    try container.encode(channels, forKey: .channels)
+    try container.encodeIfPresent(device, forKey: .device)
+    try container.encode(true, forKey: .loopback)
   }
 }
 
@@ -177,25 +187,15 @@ public struct PlaybackDeviceConfig: Codable, Equatable, Sendable {
 public struct DevicesConfig: Codable, Equatable, Sendable {
   public var samplerate: Int
   public var chunksize: Int
-  public var enableRateAdjust: Bool?
-  public var targetLevel: Int?
-  public var adjustPeriod: Double?
-  public var resampler: ResamplerConfig?
   public var capture: CaptureDeviceConfig
   public var playback: PlaybackDeviceConfig
-  /// Capture sample rate when different from playback (requires resampler)
-  public var captureSamplerate: Int?
   /// Silence detection threshold (dB). 0 = disabled.
   public var silenceThreshold: Double?
   /// Silence detection timeout (seconds). 0 = disabled.
   public var silenceTimeout: Double?
 
   enum CodingKeys: String, CodingKey {
-    case samplerate, chunksize, resampler, capture, playback
-    case enableRateAdjust = "enable_rate_adjust"
-    case targetLevel = "target_level"
-    case adjustPeriod = "adjust_period"
-    case captureSamplerate = "capture_samplerate"
+    case samplerate, chunksize, capture, playback
     case silenceThreshold = "silence_threshold"
     case silenceTimeout = "silence_timeout"
   }

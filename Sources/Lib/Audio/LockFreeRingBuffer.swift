@@ -22,8 +22,7 @@
 //
 //   * `AtomicDouble` — a wait-free `Double` atom built on
 //     `Atomic<UInt64>` round-tripped through the IEEE-754 bit pattern.
-//     Used by the rate-adjust loop to publish the resampler ratio
-//     from the playback thread to the processing thread.
+//     Used for lock-free publication of audio measurements.
 //
 // Real-time discipline
 // --------------------

@@ -31,16 +31,20 @@ import Testing
     #expect(config.devices.playback.channels == 2)
   }
 
-  @Test func coreAudioCaptureLoopbackConfigRoundTrips() throws {
+  @Test func coreAudioCaptureConfigAlwaysUsesLoopback() throws {
     let capture = CaptureDeviceConfig(
-      type: .coreAudio, channels: 2, device: "Built-in Output", loopback: true)
+      type: .coreAudio, channels: 2, device: "Built-in Output")
     let data = try JSONEncoder().encode(capture)
     let decoded = try JSONDecoder().decode(CaptureDeviceConfig.self, from: data)
-    #expect(decoded.loopback == true)
+    #expect(decoded.loopback)
 
     let legacyData = Data(#"{"type":"CoreAudio","channels":2}"#.utf8)
     let legacy = try JSONDecoder().decode(CaptureDeviceConfig.self, from: legacyData)
-    #expect(legacy.loopback == nil)
+    #expect(legacy.loopback)
+
+    let nonLoopbackData = Data(#"{"type":"CoreAudio","channels":2,"loopback":false}"#.utf8)
+    let nonLoopback = try JSONDecoder().decode(CaptureDeviceConfig.self, from: nonLoopbackData)
+    #expect(nonLoopback.loopback)
   }
 
   @Test func ParseInvalidJSON() {
@@ -137,6 +141,44 @@ import Testing
       }
       #expect(msg.contains("Playback channels must be positive"))
 
+    }
+  }
+
+  @Test func ValidateLoopbackDeviceMatchesPlayback() {
+    let config = DSPConfiguration(
+      devices: DevicesConfig(
+        samplerate: 44100, chunksize: 1024,
+        capture: CaptureDeviceConfig(
+          type: .coreAudio, channels: 2, device: "Built-in Microphone"),
+        playback: PlaybackDeviceConfig(
+          type: .coreAudio, channels: 2, device: "Built-in Output")))
+    do {
+      try ConfigLoader.validate(config)
+      Issue.record("Expected error to be thrown")
+    } catch {
+      guard case ConfigError.validationError(let message) = error else {
+        Issue.record("Expected validationError, got \(error)")
+        return
+      }
+      #expect(message.contains("capture must use the playback device"))
+    }
+  }
+
+  @Test func ValidateLoopbackChannelsMatchPlayback() {
+    let config = DSPConfiguration(
+      devices: DevicesConfig(
+        samplerate: 44100, chunksize: 1024,
+        capture: CaptureDeviceConfig(type: .coreAudio, channels: 1, device: "Built-in Output"),
+        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2, device: "Built-in Output")))
+    do {
+      try ConfigLoader.validate(config)
+      Issue.record("Expected error to be thrown")
+    } catch {
+      guard case ConfigError.validationError(let message) = error else {
+        Issue.record("Expected validationError, got \(error)")
+        return
+      }
+      #expect(message.contains("channel counts must match"))
     }
   }
 

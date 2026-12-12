@@ -91,7 +91,7 @@ Fixtures/BinaryLibraries/Static/Package1/Simple.artifactbundle/build
 RustBridge/target/
 RustBridge/generated/
 
-# Rust harnesses for filter/resampler comparison tests (Tests/RustHarnesses/).
+# Rust harnesses for filter comparison tests (Tests/RustHarnesses/).
 # The Cargo workspace builds reference binaries that the Swift tests invoke;
 # only the source needs to live in git — the build artifacts and lockfile
 # follow the same convention as RustBridge above.
@@ -108,7 +108,7 @@ lib/libcamilladsp_ffi.a
 DSPMonitor.app/
 RustBridge/Cargo.lock
 
-# Test scratch files written under /tmp by the resampler/filter comparison
+# Test scratch files written under /tmp by the filter comparison
 # harnesses are already isolated to /tmp, but if anyone runs tests with a
 # custom $TMPDIR pointing inside the repo, ignore the staging files here too.
 /tmp/cdsp_*.raw

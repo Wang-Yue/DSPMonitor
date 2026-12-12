@@ -16,7 +16,6 @@ final class AudioDeviceManager {
   /// Fired after device config changes that require a DSP config rebuild.
   var onConfigChanged: (() -> Void)?
 
-  var captureDevices: [AudioDevice] = []
   var playbackDevices: [AudioDevice] = []
 
   // Suppresses side-effects (capability refresh, persistence, callbacks) while init()
@@ -25,28 +24,6 @@ final class AudioDeviceManager {
   // is connected and printing spurious "notConnected" errors on every launch.
   private var isInitializing = true
   private var isValidating = false
-
-  var captureConfig: DeviceConfig = DeviceConfig() {
-    didSet {
-      guard !isInitializing else { return }
-      let enforced = captureConfig.enforced()
-      if enforced != captureConfig {
-        captureConfig = enforced
-        return
-      }
-      if let data = try? JSONEncoder().encode(captureConfig) {
-        defaults.set(data, forKey: "captureConfig")
-      }
-      if captureConfig.deviceName != oldValue.deviceName
-        || captureConfig.isLoopback != oldValue.isLoopback
-      {
-        Task { await refreshDeviceCapabilities() }
-      } else {
-        validateSampleRates()
-        onConfigChanged?()
-      }
-    }
-  }
 
   var playbackConfig: DeviceConfig = DeviceConfig() {
     didSet {
@@ -76,24 +53,10 @@ final class AudioDeviceManager {
     }
   }
 
-  // MARK: - Cross-device rate options
-
-  var captureRateOptions: [Int] {
-    if settings.resamplerEnabled { return captureConfig.supportedRates }
-    let cap = captureConfig.supportedRates
-    let pb = playbackConfig.supportedRates
-    if cap.isEmpty { return pb }
-    if pb.isEmpty { return cap }
-    let common = Set(cap).intersection(Set(pb)).sorted()
-    return common.isEmpty ? pb : common
-  }
-
-  var playbackRateOptions: [Int] {
-    settings.resamplerEnabled ? playbackConfig.supportedRates : captureRateOptions
-  }
+  var playbackRateOptions: [Int] { playbackConfig.supportedRates }
 
   var latencyMs: Double {
-    Double(settings.chunkSize) / Double(captureConfig.sampleRate) * 1000.0
+    Double(settings.chunkSize) / Double(playbackConfig.sampleRate) * 1000.0
   }
 
   // MARK: - Init
@@ -101,7 +64,6 @@ final class AudioDeviceManager {
   init(engine: DSPEngine, settings: AudioSettings) {
     self.engine = engine
     self.settings = settings
-    captureConfig = Self.loadDeviceConfig(key: "captureConfig", defaults: defaults)
     playbackConfig = Self.loadDeviceConfig(key: "playbackConfig", defaults: defaults)
     exclusiveMode = defaults.bool(forKey: "exclusiveMode")
     isInitializing = false
@@ -111,9 +73,7 @@ final class AudioDeviceManager {
   // MARK: - Device Fetching
 
   func fetchDevices() async {
-    let cap = await engine.getAvailableDevices(backend: "coreaudio", input: true)
     let pb = await engine.getAvailableDevices(backend: "coreaudio", input: false)
-    captureDevices = cap
     playbackDevices = pb
     await refreshDeviceCapabilities()
   }
@@ -124,21 +84,9 @@ final class AudioDeviceManager {
 
   // MARK: - Capabilities
 
-  /// Fetches capabilities for the selected devices, then atomically updates both configs.
-  /// Each assignment triggers one `didSet` which enforces cascade constraints and fires
-  /// `onConfigChanged()` exactly once.
+  /// Refreshes the selected playback device's capabilities.
   func refreshDeviceCapabilities() async {
-    var newCapture = captureConfig
     var newPlayback = playbackConfig
-
-    if let name = newCapture.deviceName {
-      if let desc = await engine.getDeviceCapabilities(
-        backend: "coreaudio", device: name, isCapture: newCapture.isLoopback != true)
-      {
-        newCapture.capabilities = desc
-      }
-      print("[AudioDeviceManager] Capture \(name): channels \(newCapture.supportedChannels)")
-    }
 
     if let name = newPlayback.deviceName {
       if let desc = await engine.getDeviceCapabilities(
@@ -149,7 +97,6 @@ final class AudioDeviceManager {
       print("[AudioDeviceManager] Playback \(name): channels \(newPlayback.supportedChannels)")
     }
 
-    captureConfig = newCapture.enforced()
     playbackConfig = newPlayback.enforced()
   }
 
@@ -160,45 +107,22 @@ final class AudioDeviceManager {
     isValidating = true
     defer { isValidating = false }
 
-    let pbOptions = playbackRateOptions
-    if !pbOptions.isEmpty && !pbOptions.contains(playbackConfig.sampleRate) {
-      let best = DeviceConfig.bestRate(from: pbOptions, preferring: playbackConfig.sampleRate)
+    let options = playbackRateOptions
+    if !options.isEmpty && !options.contains(playbackConfig.sampleRate) {
+      let best = DeviceConfig.bestRate(from: options, preferring: playbackConfig.sampleRate)
       if playbackConfig.sampleRate != best {
         playbackConfig.sampleRate = best
       }
-    }
-    let capOptions = captureRateOptions
-    if !capOptions.isEmpty && !capOptions.contains(captureConfig.sampleRate) {
-      let best = DeviceConfig.bestRate(from: capOptions, preferring: captureConfig.sampleRate)
-      if captureConfig.sampleRate != best {
-        captureConfig.sampleRate = best
-      }
-    }
-    if !settings.resamplerEnabled && captureConfig.sampleRate != playbackConfig.sampleRate {
-      captureConfig.sampleRate = playbackConfig.sampleRate
     }
   }
 
   // MARK: - Helpers
 
   func devicesAvailable() -> Bool {
-    if let name = captureConfig.deviceName {
-      let availableCaptureDevices =
-        captureConfig.isLoopback == true ? playbackDevices : captureDevices
-      if !availableCaptureDevices.contains(where: { $0.name == name }) { return false }
-    }
     if let name = playbackConfig.deviceName {
       if !playbackDevices.contains(where: { $0.name == name }) { return false }
     }
     return true
-  }
-
-  func setCaptureLoopback(_ enabled: Bool) {
-    guard (captureConfig.isLoopback == true) != enabled else { return }
-    var config = captureConfig
-    config.isLoopback = enabled ? true : nil
-    config.deviceName = nil
-    captureConfig = config
   }
 
   // MARK: - System Device Change Listener

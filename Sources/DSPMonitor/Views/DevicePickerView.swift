@@ -13,71 +13,8 @@ struct DevicePickerView: View {
     @Bindable var bindableSettings = settings
     ScrollView {
       VStack(spacing: 20) {
-        // Capture device
         DeviceSection(
-          title: "Capture (Input)",
-          icon: "mic.fill",
-          iconColor: .blue,
-          devices: bindableDevices.captureConfig.isLoopback == true
-            ? bindableDevices.playbackDevices : bindableDevices.captureDevices,
-          selectedDevice: Binding(
-            get: { bindableDevices.captureConfig.deviceName },
-            set: { bindableDevices.captureConfig.deviceName = $0 }),
-          channels: $bindableDevices.captureConfig.channels,
-          supportedChannels: bindableDevices.captureConfig.supportedChannels,
-          loopbackMode: Binding(
-            get: { bindableDevices.captureConfig.isLoopback == true },
-            set: { bindableDevices.setCaptureLoopback($0) })
-        ) {
-          VStack(alignment: .leading, spacing: 8) {
-            HStack {
-              Text("Sample Rate")
-                .frame(width: 100, alignment: .leading)
-              if bindableSettings.resamplerEnabled {
-                Picker("", selection: $bindableDevices.captureConfig.sampleRate) {
-                  ForEach(bindableDevices.captureRateOptions, id: \.self) { rate in
-                    Text(formatRate(rate)).tag(rate)
-                  }
-                }
-                .labelsHidden()
-              } else {
-                Text(formatRate(bindableDevices.captureConfig.sampleRate))
-                  .font(.system(.body, design: .monospaced))
-                  .foregroundStyle(.secondary)
-              }
-            }
-
-            HStack {
-              Text("Format")
-                .frame(width: 100, alignment: .leading)
-              if bindableDevices.captureConfig.supportedFormats.isEmpty {
-                Text(bindableDevices.captureConfig.format)
-                  .font(.system(.body, design: .monospaced))
-                  .foregroundStyle(.secondary)
-              } else {
-                Picker("", selection: $bindableDevices.captureConfig.format) {
-                  ForEach(bindableDevices.captureConfig.supportedFormats, id: \.self) { fmt in
-                    Text(fmt).tag(fmt)
-                  }
-                }
-                .labelsHidden()
-              }
-            }
-
-            Divider()
-              .padding(.vertical, 2)
-
-            if !bindableSettings.resamplerEnabled {
-              Text("Follows the playback sample rate (enable Resampler for independent rates)")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-            }
-          }
-        }
-
-        // Playback device
-        DeviceSection(
-          title: "Playback (Output)",
+          title: "Audio Device (Output + Tap Input)",
           icon: "hifispeaker.2.fill",
           iconColor: .green,
           devices: bindableDevices.playbackDevices,
@@ -122,7 +59,9 @@ struct DevicePickerView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
-
+            Text("Input is captured from this output using CoreAudio Tap.")
+              .font(.caption)
+              .foregroundStyle(.secondary)
           }
         }
 
@@ -152,10 +91,6 @@ struct DevicePickerView: View {
                 .foregroundStyle(.secondary)
             }
 
-            Toggle("Enable Rate Adjust", isOn: $bindableSettings.enableRateAdjust)
-            Text("Compensate for clock drift between capture and playback devices")
-              .font(.caption)
-              .foregroundStyle(.secondary)
           }
           .padding(4)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -181,14 +116,12 @@ struct DeviceSection<ExtraContent: View>: View {
   @Binding var selectedDevice: String?
   @Binding var channels: Int
   let supportedChannels: [Int]
-  var loopbackMode: Binding<Bool>? = nil
   let extraContent: ExtraContent
 
   init(
     title: String, icon: String, iconColor: Color, devices: [AudioDevice],
     selectedDevice: Binding<String?>, channels: Binding<Int>,
     supportedChannels: [Int] = [],
-    loopbackMode: Binding<Bool>? = nil,
     @ViewBuilder extraContent: () -> ExtraContent
   ) {
     self.title = title
@@ -198,7 +131,6 @@ struct DeviceSection<ExtraContent: View>: View {
     self._selectedDevice = selectedDevice
     self._channels = channels
     self.supportedChannels = supportedChannels
-    self.loopbackMode = loopbackMode
     self.extraContent = extraContent()
   }
 
@@ -208,16 +140,6 @@ struct DeviceSection<ExtraContent: View>: View {
         Label(title, systemImage: icon)
           .font(.headline)
           .foregroundStyle(iconColor)
-
-        if let loopbackMode {
-          if #available(macOS 14.2, *) {
-            Toggle("Capture from output (CoreAudio Tap)", isOn: loopbackMode)
-          } else {
-            Label("Output capture requires macOS 14.2 or later", systemImage: "info.circle")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-        }
 
         if devices.isEmpty {
           HStack {
@@ -229,8 +151,7 @@ struct DeviceSection<ExtraContent: View>: View {
         } else {
           VStack(alignment: .leading, spacing: 6) {
             DeviceRow(
-              name: loopbackMode?.wrappedValue == true
-                ? "System Default Output" : "System Default",
+              name: "System Default",
               isSelected: selectedDevice == nil,
               onSelect: { selectedDevice = nil }
             )

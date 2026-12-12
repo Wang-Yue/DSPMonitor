@@ -20,7 +20,6 @@ import Testing
 @testable import DSPFilters
 @testable import DSPLogging
 @testable import DSPMixer
-@testable import DSPResampler
 
 // MARK: - Allocation counter
 //
@@ -122,14 +121,6 @@ private enum AllocationCounter {
 // MARK: - Tests
 
 @Suite(.serialized) struct HotPathAllocationTests {
-
-  // MARK: - Resamplers
-
-  @Test func Synchronous_Stereo() {
-    let resampler = SynchronousResampler(
-      channels: 2, inputRate: 44100, outputRate: 48000, chunkSize: 1024)
-    runResamplerHotPath(resampler, channels: 2, label: "Synchronous stereo")
-  }
 
   // MARK: - Filters
 
@@ -295,22 +286,6 @@ private enum AllocationCounter {
       #expect(
         n < 10, "\(label) allocated \(n) times in steady state (expected ≈ 0)")
     #endif
-  }
-
-  private func runResamplerHotPath(
-    _ resampler: AudioResampler, channels: Int, label: String
-  ) {
-    let cs = resampler.chunkSize
-    let inputs = makeRandomChunks(count: 32, channels: channels, frames: cs)
-    var output = AudioChunk(
-      waveforms: Array(
-        repeating: [Double](repeating: 0, count: resampler.maxOutputFrames),
-        count: channels),
-      validFrames: 0)
-    let inputCount = inputs.count
-    assertAllocationFree(label: label) { i in
-      try! resampler.process(input: inputs[i % inputCount], into: &output)
-    }
   }
 
   private func makeRandomChunks(

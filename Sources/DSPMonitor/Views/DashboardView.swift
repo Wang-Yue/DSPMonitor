@@ -83,7 +83,6 @@ struct DashboardView: View {
 struct PipelineOverview: View {
   @Environment(DSPEngineController.self) var dsp
   @Environment(AudioDeviceManager.self) var devices
-  @Environment(AudioSettings.self) var settings
   @Environment(PipelineStore.self) var pipeline
 
   var body: some View {
@@ -92,24 +91,18 @@ struct PipelineOverview: View {
       HorizontalScrollWithVerticalWheel {
         HStack(spacing: 4) {
           StageChip(
-            icon: "mic", label: devices.captureConfig.deviceName ?? "Input", color: .blue,
+            icon: "waveform",
+            label: "Tap: \(devices.playbackConfig.deviceName ?? "System Default")",
+            color: .blue,
             isActive: dsp.status == .running)
-          Image(systemName: "chevron.right").foregroundStyle(.tertiary).font(.caption)
-          Button {
-            settings.resamplerEnabled.toggle()
-          } label: {
-            StageChip(
-              icon: "arrow.triangle.2.circlepath", label: "Resampler",
-              color: settings.resamplerEnabled ? Color.accentColor : .gray,
-              isActive: settings.resamplerEnabled)
-          }.buttonStyle(.plain)
           Image(systemName: "chevron.right").foregroundStyle(.tertiary).font(.caption)
           ForEach(pipeline.stages) { stage in
             StageChipButton(stage: stage)
             Image(systemName: "chevron.right").foregroundStyle(.tertiary).font(.caption)
           }
           StageChip(
-            icon: "hifispeaker", label: devices.playbackConfig.deviceName ?? "Output",
+            icon: "hifispeaker",
+            label: devices.playbackConfig.deviceName ?? "System Default Output",
             color: .green, isActive: dsp.status == .running)
         }.padding(.vertical, 4)
       }
