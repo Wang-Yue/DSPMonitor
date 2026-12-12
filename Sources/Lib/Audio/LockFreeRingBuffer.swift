@@ -15,10 +15,8 @@
 //     ring can serve either role — they don't mix on a given ring,
 //     but the same primitive covers both.
 //
-//   * `SPSCQueue<T>` — generic SPSC FIFO queue. Used to pass
-//     `AudioChunk` values between the capture, processing, and
-//     playback threads inside `DSPEngineCore` without taking an
-//     `NSLock`.
+//   * `SPSCQueue<T>` — generic SPSC FIFO queue. Used to hand pipeline
+//     updates from the control actor to the engine audio thread.
 //
 //   * `AtomicDouble` — a wait-free `Double` atom built on
 //     `Atomic<UInt64>` round-tripped through the IEEE-754 bit pattern.
@@ -285,9 +283,8 @@ public final class SPSCAudioRingBuffer: @unchecked Sendable {
 // MARK: - SPSC chunk queue
 
 /// Lock-free single-producer / single-consumer FIFO queue of values of
-/// arbitrary type `T`. Used to pass `AudioChunk` values between the
-/// capture, processing, and playback threads inside `DSPEngineCore`
-/// without taking an `NSLock`.
+/// arbitrary type `T`. Used to hand pipeline updates from the control
+/// actor to the engine audio thread without taking an `NSLock`.
 ///
 /// Power-of-two capacity. Slots store `Optional<T>` so the consumer
 /// can clear back to `nil` on dequeue, dropping the ARC retain on

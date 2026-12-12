@@ -279,7 +279,7 @@ enum CoreAudioDevice {
 ///
 /// Mirrors the role of `RateListener` in the Rust upstream
 /// (`coreaudio_backend/device.rs`), which uses the equivalent
-/// `coreaudio-rs` listener registration. The processing thread polls
+/// `coreaudio-rs` listener registration. The audio thread polls
 /// `pendingRateChange` once per chunk; on a real change it stops the
 /// engine with `.captureFormatChange(rate)` / `.playbackFormatChange(rate)`
 /// so the host can rebuild at the new rate.

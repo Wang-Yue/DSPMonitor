@@ -10,11 +10,9 @@ import Testing
 
 @Suite struct SilenceCounterTests {
 
-  /// `SilenceCounter` lives `private` inside `DSPEngineCore`. We
-  /// recreate the same logic here via a tiny mirror struct so the
-  /// algorithm is testable without exposing internal API. The mirror
-  /// is intentionally a literal copy — if it diverges, both should be
-  /// updated together.
+  /// `SilenceCounter` is internal to DSPEngine and not exposed through
+  /// DSPLib, so this suite mirrors the logic without adding a test-target
+  /// dependency. Keep the mirror in sync with the audio-loop implementation.
   private struct Mirror {
     let limit: Int
     let threshold: Double

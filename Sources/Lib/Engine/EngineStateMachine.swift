@@ -16,7 +16,7 @@
 //   * `beginStop(reason:)` is gated by a `compareExchange` so only
 //     one caller wins the teardown — the loser sees `false` and
 //     returns. This protects against the common race where the
-//     capture thread reports a format change at the same moment the
+//     audio thread reports a format change at the same moment the
 //     actor is asking us to stop.
 
 import DSPConfig

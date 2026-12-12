@@ -286,7 +286,7 @@ public final class CoreAudioCapture: CaptureBackend {
     allocateRenderBuffers()
 
     // Preallocate the read-side Float scratch as well; same reasoning
-    // applies on the processing thread which calls `read(frames:)`.
+    // applies on the audio thread which calls `read(frames:)`.
     if readScratch == nil {
       let buf = UnsafeMutableBufferPointer<Float>.allocate(capacity: chunkSize)
       buf.initialize(repeating: 0)
