@@ -80,9 +80,6 @@ internal final class DSPEngineCore {
     try runtime.capture.open()
     try runtime.playback.open()
 
-    // Keep a few chunks ready for the CoreAudio render thread at startup.
-    try runtime.playback.prefillSilence(frames: runtime.chunkSize * 4)
-
     spawnAudioThread(runtime: runtime)
 
     stateMachine.setState(.running)

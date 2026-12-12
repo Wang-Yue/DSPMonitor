@@ -174,26 +174,6 @@ public final class SPSCAudioRingBuffer: @unchecked Sendable {
     writeIndex.store(w &+ UInt64(cnt), ordering: .releasing)
   }
 
-  /// **Producer-only.** Write `count` zeros into the ring.
-  /// Always succeeds — if the consumer is too far behind the oldest
-  /// unread data is silently overwritten.
-  public func writeSilence(count: Int) {
-    guard count > 0 else { return }
-    var cnt = count
-    if cnt > capacity {
-      cnt = capacity
-    }
-    let w = writeIndex.load(ordering: .relaxed)
-    let writeOffset = Int(w & UInt64(mask))
-    let firstChunk = Swift.min(capacity - writeOffset, cnt)
-
-    (base + writeOffset).update(repeating: 0, count: firstChunk)
-    if firstChunk < cnt {
-      base.update(repeating: 0, count: cnt - firstChunk)
-    }
-    writeIndex.store(w &+ UInt64(cnt), ordering: .releasing)
-  }
-
   // MARK: Consumer (consume style)
 
   /// **Consumer-only.** Copy up to `count` samples into `dest` and

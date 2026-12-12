@@ -32,7 +32,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
   /// Per-channel SPSC ring buffer of `Float` samples. `write(chunk:)`
   /// is the producer; the render callback is the consumer.
   let playbackRings: [SPSCAudioRingBuffer]
-  let ringBufferSize: Int
 
   /// HAL device the unit is bound to, retained for listener cleanup.
   private var openedDeviceID: AudioDeviceID?
@@ -57,8 +56,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
     self.channels = config.channels
     self.sampleRate = Double(sampleRate)
     self.chunkSize = chunkSize
-    // Eight chunks of headroom matches the original lock-based design.
-    self.ringBufferSize = chunkSize * 8
     self.playbackRings = (0..<config.channels).map { _ in
       SPSCAudioRingBuffer(minimumCapacity: chunkSize * 8)
     }
@@ -278,20 +275,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
         playbackRings[ch].appendConvertingDoubleToFloat(srcPtr, count: frames)
       }
     }
-  }
-
-  public func prefillSilence(frames: Int) throws {
-    // Prime the playback callback with silence before the first
-    // processed chunk arrives. Cap at the ring's capacity to avoid
-    // blowing past the SPSC headroom.
-    guard frames > 0 else { return }
-    let cap = ringBufferSize
-    let toWrite = Swift.min(frames, cap)
-    // Write silence directly to the ring buffers without allocating memory.
-    for ch in 0..<channels {
-      playbackRings[ch].writeSilence(count: toWrite)
-    }
-    logger.info("Playback pre-filled with %d silent frames per channel", .int(toWrite))
   }
 
   public func close() {

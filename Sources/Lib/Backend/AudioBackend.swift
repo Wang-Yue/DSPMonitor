@@ -64,17 +64,12 @@ public protocol PlaybackBackend: AnyObject {
   /// See `CaptureBackend.pendingRateChange`. Used to surface
   /// `ProcessingStopReason.playbackFormatChange`.
   var pendingRateChange: Double? { get }
-  /// Push `frames` zero samples per channel into the output ring
-  /// before the engine's first real chunk arrives. Used at startup
-  /// to avoid an initial underrun while the processing pipeline starts.
-  func prefillSilence(frames: Int) throws
   /// Flag to indicate if the playback is currently paused, to suppress underrun warnings.
   var isPaused: Bool { get set }
 }
 
 extension PlaybackBackend {
   public var pendingRateChange: Double? { nil }
-  public func prefillSilence(frames: Int) throws {}
   public var isPaused: Bool {
     get { false }
     set {}
