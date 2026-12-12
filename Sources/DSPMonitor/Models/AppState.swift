@@ -1,9 +1,12 @@
 // AppState - Thin coordinator that owns and wires all domain objects
 
 import DSPLib
+import DSPLogging
 import Foundation
 import Observation
 import SwiftUI
+
+private let log = Logger(label: "AppState")
 
 @MainActor
 @Observable
@@ -16,7 +19,7 @@ final class AppState {
   let logManager = LogManager()
 
   init() {
-    print("[AppState] Initializing...")
+    log.info("Initializing...")
 
     let engine = DSPEngine()
     let settings = AudioSettings()
@@ -30,7 +33,6 @@ final class AppState {
     let dsp = DSPEngineController(
       engine: engine, devices: devices, settings: settings, pipeline: pipeline,
       monitoring: monitoring)
-    logManager.setEngine(engine)
 
     self.settings = settings
     self.pipeline = pipeline

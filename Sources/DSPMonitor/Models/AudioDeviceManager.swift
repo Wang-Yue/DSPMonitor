@@ -3,8 +3,11 @@
 import CoreAudio
 import DSPConfig
 import DSPLib
+import DSPLogging
 import Foundation
 import Observation
+
+private let log = Logger(label: "AudioDeviceManager")
 
 @MainActor
 @Observable
@@ -85,7 +88,7 @@ final class AudioDeviceManager {
       {
         newPlayback.capabilities = desc
       }
-      print("[AudioDeviceManager] Playback \(name): channels \(newPlayback.supportedChannels)")
+      log.info("Playback \(name): channels \(newPlayback.supportedChannels)")
     }
 
     playbackConfig = newPlayback.enforced()
@@ -126,7 +129,7 @@ final class AudioDeviceManager {
 
     AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) {
       [weak self] _, _ in
-      print("[AudioDeviceManager] Audio devices changed, refreshing list")
+      log.info("Audio devices changed, refreshing list")
       self?.refreshDevices()
     }
   }

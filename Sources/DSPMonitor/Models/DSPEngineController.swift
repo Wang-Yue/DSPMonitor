@@ -2,8 +2,11 @@
 
 import DSPConfig
 import DSPLib
+import DSPLogging
 import Observation
 import SwiftUI
+
+private let log = Logger(label: "DSPEngineController")
 
 @MainActor
 @Observable
@@ -169,7 +172,7 @@ final class DSPEngineController {
       let config = buildConfig()
       try await apply(config: config)
     } catch {
-      print("[DSPEngineController] Config apply failed: \(error.localizedDescription)")
+      log.error("Config apply failed: \(error.localizedDescription)")
     }
   }
 }

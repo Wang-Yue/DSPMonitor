@@ -1,5 +1,8 @@
 import AppKit
+import DSPLogging
 import SwiftUI
+
+private let log = Logger(label: "AppDelegate")
 
 @main
 struct DSPMonitorApp: App {
@@ -50,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    print("[AppDelegate] applicationWillTerminate")
+    log.info("applicationWillTerminate")
     appState?.savePipelineStages()
     appState?.saveEQPresets()
   }
