@@ -1,33 +1,19 @@
 # DSPMonitor
 
-A beautiful, high-performance native macOS app to control and monitor your DSP workflow. It brings advanced digital signal processing features to your desktop with an intuitive interface and hyper-realistic visualizations.
+DSPMonitor is a native macOS app for applying digital signal processing to audio from a CoreAudio output device. It captures the selected device's output with a CoreAudio Process Tap, runs the audio through the app's DSP pipeline, and sends the processed audio to the output.
 
-## Screenshots
-
-![Dashboard](Screenshot-Dashboard.png)
-![Devices](Screenshot-Device.png)
-![EQ](Screenshot-EQ.png)
 
 ## Requirements
 
-- macOS 15+ (Sequoia)
-- Swift 6.0+ (Strict Concurrency enabled)
-- Optional: Rust toolchain (Cargo) — only required if you want to build the program with the Rust engine (`ENGINE=rust`).
+- macOS 15 or later
+- Swift 6.0 or later
+- A CoreAudio output device with at least two channels
 
 ## Building
 
-DSPMonitor supports two engine backends. You can choose between them at build time using the `ENGINE` variable.
 
-### 1. Pure Swift Engine (Default)
-A pure Swift implementation of the DSP engine. No Rust toolchain is required.
 ```bash
 make                          # Builds DSPMonitor.app (Default)
-```
-
-### 2. Rust Engine (Optional)
-Uses a Rust bridge (`RustBridge`) via UniFFI to embed the original CamillaDSP. Requires the Rust toolchain.
-```bash
-make ENGINE=rust              # Builds using the Rust bridge
 ```
 
 ### Other Build Commands
@@ -67,13 +53,10 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 - **Emphasis Control**: Fix bright old CDs recorded with pre-emphasis by applying the correct de-emphasis filter.
 - **DC Protection**: Protect your speakers and headphones from harmful DC signals with a zero-latency high-pass filter at 7 Hz.
 
-### Stay Focused with Mini Player
-- Keep an eye on your levels, spectrum, or vector scope with a floating, translucent overlay that stays above all windows, perfect for watching full-screen video while monitoring your audio.
-
 ## Acknowledgments
 
 - [CamillaDSP](https://github.com/HEnquist/camilladsp) by Henrik Enquist
-- Audio EQ Cookbook by Robert Bristow-Johnson — biquad coefficient formulas
+- Audio EQ Cookbook by Robert Bristow-Johnson for biquad coefficient formulas
 
 ## License
 
