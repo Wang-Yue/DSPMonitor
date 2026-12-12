@@ -19,7 +19,6 @@ final class EngineAudioLoop: @unchecked Sendable {
   private let processingParams: ProcessingParameters
 
   private let chunkSize: Int
-  private let channels: Int
   private let samplerate: Int
   private let onStop: (ProcessingStopReason) -> Void
 
@@ -54,7 +53,6 @@ final class EngineAudioLoop: @unchecked Sendable {
     self.activePipeline = pipeline
     self.pipelineScratch = pipelineScratch
     self.chunkSize = chunkSize
-    self.channels = channels
     self.onStop = onStop
     self.captureScratch = AudioChunk(frames: chunkSize, channels: channels)
     self.silenceCounter = SilenceCounter(

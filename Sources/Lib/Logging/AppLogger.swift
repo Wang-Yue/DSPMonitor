@@ -185,16 +185,4 @@ public struct Logger: Sendable {
     AppLogger.shared.log(
       level: .error, label: label, message: msg, arg1: arg1, arg2: arg2, arg3: arg3, arg4: arg4)
   }
-
-  @inlinable
-  public func debug(
-    _ msg: StaticString,
-    _ arg1: LogArgument = .none,
-    _ arg2: LogArgument = .none,
-    _ arg3: LogArgument = .none,
-    _ arg4: LogArgument = .none
-  ) {
-    AppLogger.shared.log(
-      level: .debug, label: label, message: msg, arg1: arg1, arg2: arg2, arg3: arg3, arg4: arg4)
-  }
 }

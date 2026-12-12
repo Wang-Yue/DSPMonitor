@@ -8,7 +8,6 @@ struct CoreAudioTap {
   let aggregateDeviceID: AudioDeviceID
   let targetDeviceID: AudioDeviceID
   let channelOffset: UInt32
-  let aggregateChannels: UInt32
 
   static func create(deviceName: String?, channels: Int) throws -> CoreAudioTap {
     guard #available(macOS 14.2, *) else {
@@ -102,8 +101,7 @@ struct CoreAudioTap {
       tapID: tapID,
       aggregateDeviceID: aggregateDeviceID,
       targetDeviceID: targetDeviceID,
-      channelOffset: channelOffset,
-      aggregateChannels: aggregateChannels)
+      channelOffset: channelOffset)
   }
 
   func applyChannelMap(to audioUnit: AudioUnit, channels: Int) throws {

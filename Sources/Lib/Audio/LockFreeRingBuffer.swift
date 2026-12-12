@@ -330,11 +330,6 @@ public final class SPSCQueue<T>: @unchecked Sendable {
     readIndex.store(r &+ 1, ordering: .releasing)
     return value
   }
-
-  /// **Consumer-only.** Discard all queued items.
-  public func drain() {
-    while dequeue() != nil {}
-  }
 }
 
 // MARK: - Atomic Double via UInt64 bit-pattern
@@ -347,14 +342,14 @@ public final class SPSCQueue<T>: @unchecked Sendable {
 /// Implicitly `Sendable` — the only stored property is `Atomic<UInt64>`,
 /// which is itself `Sendable`, so the compiler infers the conformance
 /// without `@unchecked`.
-public final class AtomicDouble: Sendable {
+final class AtomicDouble: Sendable {
   private let bits: Atomic<UInt64>
 
-  public init(_ value: Double) {
+  init(_ value: Double) {
     self.bits = Atomic<UInt64>(value.bitPattern)
   }
 
-  public var value: Double {
+  var value: Double {
     get { Double(bitPattern: bits.load(ordering: .acquiring)) }
     set { bits.store(newValue.bitPattern, ordering: .releasing) }
   }
