@@ -24,6 +24,7 @@ import Synchronization
 public final class CoreAudioCapture: CaptureBackend {
   fileprivate let logger = Logger(label: "dsp.coreaudio.capture")
   private let deviceName: String?
+  private let isLoopback: Bool
   let channels: Int
   private let sampleRate: Double
   let chunkSize: Int
@@ -46,10 +47,12 @@ public final class CoreAudioCapture: CaptureBackend {
   var callbackErrorCount = 0
   fileprivate let semaphore = DispatchSemaphore(value: 0)
 
-  /// HAL device the unit is bound to. Captured during `open()` so
-  /// `close()` can dispose the rate-change listener without redoing
-  /// the lookup (which would race a default-device change).
+  /// Physical device used for liveness, pitch, and rate notifications.
   private var openedDeviceID: AudioDeviceID?
+  /// For loopback capture the AudioUnit uses the private aggregate device,
+  /// while liveness and rate changes belong to the tapped output device.
+  private var boundDeviceID: AudioDeviceID?
+  private var tap: CoreAudioTap?
   /// Watches the device's nominal sample rate so the engine can
   /// surface `.captureFormatChange` when something else flips the
   /// device rate at runtime. `nil` until `open()` resolves a device.
@@ -79,6 +82,7 @@ public final class CoreAudioCapture: CaptureBackend {
 
   public init(config: CaptureDeviceConfig, sampleRate: Int, chunkSize: Int) {
     self.deviceName = config.device
+    self.isLoopback = config.loopback == true
     self.channels = config.channels
     self.sampleRate = Double(sampleRate)
     self.chunkSize = chunkSize
@@ -153,17 +157,24 @@ public final class CoreAudioCapture: CaptureBackend {
       throw BackendError.initializationFailed("Failed to disable output bus: \(status)")
     }
 
-    // Resolve the device ID — either the named device or the system
-    // default — so we can push our configured sample rate before
-    // wiring the AudioUnit. Without this the device stays at its
-    // previous rate and the AudioUnit silently sample-rate-converts,
-    // which causes audio to play back at the wrong speed when the
-    // user switches the engine's rate at runtime.
-    let resolvedDeviceID = CoreAudioDevice.deviceID(forName: deviceName, scope: .input)
-    self.openedDeviceID = resolvedDeviceID
-    if let deviceID = resolvedDeviceID, deviceName != nil {
-      var id = deviceID
-      AudioUnitSetProperty(
+    let tapHandle: CoreAudioTap?
+    if isLoopback {
+      tapHandle = try CoreAudioTap.create(deviceName: deviceName, channels: channels)
+      tap = tapHandle
+    } else {
+      tapHandle = nil
+    }
+
+    // The tap aggregate is the AudioUnit device, while the tapped output
+    // remains the source for liveness and nominal-rate notifications.
+    let resolvedDeviceID =
+      tapHandle?.aggregateDeviceID
+      ?? CoreAudioDevice.deviceID(forName: deviceName, scope: .input)
+    boundDeviceID = resolvedDeviceID
+    openedDeviceID = tapHandle?.targetDeviceID ?? resolvedDeviceID
+    if let resolvedDeviceID, deviceName != nil || tapHandle != nil {
+      var id = resolvedDeviceID
+      status = AudioUnitSetProperty(
         audioUnit,
         kAudioOutputUnitProperty_CurrentDevice,
         kAudioUnitScope_Global,
@@ -171,8 +182,13 @@ public final class CoreAudioCapture: CaptureBackend {
         &id,
         UInt32(MemoryLayout<AudioDeviceID>.size)
       )
+      guard status == noErr else {
+        throw BackendError.initializationFailed(
+          "Failed to bind capture AudioUnit to device: \(status)")
+      }
     }
-    if let deviceID = resolvedDeviceID {
+
+    if !isLoopback, let deviceID = resolvedDeviceID {
       if !CoreAudioDevice.setNominalSampleRate(deviceID, sampleRate) {
         logger.warning(
           "Capture device refused %f Hz; AudioUnit will sample-rate convert", .double(sampleRate))
@@ -182,9 +198,11 @@ public final class CoreAudioCapture: CaptureBackend {
       if !CoreAudioDevice.setBufferFrameSize(deviceID, UInt32(chunkSize), scope: .input) {
         logger.warning("Capture device refused buffer size of %d frames", .int(chunkSize))
       }
+    }
 
+    if let deviceID = openedDeviceID {
       let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-        guard let self = self else { return }
+        guard let self else { return }
         var alive: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
         var addr = AudioObjectPropertyAddress(
@@ -269,9 +287,13 @@ public final class CoreAudioCapture: CaptureBackend {
 
     isInterleaved = (streamFormat.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
 
+    if let tapHandle {
+      try tapHandle.applyChannelMap(to: audioUnit, channels: channels)
+    }
+
     // Explicitly configure the maximum frames per slice the AudioUnit expects
     var maxFrames = UInt32(chunkSize)
-    if let deviceID = openedDeviceID,
+    if let deviceID = boundDeviceID,
       let actualSize = CoreAudioDevice.bufferFrameSize(deviceID, scope: .input)
     {
       maxFrames = Swift.max(UInt32(chunkSize), actualSize)
@@ -330,15 +352,16 @@ public final class CoreAudioCapture: CaptureBackend {
       throw BackendError.initializationFailed("Failed to start AudioUnit: \(status)")
     }
 
-    // Register the rate-change watcher *after* we've pushed our
-    // configured rate, so the watcher's expected rate is the one
-    // we just confirmed — any future listener fires from a user
-    // flipping the device rate in Audio MIDI Setup will compare-unequal
-    // and surface as `.captureFormatChange`.
-    if let deviceID = resolvedDeviceID,
+    // Watch the current rate of the physical device. In tap mode the
+    // aggregate follows that device's clock; otherwise we watch the
+    // configured capture rate as before.
+    if let deviceID = openedDeviceID,
       CoreAudioDevice.hasNominalSampleRateProperty(deviceID)
     {
-      rateWatcher = RateChangeWatcher(deviceID: deviceID, expectedRate: sampleRate)
+      let expectedRate =
+        isLoopback
+        ? (CoreAudioDevice.nominalSampleRate(deviceID) ?? sampleRate) : sampleRate
+      rateWatcher = RateChangeWatcher(deviceID: deviceID, expectedRate: expectedRate)
     }
 
     // Try to enable BlackHole-style clock-pitch tuning. If the
@@ -347,7 +370,7 @@ public final class CoreAudioCapture: CaptureBackend {
     // engine's rate-adjust loop will then route corrections via
     // `setPitch(_:)` for bit-perfect drift compensation rather
     // than nudging the resampler ratio.
-    if let deviceID = resolvedDeviceID,
+    if !isLoopback, let deviceID = openedDeviceID,
       CoreAudioDevice.selectAdjustableClockSource(deviceID)
     {
       pitchControlActive = true
@@ -408,7 +431,12 @@ public final class CoreAudioCapture: CaptureBackend {
       audioUnit = nil
     }
     deallocateRenderBuffers()
+    if let tap {
+      tap.destroy()
+      self.tap = nil
+    }
     openedDeviceID = nil
+    boundDeviceID = nil
     logger.info("CoreAudio capture closed")
   }
 
@@ -421,7 +449,7 @@ public final class CoreAudioCapture: CaptureBackend {
     deallocateRenderBuffers()
 
     var bufferFrames = chunkSize
-    if let deviceID = openedDeviceID,
+    if let deviceID = boundDeviceID,
       let actualSize = CoreAudioDevice.bufferFrameSize(deviceID, scope: .input)
     {
       bufferFrames = Swift.max(chunkSize, Int(actualSize))

@@ -136,18 +136,21 @@ public struct CaptureDeviceConfig: Codable, Equatable, Sendable {
   public var type: AudioBackendType
   public var channels: Int
   public var device: String?
+  public var loopback: Bool?
 
   enum CodingKeys: String, CodingKey {
-    case type, channels, device
+    case type, channels, device, loopback
   }
 
   public init(
-    type: AudioBackendType, channels: Int, device: String? = nil, format: String? = nil
+    type: AudioBackendType, channels: Int, device: String? = nil, format: String? = nil,
+    loopback: Bool = false
   ) {
     _ = format
     self.type = type
     self.channels = channels
     self.device = device
+    self.loopback = loopback ? true : nil
   }
 }
 

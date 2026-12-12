@@ -37,7 +37,9 @@ final class AudioDeviceManager {
       if let data = try? JSONEncoder().encode(captureConfig) {
         defaults.set(data, forKey: "captureConfig")
       }
-      if captureConfig.deviceName != oldValue.deviceName {
+      if captureConfig.deviceName != oldValue.deviceName
+        || captureConfig.isLoopback != oldValue.isLoopback
+      {
         Task { await refreshDeviceCapabilities() }
       } else {
         validateSampleRates()
@@ -131,7 +133,7 @@ final class AudioDeviceManager {
 
     if let name = newCapture.deviceName {
       if let desc = await engine.getDeviceCapabilities(
-        backend: "coreaudio", device: name, isCapture: true)
+        backend: "coreaudio", device: name, isCapture: newCapture.isLoopback != true)
       {
         newCapture.capabilities = desc
       }
@@ -181,12 +183,22 @@ final class AudioDeviceManager {
 
   func devicesAvailable() -> Bool {
     if let name = captureConfig.deviceName {
-      if !captureDevices.contains(where: { $0.name == name }) { return false }
+      let availableCaptureDevices =
+        captureConfig.isLoopback == true ? playbackDevices : captureDevices
+      if !availableCaptureDevices.contains(where: { $0.name == name }) { return false }
     }
     if let name = playbackConfig.deviceName {
       if !playbackDevices.contains(where: { $0.name == name }) { return false }
     }
     return true
+  }
+
+  func setCaptureLoopback(_ enabled: Bool) {
+    guard (captureConfig.isLoopback == true) != enabled else { return }
+    var config = captureConfig
+    config.isLoopback = enabled ? true : nil
+    config.deviceName = nil
+    captureConfig = config
   }
 
   // MARK: - System Device Change Listener

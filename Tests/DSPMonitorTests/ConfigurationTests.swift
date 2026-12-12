@@ -31,6 +31,18 @@ import Testing
     #expect(config.devices.playback.channels == 2)
   }
 
+  @Test func coreAudioCaptureLoopbackConfigRoundTrips() throws {
+    let capture = CaptureDeviceConfig(
+      type: .coreAudio, channels: 2, device: "Built-in Output", loopback: true)
+    let data = try JSONEncoder().encode(capture)
+    let decoded = try JSONDecoder().decode(CaptureDeviceConfig.self, from: data)
+    #expect(decoded.loopback == true)
+
+    let legacyData = Data(#"{"type":"CoreAudio","channels":2}"#.utf8)
+    let legacy = try JSONDecoder().decode(CaptureDeviceConfig.self, from: legacyData)
+    #expect(legacy.loopback == nil)
+  }
+
   @Test func ParseInvalidJSON() {
     let json = """
       {

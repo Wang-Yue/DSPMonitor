@@ -18,12 +18,16 @@ struct DevicePickerView: View {
           title: "Capture (Input)",
           icon: "mic.fill",
           iconColor: .blue,
-          devices: bindableDevices.captureDevices,
+          devices: bindableDevices.captureConfig.isLoopback == true
+            ? bindableDevices.playbackDevices : bindableDevices.captureDevices,
           selectedDevice: Binding(
             get: { bindableDevices.captureConfig.deviceName },
             set: { bindableDevices.captureConfig.deviceName = $0 }),
           channels: $bindableDevices.captureConfig.channels,
-          supportedChannels: bindableDevices.captureConfig.supportedChannels
+          supportedChannels: bindableDevices.captureConfig.supportedChannels,
+          loopbackMode: Binding(
+            get: { bindableDevices.captureConfig.isLoopback == true },
+            set: { bindableDevices.setCaptureLoopback($0) })
         ) {
           VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -177,12 +181,14 @@ struct DeviceSection<ExtraContent: View>: View {
   @Binding var selectedDevice: String?
   @Binding var channels: Int
   let supportedChannels: [Int]
+  var loopbackMode: Binding<Bool>? = nil
   let extraContent: ExtraContent
 
   init(
     title: String, icon: String, iconColor: Color, devices: [AudioDevice],
     selectedDevice: Binding<String?>, channels: Binding<Int>,
     supportedChannels: [Int] = [],
+    loopbackMode: Binding<Bool>? = nil,
     @ViewBuilder extraContent: () -> ExtraContent
   ) {
     self.title = title
@@ -192,6 +198,7 @@ struct DeviceSection<ExtraContent: View>: View {
     self._selectedDevice = selectedDevice
     self._channels = channels
     self.supportedChannels = supportedChannels
+    self.loopbackMode = loopbackMode
     self.extraContent = extraContent()
   }
 
@@ -201,6 +208,16 @@ struct DeviceSection<ExtraContent: View>: View {
         Label(title, systemImage: icon)
           .font(.headline)
           .foregroundStyle(iconColor)
+
+        if let loopbackMode {
+          if #available(macOS 14.2, *) {
+            Toggle("Capture from output (CoreAudio Tap)", isOn: loopbackMode)
+          } else {
+            Label("Output capture requires macOS 14.2 or later", systemImage: "info.circle")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
 
         if devices.isEmpty {
           HStack {
@@ -212,7 +229,8 @@ struct DeviceSection<ExtraContent: View>: View {
         } else {
           VStack(alignment: .leading, spacing: 6) {
             DeviceRow(
-              name: "System Default",
+              name: loopbackMode?.wrappedValue == true
+                ? "System Default Output" : "System Default",
               isSelected: selectedDevice == nil,
               onSelect: { selectedDevice = nil }
             )

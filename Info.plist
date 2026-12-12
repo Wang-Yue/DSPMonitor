@@ -20,6 +20,8 @@
         <string>AppIcon</string>
         <key>NSMicrophoneUsageDescription</key>
         <string>DSP Monitor needs microphone access to analyze and process audio signals.</string>
+        <key>NSAudioCaptureUsageDescription</key>
+        <string>DSP Monitor needs system audio capture access to process audio from the selected output device.</string>
         <key>NSBluetoothAlwaysUsageDescription</key>
         <string>DSP Monitor needs Bluetooth access to connect to Bluetooth audio devices.</string>
         <key>LSUIElement</key>

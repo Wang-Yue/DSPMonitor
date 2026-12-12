@@ -80,7 +80,8 @@ final class DSPEngineController {
     let captureConfig = CaptureDeviceConfig(
       type: .coreAudio,
       channels: 2,
-      device: devices.captureConfig.deviceName
+      device: devices.captureConfig.deviceName,
+      loopback: devices.captureConfig.isLoopback == true
     )
 
     let playbackConfig = PlaybackDeviceConfig(
