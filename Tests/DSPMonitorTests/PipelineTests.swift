@@ -3,6 +3,7 @@ import Testing
 
 @testable import DSPAudio
 @testable import DSPConfig
+@testable import DSPFilters
 @testable import DSPPipeline
 
 @Suite struct PipelineTests {
@@ -511,6 +512,79 @@ import Testing
       #expect(needed == 1024)
       #expect(got == 512)
 
+    }
+  }
+
+  // Filter steps for the same channel are merged into one chain until the
+  // next mixer, and adjacent biquads into cascades; output must equal
+  // running every filter separately, in config order.
+  @Test func FilterStepsMergeIntoCascades() throws {
+    var config = DSPConfiguration(
+      devices: DevicesConfig(
+        samplerate: 48000, chunksize: 128,
+        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
+        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+    let biquads: [String: BiquadParameters] = [
+      "lp": BiquadParameters(type: .lowpass, freq: 9000, q: 0.7),
+      "hp": BiquadParameters(type: .highpass, freq: 25, q: 0.6),
+      "pk1": BiquadParameters(type: .peaking, freq: 800, gain: 5, q: 1.5),
+      "pk2": BiquadParameters(type: .peaking, freq: 3000, gain: -4, q: 3),
+      "ls": BiquadParameters(type: .lowshelf, freq: 100, gain: 3, slope: 12),
+    ]
+    config.filters = biquads.mapValues { FilterConfig.biquad($0) }
+    config.mixers = [
+      "swap": MixerConfig(
+        channelsIn: 2, channelsOut: 2,
+        mapping: [
+          MixerMapping(dest: 0, sources: [MixerSource(channel: 1)]),
+          MixerMapping(dest: 1, sources: [MixerSource(channel: 0)]),
+        ])
+    ]
+    config.pipeline = [
+      PipelineStep(type: .filter, channels: [0, 1], names: ["lp", "hp"]),
+      PipelineStep(type: .filter, channels: [1], names: ["pk1"]),
+      PipelineStep(type: .filter, channels: [0], names: ["pk1", "pk2", "ls"]),
+      PipelineStep(type: .mixer, name: "swap"),
+      PipelineStep(type: .filter, channels: [0], names: ["pk2"]),
+    ]
+
+    var pipeline = try Pipeline(config: config, processingParams: ProcessingParameters())
+
+    func shape(_ chain: [AnyFilter]) -> [Int] {
+      chain.map { if case .biquads(let c) = $0 { c.count } else { 0 } }
+    }
+    // Channel 0: lp hp pk1 pk2 ls -> 4 + 1; channel 1: lp hp pk1 -> 3;
+    // after the mixer, a separate chain for channel 0.
+    #expect(pipeline.chains.map(shape) == [[4, 1], [3], [1]])
+
+    // Reference: every biquad on its own, in config order.
+    func make(_ name: String) -> BiquadFilter {
+      BiquadFilter(coefficients: BiquadCoefficients.compute(parameters: biquads[name]!, sampleRate: 48000)!)
+    }
+    var ref0 = ["lp", "hp", "pk1", "pk2", "ls"].map(make)
+    var ref1 = ["lp", "hp", "pk1"].map(make)
+    var refAfter = [make("pk2")]
+
+    var output = AudioChunk(frames: 128, channels: 2)
+    for block in 0..<4 {
+      var input = AudioChunk(frames: 128, channels: 2)
+      for t in 0..<128 {
+        let n = Double(block * 128 + t)
+        input[0, t] = 0.5 * sin(2 * .pi * 440 * n / 48000) + 0.2 * sin(2 * .pi * 60 * n / 48000)
+        input[1, t] = 0.4 * sin(2 * .pi * 5000 * n / 48000)
+      }
+      try pipeline.process(input: input, into: &output)
+
+      var left = (0..<128).map { input[0, $0] }
+      var right = (0..<128).map { input[1, $0] }
+      for k in ref0.indices { ref0[k].process(waveform: &left) }
+      for k in ref1.indices { ref1[k].process(waveform: &right) }
+      // The mixer swaps channels, then pk2 runs on the new channel 0.
+      (left, right) = (right, left)
+      refAfter[0].process(waveform: &left)
+
+      #expect((0..<128).map { output[0, $0] } == left)
+      #expect((0..<128).map { output[1, $0] } == right)
     }
   }
 }

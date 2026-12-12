@@ -139,6 +139,20 @@ private enum AllocationCounter {
     }
   }
 
+  @Test func BiquadCascade_AllocationFree() {
+    // Through `AnyFilter`, the way the pipeline runs it, so the enum
+    // payload extraction is covered too.
+    let coeffs = BiquadCoefficients(b0: 0.25, b1: 0.5, b2: 0.25, a1: -0.5, a2: 0.1)
+    var filters = AnyFilter.merged(
+      Array(repeating: .biquads(BiquadCascade(BiquadFilter(coefficients: coeffs))), count: 4))
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
+
+    assertAllocationFree(label: "BiquadCascade") { _ in
+      var span = wave.mutableSpan
+      filters[0].process(&span)
+    }
+  }
+
   @Test func Gain_AllocationFree() {
     var fp = GainParameters()
     fp.gain = -6.0

@@ -43,7 +43,7 @@ public struct Pipeline: Sendable {
   private let steps: [PipelineStep]
   /// Filter chains, mutated in place (kept apart from `steps` so mutating
   /// a filter never copies the step list).
-  private var chains: [[AnyFilter]]
+  private(set) var chains: [[AnyFilter]]
   private let masterVolume: VolumeFilter
   /// `buffers[0]` holds the processed input; `buffers[k]` is the output of
   /// the k-th mixer.
@@ -68,6 +68,11 @@ public struct Pipeline: Sendable {
     var chains: [[AnyFilter]] = []
     var buffers = [AudioChunk(frames: frames, channels: inputChannels)]
     var currentChannels = inputChannels
+    // Chain index per channel since the last mixer. Filters on different
+    // channels don't interact, so every filter step for a channel between
+    // two mixers can run as one chain, which lets biquads from different
+    // steps merge into one cascade.
+    var chainOfChannel: [Int: Int] = [:]
 
     for step in config.pipeline ?? [] {
       switch step.type {
@@ -92,8 +97,13 @@ public struct Pipeline: Sendable {
             filter.attach(processingParams)
             chain.append(filter)
           }
-          steps.append(.filter(channel: channel, chain: chains.count))
-          chains.append(chain)
+          if let index = chainOfChannel[channel] {
+            chains[index] += chain
+          } else {
+            chainOfChannel[channel] = chains.count
+            steps.append(.filter(channel: channel, chain: chains.count))
+            chains.append(chain)
+          }
         }
 
       case .mixer:
@@ -101,13 +111,14 @@ public struct Pipeline: Sendable {
           throw ConfigError.invalidPipeline("Mixer step missing name or config")
         }
         currentChannels = mixerConfig.channelsOut
+        chainOfChannel.removeAll()
         steps.append(.mixer(AudioMixer(config: mixerConfig, chunkSize: frames)))
         buffers.append(AudioChunk(frames: frames, channels: currentChannels))
       }
     }
 
     self.steps = steps
-    self.chains = chains
+    self.chains = chains.map(AnyFilter.merged)
     self.buffers = buffers
     self.outputChannels = currentChannels
   }

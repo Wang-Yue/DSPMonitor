@@ -333,3 +333,77 @@ func isCloseRelative(_ left: Double, _ right: Double, _ maxdiff: Double) -> Bool
     }
   }
 }
+
+// MARK: - BiquadCascade
+
+@Suite struct BiquadCascadeTests {
+
+  /// Distinct, stable sections (lowpass, highpass, peaking, shelf, ...).
+  private static let sections: [BiquadCoefficients] = {
+    let params: [BiquadParameters] = [
+      BiquadParameters(type: .lowpass, freq: 8000, q: 0.7),
+      BiquadParameters(type: .highpass, freq: 30, q: 0.5),
+      BiquadParameters(type: .peaking, freq: 1000, gain: 6, q: 2),
+      BiquadParameters(type: .lowshelf, freq: 120, gain: -4, slope: 12),
+      BiquadParameters(type: .highshelf, freq: 6000, gain: 3, slope: 6),
+      BiquadParameters(type: .peaking, freq: 250, gain: -9, q: 4),
+    ]
+    return params.map { BiquadCoefficients.compute(parameters: $0, sampleRate: 48000)! }
+  }()
+
+  private func noise(_ frames: Int, seed: UInt64) -> [PrcFmt] {
+    var state = seed
+    return (0..<frames).map { _ in
+      state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+      return PrcFmt(Int64(bitPattern: state >> 11) % 2000) / 1000.0 - 1.0
+    }
+  }
+
+  @Test(arguments: 1...4)
+  func MatchesSequentialSectionsExactly(count: Int) {
+    var cascade = BiquadCascade(BiquadFilter(coefficients: Self.sections[0]))
+    for c in Self.sections[1..<count] {
+      let appended = cascade.append(BiquadFilter(coefficients: c))
+      #expect(appended)
+    }
+    var separate = Self.sections[0..<count].map { BiquadFilter(coefficients: $0) }
+
+    // Several chunks, including an odd length, so state carries over.
+    for (i, frames) in [128, 77, 128].enumerated() {
+      let input = noise(frames, seed: UInt64(i + 1))
+      var merged = input
+      cascade.process(waveform: &merged)
+      var reference = input
+      for k in separate.indices { separate[k].process(waveform: &reference) }
+      #expect(merged == reference)
+    }
+  }
+
+  @Test func AppendStopsAtCapacity() {
+    var cascade = BiquadCascade(BiquadFilter(coefficients: .passthrough))
+    for _ in 1..<BiquadCascade.capacity {
+      let appended = cascade.append(BiquadFilter(coefficients: .passthrough))
+      #expect(appended)
+    }
+    let overflow = cascade.append(BiquadFilter(coefficients: .passthrough))
+    #expect(!overflow)
+    #expect(cascade.count == BiquadCascade.capacity)
+  }
+
+  @Test func MergedPacksAdjacentBiquads() {
+    let biquad = AnyFilter.biquads(BiquadCascade(BiquadFilter(coefficients: .passthrough)))
+    let gain = AnyFilter.gain(GainFilter(parameters: GainParameters()))
+
+    func shape(_ chain: [AnyFilter]) -> [String] {
+      chain.map {
+        if case .biquads(let c) = $0 { return "b\(c.count)" }
+        return "x"
+      }
+    }
+
+    #expect(shape(AnyFilter.merged(Array(repeating: biquad, count: 6))) == ["b4", "b2"])
+    #expect(shape(AnyFilter.merged([biquad, biquad, gain, biquad])) == ["b2", "x", "b1"])
+    #expect(shape(AnyFilter.merged([gain, gain])) == ["x", "x"])
+    #expect(AnyFilter.merged([]).isEmpty)
+  }
+}

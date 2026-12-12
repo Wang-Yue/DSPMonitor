@@ -12,8 +12,12 @@ public struct LoudnessFilter: Filter {
   private let sampleRate: Int
   private let params: LoudnessParameters
 
-  private var lowShelf = BiquadFilter(coefficients: .passthrough)
-  private var highShelf = BiquadFilter(coefficients: .passthrough)
+  /// High shelf (section 0) then low shelf (section 1), in one pass.
+  private var shelves: BiquadCascade = {
+    var cascade = BiquadCascade(BiquadFilter(coefficients: .passthrough))
+    _ = cascade.append(BiquadFilter(coefficients: .passthrough))
+    return cascade
+  }()
 
   private var lastVolume: PrcFmt = 0.0
   private var hasCoefficients = false
@@ -37,8 +41,7 @@ public struct LoudnessFilter: Filter {
     }
     guard isActive else { return }
 
-    highShelf.process(&samples)
-    lowShelf.process(&samples)
+    shelves.process(&samples)
     if midbandGain != 1.0 {
       DSPOps.scalarMultiply(&samples, by: midbandGain)
     }
@@ -61,10 +64,10 @@ public struct LoudnessFilter: Filter {
     let low = BiquadParameters(type: .lowshelf, freq: 70.0, gain: lowBoost, slope: 12.0)
     let high = BiquadParameters(type: .highshelf, freq: 3500.0, gain: highBoost, slope: 12.0)
     if let c = BiquadCoefficients.compute(parameters: low, sampleRate: sampleRate) {
-      lowShelf.update(coefficients: c)
+      shelves.update(section: 1, coefficients: c)
     }
     if let c = BiquadCoefficients.compute(parameters: high, sampleRate: sampleRate) {
-      highShelf.update(coefficients: c)
+      shelves.update(section: 0, coefficients: c)
     }
   }
 }

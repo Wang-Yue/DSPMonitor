@@ -68,22 +68,21 @@ public struct BiquadFilter: Filter {
   }
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
-    // Transposed direct form II. The loop is bound by the y -> s1 -> y
-    // dependency, so it uses fused multiply-adds (Swift never contracts
-    // `a * b + c` itself): ~1.6x faster than separate multiply and add.
-    let (b0, b1, b2) = (c.b0, c.b1, c.b2)
-    let (na1, na2) = (-c.a1, -c.a2)
-    var s1 = self.s1
-    var s2 = self.s2
-    for i in samples.indices {
-      let x = samples[i]
-      let y = s1.addingProduct(b0, x)
-      s1 = s2.addingProduct(b1, x).addingProduct(na1, y)
-      s2 = (b2 * x).addingProduct(na2, y)
-      samples[i] = y
-    }
-    self.s1 = s1
-    self.s2 = s2
+    // Work on a local copy so the state lives in registers for the loop.
+    var f = self
+    for i in samples.indices { samples[i] = f.tick(samples[i]) }
+    self = f
+  }
+
+  /// One sample through the section. The loop is bound by the
+  /// y -> s1 -> y dependency, so it uses fused multiply-adds (Swift never
+  /// contracts `a * b + c` itself): ~1.6x faster than separate ops.
+  @inline(__always)
+  fileprivate mutating func tick(_ x: PrcFmt) -> PrcFmt {
+    let y = s1.addingProduct(c.b0, x)
+    s1 = s2.addingProduct(c.b1, x).addingProduct(-c.a1, y)
+    s2 = (c.b2 * x).addingProduct(-c.a2, y)
+    return y
   }
 
   /// Swap in new coefficients, keeping the filter state. Allocation-free.
@@ -103,6 +102,70 @@ public struct BiquadFilter: Filter {
       throw ConfigError.invalidFilter("Failed to compute biquad coefficients")
     }
     return coeffs
+  }
+}
+
+/// Up to `capacity` biquads in series, run in a single pass over the
+/// buffer.
+///
+/// One pass per biquad waits on each section's own sample-to-sample
+/// dependency. Running the sections together lets section k work on
+/// sample n while section k-1 already works on sample n+1, and keeps every
+/// section's state in registers. At 128 frames, four sections run ~2x
+/// faster than four separate passes (~3x at 512). The output is
+/// bit-identical to running the sections one after another.
+///
+/// Sections are stored inline (no heap), so copying a cascade never
+/// shares storage and mutating one never triggers copy-on-write.
+public struct BiquadCascade: Filter {
+  public static let capacity = 4
+
+  private var storage: InlineArray<4, BiquadFilter>
+  public private(set) var count: Int
+
+  public init(_ first: BiquadFilter) {
+    storage = InlineArray(repeating: BiquadFilter(coefficients: .passthrough))
+    storage[0] = first
+    count = 1
+  }
+
+  /// Append `section` after the existing ones. Returns false when full.
+  public mutating func append(_ section: BiquadFilter) -> Bool {
+    guard count < Self.capacity else { return false }
+    storage[count] = section
+    count += 1
+    return true
+  }
+
+  /// The sections in processing order.
+  public var sections: [BiquadFilter] {
+    (0..<count).map { storage[$0] }
+  }
+
+  /// Replace one section's coefficients, keeping its state.
+  mutating func update(section: Int, coefficients: BiquadCoefficients) {
+    storage[section].update(coefficients: coefficients)
+  }
+
+  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+    // One loop per section count, so each section's coefficients and
+    // state are plain locals the optimiser keeps in registers.
+    switch count {
+    case 1:
+      storage[0].process(&samples)
+    case 2:
+      var (a, b) = (storage[0], storage[1])
+      for i in samples.indices { samples[i] = b.tick(a.tick(samples[i])) }
+      (storage[0], storage[1]) = (a, b)
+    case 3:
+      var (a, b, c) = (storage[0], storage[1], storage[2])
+      for i in samples.indices { samples[i] = c.tick(b.tick(a.tick(samples[i]))) }
+      (storage[0], storage[1], storage[2]) = (a, b, c)
+    default:
+      var (a, b, c, d) = (storage[0], storage[1], storage[2], storage[3])
+      for i in samples.indices { samples[i] = d.tick(c.tick(b.tick(a.tick(samples[i])))) }
+      (storage[0], storage[1], storage[2], storage[3]) = (a, b, c, d)
+    }
   }
 }
 

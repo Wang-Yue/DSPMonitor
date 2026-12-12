@@ -18,7 +18,8 @@ public protocol Filter: Sendable {
 public enum AnyFilter: Filter {
   case gain(GainFilter)
   case loudness(LoudnessFilter)
-  case biquad(BiquadFilter)
+  /// One or more biquads in series; see `merged(_:)`.
+  case biquads(BiquadCascade)
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
     switch self {
@@ -27,10 +28,28 @@ public enum AnyFilter: Filter {
     case .loudness(var filter):
       filter.process(&samples)
       self = .loudness(filter)
-    case .biquad(var filter):
-      filter.process(&samples)
-      self = .biquad(filter)
+    case .biquads(var cascade):
+      cascade.process(&samples)
+      self = .biquads(cascade)
     }
+  }
+
+  /// `chain` with each run of adjacent biquads packed into cascades of up
+  /// to `BiquadCascade.capacity` sections, which process faster than the
+  /// same biquads one at a time and produce identical output.
+  public static func merged(_ chain: [AnyFilter]) -> [AnyFilter] {
+    var result: [AnyFilter] = []
+    for filter in chain {
+      if case .biquads(let next) = filter, case .biquads(var last)? = result.last,
+        last.count + next.count <= BiquadCascade.capacity
+      {
+        for section in next.sections { _ = last.append(section) }
+        result[result.count - 1] = .biquads(last)
+      } else {
+        result.append(filter)
+      }
+    }
+    return result
   }
 
   /// Give loudness filters access to the engine's live volume.
@@ -58,8 +77,8 @@ public enum FilterFactory {
       return .loudness(LoudnessFilter(parameters: p, sampleRate: sampleRate))
     case .biquad(let p):
       try p.validate(sampleRate: sampleRate)
-      return .biquad(
-        BiquadFilter(coefficients: try BiquadFilter.computeCoefficients(p, sampleRate: sampleRate)))
+      let coefficients = try BiquadFilter.computeCoefficients(p, sampleRate: sampleRate)
+      return .biquads(BiquadCascade(BiquadFilter(coefficients: coefficients)))
     }
   }
 }
