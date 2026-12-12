@@ -5,8 +5,8 @@ DSPMonitor is a native macOS app for applying digital signal processing to audio
 
 ## Requirements
 
-- macOS 15 or later
-- Swift 6.0 or later
+- macOS 26 or later
+- Swift 6.2 or later (the package uses strict memory safety)
 - A CoreAudio output device with at least two channels
 
 ## Building
@@ -29,12 +29,6 @@ make clean                    # Removes all build artifacts
 
 DSPMonitor empowers you to take full control of your audio experience with a suite of professional-grade DSP features, inspired by high-end audio hardware like the RME ADI-2 DAC.
 
-### Visualize Your Sound
-- **Hyper-Realistic VU Meters**: Watch your audio levels on calibrated RMS and Peak needles with warm amber illumination.
-- **Precision Spectrum Analyzer**: See the frequency content of your audio in real-time across the human audible range (20 Hz to 20 kHz) using a fast Fourier transform (FFT) for outstanding musical visualization.
-- **Spectrogram (Waterfall Plot)**: Track frequency history over time to identify sustained frequencies and resonances.
-- **Vector Scope (Goniometer)**: Visualize the stereo image and phase relationships between left and right channels in real-time.
-
 ### Tailor Your Stereo Image
 - **Stereo Width**: Adjust the stereo width from mono to extra-wide, or swap channels.
 - **Mid/Side Processing**: Encode and decode mid/side signals to manipulate spatial information.
@@ -53,9 +47,171 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 - **Emphasis Control**: Fix bright old CDs recorded with pre-emphasis by applying the correct de-emphasis filter.
 - **DC Protection**: Protect your speakers and headphones from harmful DC signals with a zero-latency high-pass filter at 7 Hz.
 
+## Audio System Design
+
+### Signal path
+
+```
+ apps ──▶ output device ──▶ process tap (muted, excludes DSPMonitor)
+                                   │
+                                   ▼  private aggregate device
+                        ┌──────────────────────┐
+  capture HAL IO thread │ RenderEngine.render  │  gather tap channels into
+                        │   ├ silence detector │  fixed-size chunks
+                        │   └ Pipeline.process │  volume → filters → mixers
+                        └──────────┬───────────┘
+                                   ▼
+                     SampleRing  (lock-free SPSC FIFO, 8 chunks)
+                                   │
+                                   ▼
+ playback HAL IO thread   PlaybackState.render  ──▶ output device
+```
+
+1. **Capture.** `CoreAudioTap` creates a private process tap on the selected
+   output device and wraps it in a private aggregate device. The tap mutes the
+   device's original output and excludes DSPMonitor's own process, so only the
+   processed signal is heard and playback is never captured again, even when
+   capture and playback use the same device. A block-based IOProc on the
+   aggregate device delivers each IO cycle to `RenderEngine.render` on the
+   HAL's real-time thread.
+2. **Chunking.** The tap delivers interleaved `Float32`. The render engine
+   gathers the tapped channels into a planar `AudioChunk` of `Double`
+   samples, `chunksize` frames long. Each full chunk is checked by the silence
+   detector, then processed.
+3. **Processing.** `Pipeline.process` applies the master volume, then runs the
+   configured steps in order:
+   - **Filter steps** run a chain of filters on one channel.
+   - **Mixer steps** route and sum channels into the next working buffer.
+
+   Filters are `gain`, `loudness`, or a `biquads` cascade (13 biquad types,
+   using the Audio EQ Cookbook formulas, in transposed direct form II with
+   FMA). Adjacent biquads on the same channel, including ones from different
+   pipeline steps, are merged into cascades of up to four sections. Each
+   cascade runs in a single pass over the samples, with its state held in
+   registers.
+4. **Hand-off.** The processed chunk is written to a `SampleRing`, a
+   lock-free single-producer/single-consumer FIFO whose capacity is eight
+   chunks. Frames that don't fit are dropped and counted.
+5. **Playback.** A second IOProc, on the playback device's IO thread, copies
+   whole cycles out of the ring into the device's buffers. If a full cycle
+   isn't available yet, it plays silence and counts an underrun. While the
+   silence detector reports silence, playback is paused: the ring is drained
+   and the device outputs zeros.
+
+There is no sample-rate conversion. Both devices are set to the configured
+rate, and a rate change on either one ends the session (see *Monitoring*).
+
+### Threads and ownership
+
+| Context | Runs | Touches |
+|---|---|---|
+| Capture HAL IO thread | `RenderEngine.render`, the pipeline | render state (try-lock), ring producer side, atomics |
+| Playback HAL IO thread | `PlaybackState.render` | ring consumer side, atomics |
+| `SwiftDSPEngine` actor | start/stop, config reload, 100 ms monitor | `EngineSession`, the control side of every mailbox |
+| Main actor (app) | SwiftUI, `DSPEngineController`, `MonitoringController` | talks to the engine only through the `DSPEngine` actor facade |
+
+Everything the IO threads see is `Sendable`, and the package builds in Swift 6
+language mode with strict memory safety. There is no `@unchecked Sendable` and
+no `Unmanaged`. Unsafe code is acknowledged with `unsafe` and confined to the
+CoreAudio boundary: `IOProc.swift`, `CoreAudioDevice.swift`,
+`CoreAudioTap.swift` and `DeviceWatcher.swift`. The raw `AudioBufferList`
+pointers are wrapped in non-copyable `InputBuffers` and `OutputBuffers` views
+that expose bounds-checked spans and can't outlive the IO cycle.
+
+### Real-time rules
+
+Code on the IO threads must never allocate, block, log, or make system calls.
+The design enforces this as follows:
+
+- **Allocation happens up front.** `Pipeline.init` allocates every working
+  buffer and all filter state. `Pipeline` and `AudioChunk` are uniquely owned
+  value types mutated in place, so processing never triggers copy-on-write.
+  Values that must be mutated inside an array are swapped out first, so a
+  second reference never exists.
+- **The IO thread never waits on a lock.** Shared mutable state sits behind a
+  `Mutex` that the IO thread only *try*-locks (`withLockIfAvailable`). If the
+  render state is busy, the cycle is skipped and counted rather than blocking.
+  Everything else is `Atomic`, including the `SampleRing` cells and
+  `ProcessingParameters`.
+- **No ARC traffic in the inner loops.** Ring cells are reached through a
+  `Span` over a borrowed array. Pipeline steps are plain indices. Filters move
+  their payload out with `consume` instead of copying it, so the per-sample
+  loops make no retain/release calls.
+- **No logging.** The IO threads only bump counters, such as dropped frames,
+  skipped cycles and underruns. The control side reads and logs them.
+- **No per-sample function calls.** Small DSP kernels (`DSPOps`) are
+  `@inline(__always)` loops rather than Accelerate calls, because the call
+  overhead dominates at small chunk sizes such as 128 frames.
+
+### Live control
+
+- **Volume and mute.** These are atomics in `ProcessingParameters`. The
+  master volume reads `targetVolume` once per chunk and publishes the applied
+  value as `currentVolume`. Loudness compensation follows `currentVolume`,
+  recomputing its shelf coefficients in place so the filter state is kept and
+  nothing clicks.
+- **Configuration changes.** The app builds a `DSPConfiguration` (devices,
+  filters, mixers, pipeline steps, in a CamillaDSP-style schema) and sends it
+  as JSON.
+  - If the device settings are unchanged, the engine builds a new `Pipeline`
+    off the IO thread and posts it to a single-slot `pending` mailbox. At the
+    start of a cycle, the IO thread swaps it in and parks the old pipeline in
+    a `retired` slot, which the control side frees later. The devices never
+    restart.
+  - If the device settings change, the session is torn down and reopened.
+
+### Session lifecycle and monitoring
+
+An `EngineSession` owns one run: the capture stream, the playback stream and
+the render engine between them. Playback starts before capture, and capture
+stops before playback, so the producer never feeds a stopped consumer.
+
+Every 100 ms, the `SwiftDSPEngine` actor checks the state the IO threads have
+published:
+
+- **Device watchers.** HAL property listeners on a private queue store into
+  atomics. A rate change ends the session with a format-change reason, and
+  the app restarts at the new rate. A disconnected device ends the session
+  with a capture or playback error.
+- **Faults.** The first processing error from the IO thread ends the session.
+- **Stall watchdog.** If the capture IO cycle counter doesn't advance for
+  500 ms, the engine reports `stalled` until data flows again.
+- **Retired pipelines.** Pipelines swapped out by the IO thread are freed.
+- **Glitch counters.** Underruns, dropped frames and skipped cycles are
+  logged at most once a second.
+
+The app polls `getStatus()` (at 10 Hz by default) for `running`, `paused`,
+`stalled` or `inactive`, plus the stop reason.
+
+Logging goes through `Logger` from the `DSPLogging` module, which sends each
+record to a single process-wide handler. The app installs a handler that
+buffers records and publishes them to the console view in batches at 10 Hz.
+
+### Module layout
+
+| Module | Path | Contents |
+|---|---|---|
+| `DSPConfig` | `Sources/Lib/Config` | Configuration schema, validation, log levels |
+| `DSPAudio` | `Sources/Lib/Audio` | `AudioChunk`, `SampleRing`, `ProcessingParameters`, `DSPOps` kernels |
+| `DSPLogging` | `Sources/Lib/Logging` | `Logger` and the log handler |
+| `DSPFilters` | `Sources/Lib/Filters` | Biquads and cascades, gain, volume, loudness |
+| `DSPMixer` | `Sources/Lib/Mixer` | Channel routing and summing |
+| `DSPPipeline` | `Sources/Lib/Pipeline` | Config parsing and the `Pipeline` graph |
+| `DSPBackend` | `Sources/Lib/Backend` | CoreAudio: device queries, process tap, IOProcs, streams, watchers |
+| `DSPEngine` | `Sources/Lib/Engine` | `RenderEngine` (real-time core), `EngineSession`, the `SwiftDSPEngine` actor |
+| `DSPLib` | `Sources/DSPLib` | The `DSPEngine` actor facade the app uses |
+| `DSPMonitor` | `Sources/DSPMonitor` | The SwiftUI app |
+
 ## Acknowledgments
 
-- [CamillaDSP](https://github.com/HEnquist/camilladsp) by Henrik Enquist
+- [CamillaDSP](https://github.com/HEnquist/camilladsp) by Henrik Enquist — Inspired
+   by the problem space and configuration file format of CamillaDSP, this project
+   does similar audio processing work, but contains **zero derived code** from it.
+   From architecture to concrete implementation—including the audio engine and
+   CoreAudio calls—everything is written independently and differs completely
+   from CamillaDSP. Where standard math (such as biquad filtering) looks similar,
+   it is simply textbook DSP formula rather than copied or adapted code.
+
 - Audio EQ Cookbook by Robert Bristow-Johnson for biquad coefficient formulas
 
 ## License
