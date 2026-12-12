@@ -100,6 +100,7 @@ internal final class DSPEngineCore {
 
     capture?.close()
     playback?.close()
+    audioLoop?.collectRetiredPipeline()
     audioLoop = nil
 
     stateMachine.setState(.inactive)
@@ -115,6 +116,7 @@ internal final class DSPEngineCore {
     currentConfig = newConfig
 
     guard state != .inactive else { return }
+    audioLoop?.collectRetiredPipeline()
     let newPipeline = try Pipeline(
       config: currentConfig, processingParams: processingParams,
       explicitChunkSize: chunkSize)

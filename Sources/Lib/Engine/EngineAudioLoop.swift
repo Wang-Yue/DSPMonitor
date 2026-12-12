@@ -6,9 +6,10 @@ import DSPConfig
 import DSPLogging
 import DSPPipeline
 import Foundation
+import Synchronization
 
-/// The loop owns its working chunks and active pipeline. Pipeline updates
-/// are handed off from the control actor through a single-producer queue.
+/// The loop owns its working chunks and active pipeline. A single-slot
+/// mailbox keeps only the latest pending pipeline update.
 final class EngineAudioLoop: @unchecked Sendable {
   private let logger = Logger(label: "dsp.audio")
 
@@ -21,7 +22,10 @@ final class EngineAudioLoop: @unchecked Sendable {
   private let samplerate: Int
   private let onStop: (ProcessingStopReason) -> Void
 
-  private let pipelineQueue = SPSCQueue<Pipeline>(minimumCapacity: 2)
+  // The slot owns one retained reference until either replaced or consumed.
+  private let pendingPipeline = Atomic<UnsafeRawPointer?>(nil)
+  /// Keeps swapped-out pipelines alive until the control thread collects them.
+  private let retiredPipeline = Atomic<UnsafeRawPointer?>(nil)
   private var activePipeline: Pipeline
   private var captureScratch: AudioChunk
   private var pipelineScratch: AudioChunk
@@ -58,6 +62,15 @@ final class EngineAudioLoop: @unchecked Sendable {
       samplerate: pipelineRate,
       chunksize: chunkSize
     )
+  }
+
+  deinit {
+    if let pending = pendingPipeline.exchange(nil, ordering: .acquiringAndReleasing) {
+      releasePipeline(pending)
+    }
+    if let retired = retiredPipeline.exchange(nil, ordering: .acquiringAndReleasing) {
+      releasePipeline(retired)
+    }
   }
 
   func run() {
@@ -98,8 +111,10 @@ final class EngineAudioLoop: @unchecked Sendable {
         playback.isPaused = (desired == .paused)
       }
 
-      if let nextPipeline = pipelineQueue.dequeue() {
+      if let nextPipeline = takePendingPipeline() {
+        let previousPipeline = activePipeline
         activePipeline = nextPipeline
+        retirePipeline(previousPipeline)
       }
       if stateMachine.state == .paused { continue }
 
@@ -126,7 +141,36 @@ final class EngineAudioLoop: @unchecked Sendable {
   }
 
   func setPipeline(_ newPipeline: sending Pipeline) {
-    _ = pipelineQueue.enqueue(newPipeline)
+    let pointer = UnsafeRawPointer(Unmanaged.passRetained(newPipeline).toOpaque())
+    if let replaced = pendingPipeline.exchange(pointer, ordering: .acquiringAndReleasing) {
+      releasePipeline(replaced)
+    }
+  }
+
+  /// Called by the control thread so the pipeline is released off the audio thread.
+  func collectRetiredPipeline() {
+    if let retired = retiredPipeline.exchange(nil, ordering: .acquiringAndReleasing) {
+      releasePipeline(retired)
+    }
+  }
+
+  private func takePendingPipeline() -> sending Pipeline? {
+    guard let pointer = pendingPipeline.exchange(nil, ordering: .acquiringAndReleasing) else {
+      return nil
+    }
+    return Unmanaged<Pipeline>.fromOpaque(pointer).takeRetainedValue()
+  }
+
+  private func retirePipeline(_ pipeline: Pipeline) {
+    let pointer = UnsafeRawPointer(Unmanaged.passRetained(pipeline).toOpaque())
+    if let uncollected = retiredPipeline.exchange(pointer, ordering: .acquiringAndReleasing) {
+      logger.warning("Previous retired pipeline was not collected before the next swap")
+      releasePipeline(uncollected)
+    }
+  }
+
+  private func releasePipeline(_ pointer: UnsafeRawPointer) {
+    Unmanaged<Pipeline>.fromOpaque(pointer).release()
   }
 
   private func handleEmptyRead() {
