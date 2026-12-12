@@ -22,9 +22,12 @@ public enum AnyFilter: Filter {
   case biquads(BiquadCascade)
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
-    switch self {
+    // Move the payload out instead of copying it: a copy would retain any
+    // reference it holds (loudness's `ProcessingParameters`) on every call.
+    switch consume self {
     case .gain(let filter):
       filter.apply(&samples)
+      self = .gain(filter)
     case .loudness(var filter):
       filter.process(&samples)
       self = .loudness(filter)

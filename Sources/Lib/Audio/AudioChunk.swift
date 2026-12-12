@@ -26,6 +26,7 @@ public struct AudioChunk: Sendable {
 
   /// An empty chunk (no channels, no storage). Never allocates. Useful as
   /// a placeholder when temporarily swapping a chunk out of a container.
+  @inlinable
   public init() {
     self.frames = 0
     self.channels = 0

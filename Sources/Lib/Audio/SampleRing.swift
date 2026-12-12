@@ -16,6 +16,8 @@ import Synchronization
 public final class SampleRing: Sendable {
   /// Cells are grouped in fixed-size blocks so that the storage is a plain
   /// array of class references (an array cannot hold `Atomic` directly).
+  /// `ContiguousArray`, not `Array`: its `span` has no NSArray-bridging
+  /// path to check.
   final class Block: Sendable {
     static let size = 256
     let cells: InlineArray<256, Atomic<UInt32>>
@@ -26,7 +28,7 @@ public final class SampleRing: Sendable {
   public let capacity: Int
   public let channels: Int
   private let mask: Int
-  private let blocks: [Block]
+  private let blocks: ContiguousArray<Block>
   /// Total frames ever written / read. Each is stored by one side only.
   private let writeIndex = Atomic<Int>(0)
   private let readIndex = Atomic<Int>(0)
@@ -39,7 +41,7 @@ public final class SampleRing: Sendable {
     self.mask = capacity - 1
     let cellCount = capacity * self.channels
     let blockCount = (cellCount + Block.size - 1) / Block.size
-    self.blocks = (0..<blockCount).map { _ in Block() }
+    self.blocks = ContiguousArray((0..<blockCount).map { _ in Block() })
   }
 
   /// Frames the consumer can read right now.
@@ -57,14 +59,32 @@ public final class SampleRing: Sendable {
     (frame & mask) * channels + channel
   }
 
+  // Cell access goes through a `Span` of the borrowed `blocks` array.
+  // Indexing the array itself (`blocks[i]`) returns each class reference
+  // at +1, which costs a retain/release pair per sample on the IO thread;
+  // a span element is only borrowed, so these loops make no ARC calls.
+
+  /// Run `body` with an ARC-free view of the blocks.
   @inline(__always)
-  private func store(_ value: Float, frame: Int, channel: Int) {
+  private func withBlocks<R>(_ body: (Span<Block>) -> R) -> R {
+    Self.borrow(blocks, body)
+  }
+
+  @inline(__always)
+  private static func borrow<R>(
+    _ blocks: borrowing ContiguousArray<Block>, _ body: (Span<Block>) -> R
+  ) -> R {
+    body(blocks.span)
+  }
+
+  @inline(__always)
+  private func store(_ value: Float, frame: Int, channel: Int, in blocks: Span<Block>) {
     let i = cell(frame: frame, channel: channel)
     blocks[i >> 8].cells[i & 255].store(value.bitPattern, ordering: .relaxed)
   }
 
   @inline(__always)
-  private func load(frame: Int, channel: Int) -> Float {
+  private func load(frame: Int, channel: Int, in blocks: Span<Block>) -> Float {
     let i = cell(frame: frame, channel: channel)
     return Float(bitPattern: blocks[i >> 8].cells[i & 255].load(ordering: .relaxed))
   }
@@ -80,13 +100,17 @@ public final class SampleRing: Sendable {
     let start = writeIndex.load(ordering: .relaxed)
     let space = capacity &- (start &- readIndex.load(ordering: .acquiring))
     let count = min(frames, space)
-    for ch in 0..<channels {
-      if ch < chunk.channels {
-        chunk.withChannel(ch) { samples in
-          for i in 0..<count { store(Float(samples[i]), frame: start &+ i, channel: ch) }
+    withBlocks { blocks in
+      for ch in 0..<channels {
+        if ch < chunk.channels {
+          chunk.withChannel(ch) { samples in
+            for i in 0..<count {
+              store(Float(samples[i]), frame: start &+ i, channel: ch, in: blocks)
+            }
+          }
+        } else {
+          for i in 0..<count { store(0, frame: start &+ i, channel: ch, in: blocks) }
         }
-      } else {
-        for i in 0..<count { store(0, frame: start &+ i, channel: ch) }
       }
     }
     writeIndex.store(start &+ count, ordering: .releasing)
@@ -97,7 +121,8 @@ public final class SampleRing: Sendable {
   /// current write position. Make the staged frames visible with `commit`.
   @inline(__always)
   public func stage(_ value: Float, frameOffset: Int, channel: Int) {
-    store(value, frame: writeIndex.load(ordering: .relaxed) &+ frameOffset, channel: channel)
+    let frame = writeIndex.load(ordering: .relaxed) &+ frameOffset
+    withBlocks { store(value, frame: frame, channel: channel, in: $0) }
   }
 
   /// Publish `frames` staged frames (must not exceed `availableToWrite`).
@@ -108,11 +133,28 @@ public final class SampleRing: Sendable {
 
   // MARK: Consumer
 
+  /// Copy `frames` frames of `channel`, starting at the read position, into
+  /// `destination[frame * stride + lane]` (an interleaved device buffer).
+  /// `frames` must not exceed `availableToRead`. Does not consume.
+  public func read(
+    channel: Int, frames: Int,
+    into destination: inout MutableSpan<Float>, stride: Int, lane: Int
+  ) {
+    let start = readIndex.load(ordering: .relaxed)
+    withBlocks { blocks in
+      for frame in 0..<frames {
+        destination[frame &* stride &+ lane] = load(
+          frame: start &+ frame, channel: channel, in: blocks)
+      }
+    }
+  }
+
   /// Sample `frameOffset` frames past the current read position. The offset
   /// must be below `availableToRead`.
   @inline(__always)
   public func peek(frameOffset: Int, channel: Int) -> Float {
-    load(frame: readIndex.load(ordering: .relaxed) &+ frameOffset, channel: channel)
+    let frame = readIndex.load(ordering: .relaxed) &+ frameOffset
+    return withBlocks { load(frame: frame, channel: channel, in: $0) }
   }
 
   /// Release `frames` frames back to the producer.

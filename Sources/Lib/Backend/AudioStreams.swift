@@ -122,9 +122,7 @@ public final class PlaybackState: Sendable {
       for lane in 0..<channels {
         let channel = firstChannel + lane
         if channel < ringChannels {
-          for frame in 0..<count {
-            samples[frame * channels + lane] = ring.peek(frameOffset: frame, channel: channel)
-          }
+          ring.read(channel: channel, frames: count, into: &samples, stride: channels, lane: lane)
         } else {
           for frame in 0..<count { samples[frame * channels + lane] = 0 }
         }

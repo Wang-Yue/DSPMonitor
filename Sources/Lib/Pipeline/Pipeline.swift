@@ -24,12 +24,14 @@ public enum PipelineError: Error, Sendable, CustomStringConvertible {
   }
 }
 
-/// One step of the processing graph.
+/// One step of the processing graph. A plain value (indices only), so
+/// walking the steps on the audio thread never retains anything.
 enum PipelineStep: Sendable {
   /// Run filter chain `chain` (an index into `Pipeline.chains`) on `channel`.
   case filter(channel: Int, chain: Int)
-  /// Re-route channels into the next working buffer.
-  case mixer(AudioMixer)
+  /// Re-route channels into the next working buffer with
+  /// `Pipeline.mixers[mixer]`.
+  case mixer(Int)
 }
 
 /// The processing graph: master volume, then the configured filter and
@@ -44,6 +46,7 @@ public struct Pipeline: Sendable {
   /// Filter chains, mutated in place (kept apart from `steps` so mutating
   /// a filter never copies the step list).
   private(set) var chains: [[AnyFilter]]
+  private let mixers: [AudioMixer]
   private let masterVolume: VolumeFilter
   /// `buffers[0]` holds the processed input; `buffers[k]` is the output of
   /// the k-th mixer.
@@ -66,6 +69,7 @@ public struct Pipeline: Sendable {
 
     var steps: [PipelineStep] = []
     var chains: [[AnyFilter]] = []
+    var mixers: [AudioMixer] = []
     var buffers = [AudioChunk(frames: frames, channels: inputChannels)]
     var currentChannels = inputChannels
     // Chain index per channel since the last mixer. Filters on different
@@ -112,13 +116,15 @@ public struct Pipeline: Sendable {
         }
         currentChannels = mixerConfig.channelsOut
         chainOfChannel.removeAll()
-        steps.append(.mixer(AudioMixer(config: mixerConfig, chunkSize: frames)))
+        steps.append(.mixer(mixers.count))
+        mixers.append(AudioMixer(config: mixerConfig, chunkSize: frames))
         buffers.append(AudioChunk(frames: frames, channels: currentChannels))
       }
     }
 
     self.steps = steps
     self.chains = chains.map(AnyFilter.merged)
+    self.mixers = mixers
     self.buffers = buffers
     self.outputChannels = currentChannels
   }
@@ -150,8 +156,8 @@ public struct Pipeline: Sendable {
     // 2. Run the steps. A value being mutated is swapped out of its array
     // first, so no second reference (and so no copy-on-write) ever exists.
     var current = 0
-    for step in steps {
-      switch step {
+    for index in steps.indices {
+      switch steps[index] {
       case .filter(let channel, let chain):
         guard channel < buffers[current].channels else { continue }
         var filters: [AnyFilter] = []
@@ -163,14 +169,20 @@ public struct Pipeline: Sendable {
 
       case .mixer(let mixer):
         let next = current + 1
+        // Move both chunks out: reading `buffers[current]` in place would
+        // copy it (a retain), and it can't be borrowed while `buffers[next]`
+        // is mutated.
+        var source = AudioChunk()
         var mixed = AudioChunk()
+        swap(&source, &buffers[current])
         swap(&mixed, &buffers[next])
         var failure: MixerError?
         do {
-          try mixer.process(input: buffers[current], into: &mixed)
+          try mixers[mixer].process(input: source, into: &mixed)
         } catch {
           failure = error
         }
+        swap(&source, &buffers[current])
         swap(&mixed, &buffers[next])
         if let failure { throw .mixer(failure) }
         current = next

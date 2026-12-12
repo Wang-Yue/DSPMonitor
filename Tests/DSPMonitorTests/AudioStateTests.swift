@@ -92,6 +92,20 @@ import Testing
     #expect(ring.peek(frameOffset: 0, channel: 0) == 3)
   }
 
+  @Test func RingReadInterleavesAcrossWrap() {
+    let ring = SampleRing(channels: 2, minimumFrames: 4)
+    ring.write(AudioChunk(waveforms: [[0, 0, 0], [0, 0, 0]]))
+    ring.consume(3)  // the next write wraps around the end of the ring
+    ring.write(AudioChunk(waveforms: [[1, 2, 3], [-1, -2, -3]]))
+    var out = [Float](repeating: 9, count: 6)
+    var span = out.mutableSpan
+    for lane in 0..<2 {
+      ring.read(channel: lane, frames: 3, into: &span, stride: 2, lane: lane)
+    }
+    #expect(out == [1, -1, 2, -2, 3, -3])
+    #expect(ring.availableToRead == 3)  // read does not consume
+  }
+
   @Test func RingWrapsAround() {
     let ring = SampleRing(channels: 1, minimumFrames: 4)
     for round in 0..<10 {
