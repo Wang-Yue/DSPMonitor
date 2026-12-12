@@ -27,7 +27,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
   let channels: Int
   private let sampleRate: Double
   private let chunkSize: Int
-  private let exclusive: Bool
 
   var audioUnit: AudioUnit?
   /// Per-channel SPSC ring buffer of `Float` samples. `write(chunk:)`
@@ -35,12 +34,8 @@ public final class CoreAudioPlayback: PlaybackBackend {
   let playbackRings: [SPSCAudioRingBuffer]
   let ringBufferSize: Int
 
-  /// HAL device the unit is bound to. Captured from the resolved
-  /// device lookup in `open()` so `close()` can release hog mode
-  /// without doing the lookup again (which would race a default-
-  /// device change).
+  /// HAL device the unit is bound to, retained for listener cleanup.
   private var openedDeviceID: AudioDeviceID?
-  private var didAcquireHogMode = false
   /// Watches the device's nominal sample rate so the engine can
   /// surface `.playbackFormatChange` when something else flips the
   /// device rate at runtime.
@@ -62,7 +57,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
     self.channels = config.channels
     self.sampleRate = Double(sampleRate)
     self.chunkSize = chunkSize
-    self.exclusive = config.exclusive ?? false
     // Eight chunks of headroom matches the original lock-based design.
     self.ringBufferSize = chunkSize * 8
     self.playbackRings = (0..<config.channels).map { _ in
@@ -143,25 +137,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
       )
       guard status == noErr else {
         throw BackendError.initializationFailed("Failed to set output device: \(status)")
-      }
-      if exclusive {
-        var hogPID = ProcessInfo.processInfo.processIdentifier
-        var hogAddress = AudioObjectPropertyAddress(
-          mSelector: kAudioDevicePropertyHogMode,
-          mScope: kAudioObjectPropertyScopeGlobal,
-          mElement: kAudioObjectPropertyElementMain
-        )
-        let hogStatus = AudioObjectSetPropertyData(
-          id, &hogAddress, 0, nil,
-          UInt32(MemoryLayout<pid_t>.size), &hogPID
-        )
-        if hogStatus == noErr {
-          didAcquireHogMode = true
-        } else {
-          logger.warning(
-            "Failed to acquire hog mode (status=%d); continuing in shared mode",
-            .int(Int(hogStatus)))
-        }
       }
     }
     // Push the device's nominal sample rate to match the engine's
@@ -338,23 +313,6 @@ public final class CoreAudioPlayback: PlaybackBackend {
       AudioOutputUnitStop(unit)
       AudioComponentInstanceDispose(unit)
       audioUnit = nil
-    }
-    // Release hog mode if we acquired it. Without this the device
-    // stays exclusively held by our PID until the process exits,
-    // and any subsequent `open()` from any client (including us)
-    // fails with `kAudioHardwareNotRunningError`.
-    if didAcquireHogMode, let deviceID = openedDeviceID {
-      var pid: pid_t = -1
-      var addr = AudioObjectPropertyAddress(
-        mSelector: kAudioDevicePropertyHogMode,
-        mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMain
-      )
-      AudioObjectSetPropertyData(
-        deviceID, &addr, 0, nil,
-        UInt32(MemoryLayout<pid_t>.size), &pid
-      )
-      didAcquireHogMode = false
     }
     openedDeviceID = nil
     logger.info("CoreAudio playback closed")

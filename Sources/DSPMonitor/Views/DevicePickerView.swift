@@ -53,12 +53,6 @@ struct DevicePickerView: View {
               }
             }
 
-            Toggle("Exclusive Mode (Hog)", isOn: $bindableDevices.exclusiveMode)
-            Text(
-              "Takes exclusive access to the output device, preventing other apps from using it"
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
             Text("Input is captured from this output using CoreAudio Tap.")
               .font(.caption)
               .foregroundStyle(.secondary)

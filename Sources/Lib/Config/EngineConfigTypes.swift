@@ -168,19 +168,14 @@ public struct PlaybackDeviceConfig: Codable, Equatable, Sendable {
   public var type: AudioBackendType
   public var channels: Int
   public var device: String?
-  public var exclusive: Bool?
 
   enum CodingKeys: String, CodingKey {
-    case type, channels, device, exclusive
+    case type, channels, device
   }
-  public init(
-    type: AudioBackendType, channels: Int, device: String? = nil,
-    exclusive: Bool? = nil
-  ) {
+  public init(type: AudioBackendType, channels: Int, device: String? = nil) {
     self.type = type
     self.channels = channels
     self.device = device
-    self.exclusive = exclusive
   }
 }
 

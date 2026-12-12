@@ -47,6 +47,17 @@ import Testing
     #expect(nonLoopback.loopback)
   }
 
+  @Test func playbackConfigIgnoresLegacyExclusiveSetting() throws {
+    let legacyData = Data(
+      #"{"type":"CoreAudio","channels":2,"device":"Built-in Output","exclusive":true}"#.utf8)
+    let playback = try JSONDecoder().decode(PlaybackDeviceConfig.self, from: legacyData)
+    let encoded = try JSONEncoder().encode(playback)
+    let json = String(decoding: encoded, as: UTF8.self)
+
+    #expect(playback.device == "Built-in Output")
+    #expect(!json.contains("exclusive"))
+  }
+
   @Test func ParseInvalidJSON() {
     let json = """
       {

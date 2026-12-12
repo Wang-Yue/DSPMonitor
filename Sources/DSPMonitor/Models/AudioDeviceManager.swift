@@ -45,14 +45,6 @@ final class AudioDeviceManager {
     }
   }
 
-  var exclusiveMode: Bool = false {
-    didSet {
-      guard !isInitializing else { return }
-      defaults.set(exclusiveMode, forKey: "exclusiveMode")
-      onConfigChanged?()
-    }
-  }
-
   var playbackRateOptions: [Int] { playbackConfig.supportedRates }
 
   var latencyMs: Double {
@@ -65,7 +57,6 @@ final class AudioDeviceManager {
     self.engine = engine
     self.settings = settings
     playbackConfig = Self.loadDeviceConfig(key: "playbackConfig", defaults: defaults)
-    exclusiveMode = defaults.bool(forKey: "exclusiveMode")
     isInitializing = false
     startDeviceChangeListener()
   }

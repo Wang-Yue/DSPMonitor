@@ -86,8 +86,7 @@ final class DSPEngineController {
     let playbackConfig = PlaybackDeviceConfig(
       type: .coreAudio,
       channels: devices.playbackConfig.channels,
-      device: devices.playbackConfig.deviceName,
-      exclusive: devices.exclusiveMode
+      device: devices.playbackConfig.deviceName
     )
 
     var devicesConfig = DevicesConfig(
