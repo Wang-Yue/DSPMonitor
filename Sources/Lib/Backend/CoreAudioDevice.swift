@@ -248,18 +248,13 @@ enum CoreAudioDevice {
     return AudioObjectHasProperty(deviceID, &addr)
   }
 
-  /// Standard 32-bit linear-PCM ASBD used by both backends. Pass
-  /// `interleaved: false` for the non-interleaved layout the engine
-  /// prefers (one HAL buffer per channel); `true` for the classic
-  /// interleaved fallback (one buffer with all channels packed).
+  /// Standard interleaved 32-bit linear-PCM ASBD used by both backends.
   static func float32StreamFormat(
     sampleRate: Double,
-    channels: Int,
-    interleaved: Bool
+    channels: Int
   ) -> AudioStreamBasicDescription {
-    let bytesPerFrame = UInt32(interleaved ? 4 * channels : 4)
-    var flags: AudioFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
-    if !interleaved { flags |= kAudioFormatFlagIsNonInterleaved }
+    let bytesPerFrame = UInt32(4 * channels)
+    let flags: AudioFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
     return AudioStreamBasicDescription(
       mSampleRate: sampleRate,
       mFormatID: kAudioFormatLinearPCM,

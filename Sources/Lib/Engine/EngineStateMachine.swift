@@ -13,18 +13,15 @@
 //     `.inactive` may see a stale (or `nil`) reason — that's fine,
 //     the public API only treats `stopReason` as meaningful once
 //     the engine has settled.
-//   * `beginStop(reason:)` is gated by a `compareExchange` so only
-//     one caller wins the teardown — the loser sees `false` and
-//     returns. This protects against the common race where the
-//     audio thread reports a format change at the same moment the
-//     actor is asking us to stop.
+//   * `beginStop(reason:)` atomically requests stop and elects one
+//     teardown owner. The audio thread polls the same stop flag.
 
 import DSPConfig
 import Synchronization
 
 final class EngineStateMachine: @unchecked Sendable {
   private let stateRaw: Atomic<UInt8> = Atomic(ProcessingState.inactive.rawByte)
-  private let stopOnce: Atomic<Bool> = Atomic(false)
+  private let stopRequested = Atomic<Bool>(false)
   /// See class-level note for the publication discipline.
   private var _stopReason: ProcessingStopReason?
 
@@ -45,15 +42,17 @@ final class EngineStateMachine: @unchecked Sendable {
   /// `state == .inactive` via acquire-load.
   var stopReason: ProcessingStopReason? { _stopReason }
 
-  /// CAS-guarded "first caller wins". The winner gets to set the
-  /// stop reason and proceeds with teardown; subsequent concurrent
-  /// callers see `false` and return without disturbing state.
-  ///
-  /// The reason is written before any subsequent `setState(.inactive)`
-  /// release, which is what makes it safely observable by other
-  /// threads that acquire-load the state.
+  var shouldStop: Bool { stopRequested.load(ordering: .acquiring) }
+
+  func resetStopRequest() {
+    _stopReason = nil
+    stopRequested.store(false, ordering: .releasing)
+  }
+
+  /// The first caller requests stop and owns teardown. Later callers
+  /// return; the audio thread observes the same request via `shouldStop`.
   func beginStop(reason: ProcessingStopReason) -> Bool {
-    let result = stopOnce.compareExchange(
+    let result = stopRequested.compareExchange(
       expected: false, desired: true,
       ordering: .acquiringAndReleasing
     )

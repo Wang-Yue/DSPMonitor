@@ -29,7 +29,7 @@ public func createPlaybackBackend(config: PlaybackDeviceConfig, sampleRate: Int,
 public protocol CaptureBackend: AnyObject {
   /// Open the capture device
   func open() throws
-  /// Read a chunk of audio into the provided buffer. Returns false on end-of-stream or no data.
+  /// Read planar audio into the provided buffer. Returns false on end-of-stream or no data.
   func read(frames: Int, into chunk: inout AudioChunk) throws -> Bool
   /// Close the capture device
   func close()
@@ -57,7 +57,7 @@ extension CaptureBackend {
 public protocol PlaybackBackend: AnyObject {
   /// Open the playback device
   func open() throws
-  /// Write a chunk of audio
+  /// Write a planar audio chunk.
   func write(chunk: AudioChunk) throws
   /// Close the playback device
   func close()

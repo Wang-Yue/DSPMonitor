@@ -31,18 +31,15 @@ public final class CoreAudioCapture: CaptureBackend {
   var audioUnit: AudioUnit?
   /// Per-channel SPSC ring buffer of `Float` samples. Render callback
   /// is the producer; `read(frames:)` is the consumer.
+  /// Capacity is four chunks per channel.
   let captureRings: [SPSCAudioRingBuffer]
-  /// Capacity (samples per channel) the rings were sized for.
-  /// Whether the audio unit delivers interleaved or non-interleaved
-  /// audio. Determined in `open()`; read by the render callback.
-  var isInterleaved = false
   /// Preallocated AudioBufferList + raw per-buffer storage. Filled in
   /// `open()` after the stream format is known, freed in `close()`.
   /// The render callback re-uses these every invocation — no
   /// allocations on the audio thread.
   var preallocBufferList: UnsafeMutablePointer<AudioBufferList>?
-  var preallocChannelDataPointers: UnsafeMutableBufferPointer<UnsafeMutableRawPointer>?
-  var preallocBytesPerChannelBuffer: Int = 0
+  var preallocBufferDataPointers: UnsafeMutableBufferPointer<UnsafeMutableRawPointer>?
+  var preallocBytesPerBuffer: Int = 0
   var callbackErrorCount = 0
   fileprivate let semaphore = DispatchSemaphore(value: 0)
 
@@ -60,10 +57,8 @@ public final class CoreAudioCapture: CaptureBackend {
 
   public var pendingRateChange: Double? { rateWatcher?.pendingRateChange }
 
-  /// Float scratch used by `read(frames:)` to copy samples out of the
-  /// SPSC ring before they're widened to `Double` for the AudioChunk.
-  /// Sized to one chunk; reused on every read so the consumer thread
-  /// doesn't churn the heap.
+  /// Float scratch used to widen each channel from its SPSC ring into
+  /// the interleaved Double chunk returned to the engine.
   private var readScratch: UnsafeMutableBufferPointer<Float>?
 
   public init(config: CaptureDeviceConfig, sampleRate: Int, chunkSize: Int) {
@@ -223,8 +218,7 @@ public final class CoreAudioCapture: CaptureBackend {
     // Set the engine's stream format on the input bus output scope.
     var streamFormat = CoreAudioDevice.float32StreamFormat(
       sampleRate: sampleRate,
-      channels: channels,
-      interleaved: false
+      channels: channels
     )
     status = AudioUnitSetProperty(
       audioUnit,
@@ -234,28 +228,9 @@ public final class CoreAudioCapture: CaptureBackend {
       &streamFormat,
       UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
     )
-    if status != noErr {
-      logger.warning(
-        "Failed to set non-interleaved format (%d), trying interleaved", .int(Int(status)))
-      streamFormat = CoreAudioDevice.float32StreamFormat(
-        sampleRate: sampleRate,
-        channels: channels,
-        interleaved: true
-      )
-      status = AudioUnitSetProperty(
-        audioUnit,
-        kAudioUnitProperty_StreamFormat,
-        kAudioUnitScope_Output,
-        1,
-        &streamFormat,
-        UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-      )
-      guard status == noErr else {
-        throw BackendError.initializationFailed("Failed to set capture format: \(status)")
-      }
+    guard status == noErr else {
+      throw BackendError.initializationFailed("Failed to set capture format: \(status)")
     }
-
-    isInterleaved = (streamFormat.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
 
     try tapHandle.applyChannelMap(to: audioUnit, channels: channels)
 
@@ -285,12 +260,10 @@ public final class CoreAudioCapture: CaptureBackend {
     // for HAL units, so callbacks won't ask for more frames than that.
     allocateRenderBuffers()
 
-    // Preallocate the read-side Float scratch as well; same reasoning
-    // applies on the audio thread which calls `read(frames:)`.
     if readScratch == nil {
-      let buf = UnsafeMutableBufferPointer<Float>.allocate(capacity: chunkSize)
-      buf.initialize(repeating: 0)
-      readScratch = buf
+      let buffer = UnsafeMutableBufferPointer<Float>.allocate(capacity: chunkSize)
+      buffer.initialize(repeating: 0)
+      readScratch = buffer
     }
 
     // Set input callback
@@ -337,19 +310,22 @@ public final class CoreAudioCapture: CaptureBackend {
     guard _isDeviceAlive.load(ordering: .acquiring) else {
       throw BackendError.readError("Capture device disconnected")
     }
+    guard frames > 0, frames <= chunk.frames, chunk.channels == channels else {
+      throw BackendError.readError(
+        "Capture buffer shape does not match the requested audio format")
+    }
     // Ensure all channels have at least `frames` samples queued to keep
     // them perfectly phase-aligned in case of context switches during writes.
     for ch in 0..<channels {
       guard captureRings[ch].availableToRead >= frames else { return false }
     }
-    guard let scratch = readScratch, scratch.count >= frames else { return false }
-
-    guard let scratchPtr = scratch.baseAddress else { return false }
+    guard let scratch = readScratch, scratch.count >= frames,
+      let scratchPtr = scratch.baseAddress
+    else { return false }
     for ch in 0..<channels {
-      let n = captureRings[ch].consume(into: scratchPtr, count: frames)
-      if let dstPtr = chunk[ch].baseAddress {
-        vDSP_vspdp(scratchPtr, 1, dstPtr, 1, vDSP_Length(n))
-      }
+      let count = captureRings[ch].consume(into: scratchPtr, count: frames)
+      guard let destination = chunk[ch].baseAddress else { return false }
+      vDSP_vspdp(scratchPtr, 1, destination, 1, vDSP_Length(count))
     }
 
     chunk.validFrames = frames
@@ -394,8 +370,7 @@ public final class CoreAudioCapture: CaptureBackend {
   // MARK: - Render-callback storage
 
   /// Allocate the AudioBufferList plus per-buffer raw storage that the
-  /// render callback re-uses on every invocation. Caller must have set
-  /// `isInterleaved` before this is invoked.
+  /// render callback re-uses on every invocation.
   private func allocateRenderBuffers() {
     deallocateRenderBuffers()
 
@@ -406,11 +381,8 @@ public final class CoreAudioCapture: CaptureBackend {
       bufferFrames = Swift.max(chunkSize, Int(actualSize))
     }
 
-    let numBuffers = isInterleaved ? 1 : channels
-    let bytesPerBuffer =
-      isInterleaved
-      ? bufferFrames * channels * MemoryLayout<Float>.size
-      : bufferFrames * MemoryLayout<Float>.size
+    let numBuffers = 1
+    let bytesPerBuffer = bufferFrames * channels * MemoryLayout<Float>.size
 
     let listByteCount = AudioBufferList.sizeInBytes(maximumBuffers: numBuffers)
     let listRaw = UnsafeMutableRawPointer.allocate(byteCount: listByteCount, alignment: 16)
@@ -432,31 +404,31 @@ public final class CoreAudioCapture: CaptureBackend {
     abl.count = numBuffers
     for i in 0..<numBuffers {
       abl[i] = AudioBuffer(
-        mNumberChannels: isInterleaved ? UInt32(channels) : 1,
+        mNumberChannels: UInt32(channels),
         mDataByteSize: UInt32(bytesPerBuffer),
         mData: dataPointers[i]
       )
     }
 
     preallocBufferList = listPtr
-    preallocChannelDataPointers = dataPointers
-    preallocBytesPerChannelBuffer = bytesPerBuffer
+    preallocBufferDataPointers = dataPointers
+    preallocBytesPerBuffer = bytesPerBuffer
   }
 
   private func deallocateRenderBuffers() {
-    if let dataPointers = preallocChannelDataPointers {
+    if let dataPointers = preallocBufferDataPointers {
       for i in 0..<dataPointers.count {
         dataPointers[i].deallocate()
       }
       dataPointers.deallocate()
-      preallocChannelDataPointers = nil
+      preallocBufferDataPointers = nil
     }
     if let listPtr = preallocBufferList {
       UnsafeMutableRawPointer(listPtr).deallocate()
       preallocBufferList = nil
     }
 
-    preallocBytesPerChannelBuffer = 0
+    preallocBytesPerBuffer = 0
   }
 
   // MARK: - Device Enumeration
@@ -480,12 +452,10 @@ private func captureCallback(
   let capture = Unmanaged<CoreAudioCapture>.fromOpaque(inRefCon).takeUnretainedValue()
   let channels = capture.channels
   let frameCount = Int(inNumberFrames)
-  let interleaved = capture.isInterleaved
-
   // Use the AudioBufferList + per-buffer storage that was allocated in
   // `open()`. If the unit was started without `open()` somehow, bail.
   guard let bufferListPtr = capture.preallocBufferList,
-    let dataPointers = capture.preallocChannelDataPointers,
+    let dataPointers = capture.preallocBufferDataPointers,
     let audioUnit = capture.audioUnit
   else { return noErr }
 
@@ -496,7 +466,7 @@ private func captureCallback(
   // write more than that. Reset every buffer to its preallocated
   // capacity before every render.
   let bufferList = UnsafeMutableAudioBufferListPointer(bufferListPtr)
-  let preallocSize = UInt32(capture.preallocBytesPerChannelBuffer)
+  let preallocSize = UInt32(capture.preallocBytesPerBuffer)
   for i in 0..<bufferList.count {
     bufferList[i].mDataByteSize = preallocSize
   }
@@ -516,16 +486,11 @@ private func captureCallback(
   // Use that to decide how many frames per ring write — guards
   // against short-frame deliveries reading past valid data.
   let actualFrames: Int
-  if interleaved {
-    let bytesPerFrame = MemoryLayout<Float>.size * channels
-    actualFrames =
-      bytesPerFrame > 0
-      ? Int(bufferList[0].mDataByteSize) / bytesPerFrame
-      : frameCount
-  } else {
-    let bytesPerFrame = MemoryLayout<Float>.size
-    actualFrames = Int(bufferList[0].mDataByteSize) / bytesPerFrame
-  }
+  let bytesPerFrame = MemoryLayout<Float>.size * channels
+  actualFrames =
+    bytesPerFrame > 0
+    ? Int(bufferList[0].mDataByteSize) / bytesPerFrame
+    : frameCount
 
   if actualFrames < frameCount {
     capture.logger.warning(
@@ -535,28 +500,13 @@ private func captureCallback(
   let frames = Swift.min(actualFrames, frameCount)
   guard frames > 0 else { return noErr }
 
-  if interleaved {
-    // One buffer holds [L0, R0, L1, R1, …]. Pull each channel out
-    // with a strided write into its dedicated SPSC ring.
-    let floatPtr = dataPointers[0].assumingMemoryBound(to: Float.self)
-    for ch in 0..<channels {
-      capture.captureRings[ch].write(
-        source: floatPtr + ch,
-        count: frames,
-        stride: channels
-      )
-    }
-  } else {
-    // Non-interleaved: one buffer per channel. Direct contiguous
-    // copy into each ring.
-    for ch in 0..<channels {
-      let floatPtr = dataPointers[ch].assumingMemoryBound(to: Float.self)
-      capture.captureRings[ch].write(
-        source: floatPtr,
-        count: frames,
-        stride: 1
-      )
-    }
+  let floatPtr = dataPointers[0].assumingMemoryBound(to: Float.self)
+  for ch in 0..<channels {
+    capture.captureRings[ch].write(
+      source: floatPtr + ch,
+      count: frames,
+      stride: channels
+    )
   }
 
   capture.semaphore.signal()

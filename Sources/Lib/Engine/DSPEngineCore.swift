@@ -4,8 +4,8 @@
 // device handles, and the single audio thread. The thread body lives
 // in `EngineAudioLoop`, which runs capture → pipeline → playback in order.
 //
-// The stop flag lives in `EngineSharedState`. State machine +
-// stop-reason publication lives in `EngineStateMachine`.
+// `EngineStateMachine` owns lifecycle state, stop requests, and stop-reason
+// publication shared with the audio thread.
 //
 // Lock-free / allocation-free guarantees
 // --------------------------------------
@@ -34,7 +34,6 @@ internal final class DSPEngineCore {
   // MARK: - Shared state
 
   private let stateMachine = EngineStateMachine()
-  private let shared = EngineSharedState()
 
   // MARK: - Public state surface
 
@@ -68,8 +67,8 @@ internal final class DSPEngineCore {
       return
     }
 
+    stateMachine.resetStopRequest()
     stateMachine.setState(.starting)
-    shared.shouldStop.store(false, ordering: .releasing)
     logger.info("Starting DSP engine")
 
     let runtime = try buildRuntime()
@@ -96,8 +95,6 @@ internal final class DSPEngineCore {
     guard state != .inactive else { return }
 
     logger.info("Stopping engine: %s", .string("\(reason)"))
-    shared.shouldStop.store(true, ordering: .releasing)
-
     // The audio loop's capture wait is bounded to 20ms.
     _ = audioThreadExitGroup.wait(timeout: .now() + 0.5)
 
@@ -134,7 +131,6 @@ internal final class DSPEngineCore {
     let capture: CaptureBackend
     let playback: PlaybackBackend
     let pipeline: Pipeline
-    let pipelineScratch: AudioChunk
     let chunkSize: Int
     let pipelineRate: Int
   }
@@ -154,13 +150,9 @@ internal final class DSPEngineCore {
       config: currentConfig, processingParams: processingParams,
       explicitChunkSize: chunkSize)
 
-    var pipelineScratch = AudioChunk(
-      frames: chunkSize, channels: currentConfig.devices.playback.channels)
-    pipelineScratch.validFrames = 0
-
     return Runtime(
       capture: capture, playback: playback, pipeline: pipeline,
-      pipelineScratch: pipelineScratch, chunkSize: chunkSize, pipelineRate: pipelineRate
+      chunkSize: chunkSize, pipelineRate: pipelineRate
     )
   }
 
@@ -168,16 +160,15 @@ internal final class DSPEngineCore {
 
   private func spawnAudioThread(runtime: Runtime) {
     let audioLoop = EngineAudioLoop(
-      shared: shared,
       stateMachine: stateMachine,
       capture: runtime.capture,
       playback: runtime.playback,
       processingParams: processingParams,
       pipelineRate: runtime.pipelineRate,
       pipeline: runtime.pipeline,
-      pipelineScratch: runtime.pipelineScratch,
       chunkSize: runtime.chunkSize,
       channels: currentConfig.devices.capture.channels,
+      playbackChannels: currentConfig.devices.playback.channels,
       silenceThresholdDb: currentConfig.devices.silenceThreshold ?? 0,
       silenceTimeoutSeconds: currentConfig.devices.silenceTimeout ?? 0,
       onStop: { [weak self] reason in self?.stop(reason: reason) }

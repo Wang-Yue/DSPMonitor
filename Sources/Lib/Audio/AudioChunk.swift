@@ -1,4 +1,4 @@
-// Non-interleaved float buffers, one vector per channel.
+// Audio storage for planar DSP processing.
 
 import Foundation
 

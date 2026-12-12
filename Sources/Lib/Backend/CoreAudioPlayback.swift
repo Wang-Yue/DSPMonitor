@@ -181,12 +181,10 @@ public final class CoreAudioPlayback: PlaybackBackend {
       }
     }
 
-    // Set stream format: non-interleaved Float32 — same shape as the
-    // capture path so chunks flow through the engine without copies.
+    // Set stream format to interleaved Float32.
     var streamFormat = CoreAudioDevice.float32StreamFormat(
       sampleRate: sampleRate,
-      channels: channels,
-      interleaved: false
+      channels: channels
     )
 
     status = AudioUnitSetProperty(
@@ -265,15 +263,15 @@ public final class CoreAudioPlayback: PlaybackBackend {
       throw BackendError.writeError("Playback device disconnected")
     }
     let frames = chunk.validFrames
+    guard frames >= 0, frames <= chunk.frames, chunk.channels == channels else {
+      throw BackendError.writeError(
+        "Playback buffer shape does not match the requested audio format")
+    }
     guard frames > 0 else { return }
 
-    let usableChannels = Swift.min(channels, chunk.channels)
-    for ch in 0..<usableChannels {
-      // Convert this channel's Doubles into Float and write directly
-      // into the SPSC ring. No allocations, no scratch buffer needed.
-      if let srcPtr = chunk[ch].baseAddress {
-        playbackRings[ch].appendConvertingDoubleToFloat(srcPtr, count: frames)
-      }
+    for ch in 0..<channels {
+      guard let source = chunk[ch].baseAddress else { continue }
+      playbackRings[ch].appendConvertingDoubleToFloat(source, count: frames)
     }
   }
 
@@ -321,6 +319,8 @@ private func playbackCallback(
   guard let bufferList = ioData else { return noErr }
   let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
   let frameCount = Int(inNumberFrames)
+  guard buffers.count == 1, let data = buffers[0].mData else { return noErr }
+  let floatPtr = data.assumingMemoryBound(to: Float.self)
 
   // Determine the maximum frames we can safely consume in lockstep across all channels
   // to keep all channels perfectly phase-aligned in case of underruns.
@@ -334,20 +334,16 @@ private func playbackCallback(
   let toCopy = minAvailable
   let underrunFrames = frameCount - toCopy
 
-  for (ch, buffer) in buffers.enumerated() {
-    guard let data = buffer.mData else { continue }
-    let floatPtr = data.assumingMemoryBound(to: Float.self)
-    if ch < playback.channels {
-      // Drain the synchronized frame count for this channel; pad the remainder with silence.
-      let copied = playback.playbackRings[ch].consume(into: floatPtr, count: toCopy)
-      if copied < frameCount {
-        var zero: Float = 0
-        vDSP_vfill(&zero, floatPtr + copied, 1, vDSP_Length(frameCount - copied))
-      }
-    } else {
-      // Channel beyond what the engine produces — output silence.
+  for ch in 0..<playback.channels {
+    let copied = playback.playbackRings[ch].consume(
+      into: floatPtr + ch, count: toCopy, stride: playback.channels)
+    if copied < frameCount {
       var zero: Float = 0
-      vDSP_vfill(&zero, floatPtr, 1, vDSP_Length(frameCount))
+      vDSP_vfill(
+        &zero,
+        floatPtr + ch + copied * playback.channels,
+        vDSP_Stride(playback.channels),
+        vDSP_Length(frameCount - copied))
     }
   }
   if underrunFrames > 0 && underrunFrames <= frameCount {

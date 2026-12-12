@@ -111,11 +111,27 @@ import Testing
     interleaved.withUnsafeBufferPointer { p in
       ring.write(source: p.baseAddress! + 1, count: 3, stride: 2)
     }
+
     var dest = [Float](repeating: 0, count: 3)
     _ = dest.withUnsafeMutableBufferPointer {
       ring.consume(into: $0.baseAddress!, count: 3)
     }
     #expect(dest == [11, 21, 31])
+  }
+
+  @Test func SpscConsumeSupportsInterleavedDestinationStride() {
+    let ring = SPSCAudioRingBuffer(minimumCapacity: 4)
+    let source: [Float] = [1, 2, 3]
+    source.withUnsafeBufferPointer {
+      ring.write(source: $0.baseAddress!, count: source.count)
+    }
+
+    var destination = [Float](repeating: -1, count: 6)
+    destination.withUnsafeMutableBufferPointer {
+      _ = ring.consume(into: $0.baseAddress!, count: 3, stride: 2)
+    }
+
+    #expect(destination == [1, -1, 2, -1, 3, -1])
   }
 
   @Test func SpscConsumeReturnsLessThanRequestedOnUnderrun() {

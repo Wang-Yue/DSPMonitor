@@ -12,7 +12,6 @@ import Foundation
 final class EngineAudioLoop: @unchecked Sendable {
   private let logger = Logger(label: "dsp.audio")
 
-  private let shared: EngineSharedState
   private let stateMachine: EngineStateMachine
   private let capture: CaptureBackend
   private let playback: PlaybackBackend
@@ -30,31 +29,29 @@ final class EngineAudioLoop: @unchecked Sendable {
   private var watchdog = StallWatchdog(timeoutSeconds: 0.5)
 
   init(
-    shared: EngineSharedState,
     stateMachine: EngineStateMachine,
     capture: CaptureBackend,
     playback: PlaybackBackend,
     processingParams: ProcessingParameters,
     pipelineRate: Int,
     pipeline: Pipeline,
-    pipelineScratch: AudioChunk,
     chunkSize: Int,
     channels: Int,
+    playbackChannels: Int,
     silenceThresholdDb: Double,
     silenceTimeoutSeconds: Double,
     onStop: @escaping (ProcessingStopReason) -> Void
   ) {
-    self.shared = shared
     self.stateMachine = stateMachine
     self.capture = capture
     self.playback = playback
     self.processingParams = processingParams
     self.samplerate = pipelineRate
     self.activePipeline = pipeline
-    self.pipelineScratch = pipelineScratch
     self.chunkSize = chunkSize
     self.onStop = onStop
     self.captureScratch = AudioChunk(frames: chunkSize, channels: channels)
+    self.pipelineScratch = AudioChunk(frames: chunkSize, channels: playbackChannels)
     self.silenceCounter = SilenceCounter(
       thresholdDb: silenceThresholdDb,
       timeoutSeconds: silenceTimeoutSeconds,
@@ -67,7 +64,7 @@ final class EngineAudioLoop: @unchecked Sendable {
     logger.info("Audio thread started")
     setRealtimeThreadPriority(name: "Audio", bufferFrames: chunkSize, sampleRate: samplerate)
 
-    while !shared.shouldStop.load(ordering: .acquiring) {
+    while !stateMachine.shouldStop {
       if let rate = capture.pendingRateChange {
         logger.info("Capture device rate changed to %f Hz; stopping engine", .double(rate))
         onStop(.captureFormatChange(Int(rate.rounded())))
@@ -90,7 +87,7 @@ final class EngineAudioLoop: @unchecked Sendable {
         return
       }
 
-      if shared.shouldStop.load(ordering: .acquiring) { break }
+      if stateMachine.shouldStop { break }
       watchdog.onSuccessfulRead { logger.info("Capture recovered from stall") }
 
       let loudestPeak = processingParams.updateCaptureLevels(from: captureScratch)
@@ -114,7 +111,7 @@ final class EngineAudioLoop: @unchecked Sendable {
         return
       }
 
-      if shared.shouldStop.load(ordering: .acquiring) { break }
+      if stateMachine.shouldStop { break }
 
       do {
         try playback.write(chunk: pipelineScratch)
@@ -133,7 +130,7 @@ final class EngineAudioLoop: @unchecked Sendable {
   }
 
   private func handleEmptyRead() {
-    if shared.shouldStop.load(ordering: .acquiring) { return }
+    if stateMachine.shouldStop { return }
     if watchdog.tickEmptyRead() {
       stateMachine.setState(.stalled)
       logger.warning("Capture device stalled — no data for %fs", .double(watchdog.timeoutSeconds))
