@@ -26,6 +26,7 @@ struct DSPMonitorApp: App {
         .frame(minWidth: 960, minHeight: 680)
         .onAppear {
           appDelegate.appState = appState
+          setupWindowIntercept()
         }
     }
     .windowStyle(.titleBar)
@@ -36,6 +37,21 @@ struct DSPMonitorApp: App {
         .environment(appState.settings)
         .environment(appState.monitoring)
         .frame(width: 450, height: 420)
+    }
+  }
+
+  /// Routes the main window's minimize button to the mini player.
+  private func setupWindowIntercept() {
+    // Give the window and its title bar buttons a moment to exist.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+      guard
+        let window = NSApplication.shared.windows.first(where: {
+          $0.identifier?.rawValue == "main"
+        }),
+        let minimizeButton = window.standardWindowButton(.miniaturizeButton)
+      else { return }
+      minimizeButton.target = appDelegate
+      minimizeButton.action = #selector(AppDelegate.customMinimizeAction(_:))
     }
   }
 
@@ -57,10 +73,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return false
   }
 
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    if MiniPlayerWindowController.shared.isMiniPlayerVisible {
+      MiniPlayerWindowController.shared.closeMiniPlayer()
+      return false
+    }
+    return true
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     log.info("applicationWillTerminate")
     appState?.savePipelineStages()
     appState?.saveEQPresets()
   }
 
+  @objc func customMinimizeAction(_: Any?) {
+    if let appState {
+      MiniPlayerWindowController.shared.showMiniPlayer(appState: appState)
+    }
+  }
 }

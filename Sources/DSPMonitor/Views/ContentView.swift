@@ -10,24 +10,28 @@ struct ContentView: View {
   @State private var showOratorySearch = false
 
   var body: some View {
-    NavigationSplitView {
-      SidebarView(
-        selection: $selection, showAutoEqSearch: $showAutoEqSearch,
-        showOratorySearch: $showOratorySearch)
-    } detail: {
-      DetailPanel(selection: selection)
-    }
-    .toolbar {
-      ToolbarView()
-    }
-    .navigationTitle("DSP Monitor")
-    .sheet(isPresented: $showAutoEqSearch) {
-      AutoEqPickerView()
-        .environment(appState.pipeline)
-    }
-    .sheet(isPresented: $showOratorySearch) {
-      OratoryPresetPickerView()
-        .environment(appState.pipeline)
+    if appState.isMiniPlayerActive {
+      Color.clear
+    } else {
+      NavigationSplitView {
+        SidebarView(
+          selection: $selection, showAutoEqSearch: $showAutoEqSearch,
+          showOratorySearch: $showOratorySearch)
+      } detail: {
+        DetailPanel(selection: selection)
+      }
+      .toolbar {
+        ToolbarView()
+      }
+      .navigationTitle("DSP Monitor")
+      .sheet(isPresented: $showAutoEqSearch) {
+        AutoEqPickerView()
+          .environment(appState.pipeline)
+      }
+      .sheet(isPresented: $showOratorySearch) {
+        OratoryPresetPickerView()
+          .environment(appState.pipeline)
+      }
     }
   }
 }

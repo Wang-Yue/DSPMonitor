@@ -23,6 +23,10 @@ final class AppState {
   let logManager = LogManager()
   let vuSettings = VUSettings()
 
+  /// True while the floating mini player replaces the main window, so the
+  /// hidden window skips rendering.
+  var isMiniPlayerActive = false
+
   // MARK: - Dashboard visibility
 
   var showLevelMetersInDashboard = AppState.loadFlag("show_levels_in_dashboard") {
