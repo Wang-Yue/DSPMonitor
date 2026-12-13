@@ -179,6 +179,22 @@ private enum AllocationCounter {
     }
   }
 
+  @Test func FaderVolume_AllocationFree() throws {
+    let params = ProcessingParameters()
+    var filter = try FilterFactory.create(
+      config: .volume(VolumeParameters(rampTime: 5, fader: .aux2)), sampleRate: 44100)
+    filter.attach(params)
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
+
+    assertAllocationFree(label: "FaderVolume") { i in
+      // Retarget every iteration so the ramp runs on the hot path too.
+      params.fader(.aux2).targetVolume = -6.0 - Double(i % 2)
+      params.fader(.aux2).isMuted = i % 3 == 0
+      var span = wave.mutableSpan
+      filter.process(&span)
+    }
+  }
+
   @Test func Loudness_AllocationFree() {
     var fp = LoudnessParameters()
     fp.referenceLevel = -25.0

@@ -22,7 +22,7 @@ let package = Package(
     ),
     .target(
       name: "DSPAudio",
-      dependencies: [],
+      dependencies: ["DSPConfig"],
       path: "Sources/Lib/Audio",
       swiftSettings: libSettings
     ),

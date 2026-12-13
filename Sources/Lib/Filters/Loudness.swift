@@ -5,9 +5,10 @@ import DSPAudio
 import DSPConfig
 import Foundation
 
-/// Volume-dependent bass/treble boost. Follows
-/// `ProcessingParameters.currentVolume`; the pipeline attaches the engine's
-/// parameters, and without them the filter passes audio through.
+/// Volume-dependent bass/treble boost. Follows the current volume of its
+/// fader (Main unless the parameters choose an aux fader); the pipeline
+/// attaches the engine's parameters, and without them the filter passes
+/// audio through.
 public struct LoudnessFilter: Filter {
   private let sampleRate: Int
   private let params: LoudnessParameters
@@ -24,15 +25,22 @@ public struct LoudnessFilter: Filter {
   private var isActive = false
   private var midbandGain: PrcFmt = 1.0
 
-  public var processingParameters: ProcessingParameters?
+  public let fader: Fader
+  private var faderState: FaderState?
+
+  /// The engine's fader state. Setting it picks this filter's fader.
+  public var processingParameters: ProcessingParameters? {
+    didSet { faderState = processingParameters?.fader(fader) }
+  }
 
   init(parameters: LoudnessParameters, sampleRate: Int) {
     self.sampleRate = sampleRate
     self.params = parameters
+    self.fader = parameters.fader ?? .main
   }
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
-    guard let volume = processingParameters?.currentVolume else { return }
+    guard let volume = faderState?.currentVolume else { return }
 
     if !hasCoefficients || abs(volume - lastVolume) > 0.01 {
       lastVolume = volume

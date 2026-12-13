@@ -99,6 +99,14 @@ public actor SwiftDSPEngine {
     processingParams.isMuted = mute
   }
 
+  public func setFaderVolume(_ fader: Fader, _ db: Float) {
+    processingParams.fader(fader).targetVolume = PrcFmt(db)
+  }
+
+  public func setFaderMute(_ fader: Fader, _ mute: Bool) {
+    processingParams.fader(fader).isMuted = mute
+  }
+
   // MARK: Status
 
   public func getStatus() -> StateUpdate {

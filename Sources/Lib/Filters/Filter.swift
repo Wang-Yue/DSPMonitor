@@ -18,6 +18,7 @@ public protocol Filter: Sendable {
 public enum AnyFilter: Filter {
   case gain(GainFilter)
   case loudness(LoudnessFilter)
+  case volume(FaderVolumeFilter)
   /// One or more biquads in series; see `merged(_:)`.
   case biquads(BiquadCascade)
 
@@ -31,6 +32,9 @@ public enum AnyFilter: Filter {
     case .loudness(var filter):
       filter.process(&samples)
       self = .loudness(filter)
+    case .volume(var filter):
+      filter.process(&samples)
+      self = .volume(filter)
     case .biquads(var cascade):
       cascade.process(&samples)
       self = .biquads(cascade)
@@ -79,6 +83,7 @@ public enum AnyFilter: Filter {
     switch self {
     case .gain: nil
     case .loudness: .loudness
+    case .volume: .volume
     case .biquads: .biquad
     }
   }
@@ -86,6 +91,7 @@ public enum AnyFilter: Filter {
   public enum StateKind: Int, Sendable, Hashable {
     case biquad
     case loudness
+    case volume
   }
 
   /// Continue from the state of `source` (a filter of the same kind) after
@@ -101,6 +107,9 @@ public enum AnyFilter: Filter {
     case .loudness(var filter):
       if case .loudness(let old) = source { filter.takeState(from: old) }
       self = .loudness(filter)
+    case .volume(var filter):
+      if case .volume(let old) = source { filter.takeState(from: old) }
+      self = .volume(filter)
     case .biquads(var cascade):
       if case .biquads(let old) = source {
         for k in 0..<count
@@ -118,27 +127,33 @@ public enum AnyFilter: Filter {
     return 0
   }
 
-  /// Give loudness filters access to the engine's live volume.
+  /// Give loudness and volume filters access to the engine's faders.
   public mutating func attach(_ parameters: ProcessingParameters) {
-    if case .loudness(var filter) = self {
+    switch self {
+    case .loudness(var filter):
       filter.processingParameters = parameters
       self = .loudness(filter)
+    case .volume(var filter):
+      filter.attach(parameters)
+      self = .volume(filter)
+    case .gain, .biquads:
+      break
     }
   }
 }
 
 /// Builds runtime filters from configuration.
 ///
-/// The `.volume` case is reserved for the implicit master-volume stage
-/// inside `Pipeline` and cannot be user-defined.
+/// The Main fader is applied by the master volume built into `Pipeline`;
+/// `.volume` filters follow the aux faders.
 public enum FilterFactory {
   public static func create(config: FilterConfig, sampleRate: Int) throws -> AnyFilter {
     try config.validate()
     switch config {
     case .gain(let p):
       return .gain(GainFilter(parameters: p))
-    case .volume:
-      throw ConfigError.invalidFilter("Volume filter cannot be created by the user")
+    case .volume(let p):
+      return .volume(FaderVolumeFilter(parameters: p, sampleRate: sampleRate))
     case .loudness(let p):
       return .loudness(LoudnessFilter(parameters: p, sampleRate: sampleRate))
     case .biquad(let p):

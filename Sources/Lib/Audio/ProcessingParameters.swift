@@ -1,36 +1,67 @@
+import DSPConfig
 import Synchronization
 
-/// Values shared between the control side and the audio thread. Every field
-/// is atomic, so reads and writes are wait-free from any thread.
+/// One fader's live values. Every field is atomic, so reads and writes are
+/// wait-free from any thread.
+public final class FaderState: Sendable {
+  private let _target = AtomicDouble(ProcessingParameters.defaultVolume)
+  private let _current = AtomicDouble(ProcessingParameters.defaultVolume)
+  private let _muted = Atomic<Bool>(ProcessingParameters.defaultMute)
+
+  init() {}
+
+  /// Volume (dB) the user asked for. Written by the control side.
+  public var targetVolume: PrcFmt {
+    get { _target.value }
+    set { _target.value = newValue }
+  }
+
+  /// Volume (dB) being applied, published by the filter that applies this
+  /// fader; loudness compensation follows it.
+  public var currentVolume: PrcFmt {
+    get { _current.value }
+    set { _current.value = newValue }
+  }
+
+  public var isMuted: Bool {
+    get { _muted.load(ordering: .acquiring) }
+    set { _muted.store(newValue, ordering: .releasing) }
+  }
+}
+
+/// Values shared between the control side and the audio thread: the state
+/// of every fader. All of it is atomic, so reads and writes are wait-free
+/// from any thread.
 public final class ProcessingParameters: Sendable {
   /// Default volume (dB) when an engine starts.
   public static let defaultVolume: PrcFmt = 0.0
   /// Default mute state.
   public static let defaultMute = false
 
-  private let _targetVolume = AtomicDouble(defaultVolume)
-  private let _currentVolume = AtomicDouble(defaultVolume)
-  private let _muted = Atomic<Bool>(defaultMute)
+  /// Indexed by `Fader.rawValue`.
+  private let faders: [FaderState] = Fader.allCases.map { _ in FaderState() }
 
   public init() {}
 
-  /// Volume (dB) the user asked for. Written by the control side, applied
-  /// by the pipeline's master volume each chunk.
+  public func fader(_ fader: Fader) -> FaderState { faders[fader.rawValue] }
+
+  // The main fader, applied by the pipeline's master volume.
+
+  /// Main fader volume (dB) the user asked for.
   public var targetVolume: PrcFmt {
-    get { _targetVolume.value }
-    set { _targetVolume.value = newValue }
+    get { faders[0].targetVolume }
+    set { faders[0].targetVolume = newValue }
   }
 
-  /// Volume (dB) the pipeline is currently applying. Written by the master
-  /// volume stage; read by loudness compensation.
+  /// Main fader volume (dB) the pipeline is currently applying.
   public var currentVolume: PrcFmt {
-    get { _currentVolume.value }
-    set { _currentVolume.value = newValue }
+    get { faders[0].currentVolume }
+    set { faders[0].currentVolume = newValue }
   }
 
   public var isMuted: Bool {
-    get { _muted.load(ordering: .acquiring) }
-    set { _muted.store(newValue, ordering: .releasing) }
+    get { faders[0].isMuted }
+    set { faders[0].isMuted = newValue }
   }
 }
 
