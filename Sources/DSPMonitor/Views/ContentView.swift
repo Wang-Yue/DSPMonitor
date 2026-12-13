@@ -36,6 +36,11 @@ struct ContentView: View {
 
 enum SidebarItem: Hashable {
   case devices
+  case levels
+  case spectrum
+  case spectroscope
+  case vectorscope
+  case analogVU
   case logs
   case dashboard
   case stage(Int)
@@ -100,6 +105,7 @@ struct SidebarView: View {
   @Binding var showOratorySearch: Bool
 
   var body: some View {
+    @Bindable var appState = appState
     List(selection: $selection) {
       Section("Audio") {
         Label("Devices", systemImage: "hifispeaker.2")
@@ -107,7 +113,33 @@ struct SidebarView: View {
 
         Label("Dashboard", systemImage: "gauge.open.with.lines.needle.33percent")
           .tag(SidebarItem.dashboard)
+      }
 
+      Section("Monitoring") {
+        MonitoringSidebarRow(
+          icon: "chart.bar", title: "Level Meters", isEnabled: $appState.showLevelMetersInDashboard
+        )
+        .tag(SidebarItem.levels)
+        MonitoringSidebarRow(
+          icon: "waveform.path.ecg.rectangle", title: "Spectrum",
+          isEnabled: $appState.showSpectrumInDashboard
+        )
+        .tag(SidebarItem.spectrum)
+        MonitoringSidebarRow(
+          icon: "circle.grid.3x3.fill", title: "Spectroscope",
+          isEnabled: $appState.showSpectrogramInDashboard
+        )
+        .tag(SidebarItem.spectroscope)
+        MonitoringSidebarRow(
+          icon: "waveform.path", title: "Vector Scope",
+          isEnabled: $appState.showVectorScopeInDashboard
+        )
+        .tag(SidebarItem.vectorscope)
+        MonitoringSidebarRow(
+          icon: "gauge.with.needle", title: "Analog VU",
+          isEnabled: $appState.showAnalogVUInDashboard
+        )
+        .tag(SidebarItem.analogVU)
         Label("Console Logs", systemImage: "terminal")
           .tag(SidebarItem.logs)
       }
@@ -172,11 +204,30 @@ struct DetailPanel: View {
 
   var body: some View {
     VStack(spacing: 0) {
+      CompactLevelMeterBar()
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+
+      Divider()
+
       switch selection {
       case .devices:
         DevicePickerView()
       case .dashboard, .none:
         DashboardView()
+      case .levels:
+        LevelMetersCard()
+          .padding()
+          .frame(maxHeight: .infinity, alignment: .top)
+          .background(Color(nsColor: .controlBackgroundColor))
+      case .spectrum:
+        SpectrumDetailView()
+      case .spectroscope:
+        SpectroscopeDetailView()
+      case .vectorscope:
+        VectorScopeDetailView()
+      case .analogVU:
+        AnalogVUDetailView()
       case .logs:
         ConsoleLogsView()
           .environment(appState.logManager)
@@ -199,6 +250,27 @@ struct DetailPanel: View {
 }
 
 // MARK: - Pipeline Sidebar Rows
+
+struct MonitoringSidebarRow: View {
+  let icon: String
+  let title: String
+  @Binding var isEnabled: Bool
+
+  var body: some View {
+    HStack {
+      Image(systemName: icon)
+        .frame(width: 20)
+        .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
+      Text(title)
+        .foregroundStyle(isEnabled ? .primary : .secondary)
+      Spacer()
+      Toggle("", isOn: $isEnabled)
+        .labelsHidden()
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+    }
+  }
+}
 
 struct EQPresetSidebarRow: View {
   let preset: EQPreset

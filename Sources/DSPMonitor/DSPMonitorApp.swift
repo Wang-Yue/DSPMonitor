@@ -18,6 +18,11 @@ struct DSPMonitorApp: App {
         .environment(appState.devices)
         .environment(appState.pipeline)
         .environment(appState.monitoring)
+        .environment(appState.levels)
+        .environment(appState.spectrum)
+        .environment(appState.spectroscope)
+        .environment(appState.vectorscope)
+        .environment(appState.vuSettings)
         .frame(minWidth: 960, minHeight: 680)
         .onAppear {
           appDelegate.appState = appState
@@ -30,7 +35,7 @@ struct DSPMonitorApp: App {
       GeneralSettingsView()
         .environment(appState.settings)
         .environment(appState.monitoring)
-        .frame(width: 450, height: 320)
+        .frame(width: 450, height: 420)
     }
   }
 

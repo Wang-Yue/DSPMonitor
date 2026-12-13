@@ -6,7 +6,27 @@ struct GeneralSettingsView: View {
   @Environment(MonitoringController.self) var monitoring
 
   var body: some View {
+    @Bindable var monitoring = monitoring
     Form {
+      Section("Polling Rate") {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Text("Polling Rate")
+              .frame(width: 120, alignment: .leading)
+            Slider(value: $monitoring.pollingRate, in: 1...60)
+            Text("\(Int(monitoring.pollingRate)) Hz")
+              .font(.system(.body, design: .monospaced))
+              .foregroundStyle(.secondary)
+              .frame(minWidth: 70, alignment: .trailing)
+          }
+
+          Text("Adjust the frequency of UI updates for meters and spectrum.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 8)
+      }
+
       Section("Silence Detection") {
         VStack(alignment: .leading, spacing: 10) {
           HStack {
@@ -52,6 +72,6 @@ struct GeneralSettingsView: View {
       }
     }
     .formStyle(.grouped)
-    .frame(width: 450, height: 320)
+    .frame(width: 450, height: 420)
   }
 }

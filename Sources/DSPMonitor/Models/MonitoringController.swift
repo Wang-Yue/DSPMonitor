@@ -1,4 +1,4 @@
-// MonitoringController - State and VU level subscriptions
+// MonitoringController - Polls engine status, signal levels, spectra and samples
 
 import AppKit
 import DSPConfig
@@ -14,6 +14,10 @@ private let log = Logger(label: "MonitoringController")
 final class MonitoringController {
   let engine: DSPEngine
   let devices: AudioDeviceManager
+  let levels: LevelState
+  let spectrum: SpectrumEngine
+  let spectroscope: SpectrogramEngine
+  let vectorscope: VectorScopeEngine
 
   var pollingRate: Double = 10.0 {
     didSet {
@@ -26,17 +30,30 @@ final class MonitoringController {
   /// Fired when a CaptureFormatChange stop reason requires restarting the engine.
   var onRestartEngine: (() -> Void)?
 
-  /// Current status to avoid late VU updates during inactive state.
+  /// Current status to avoid late updates during inactive state.
   private var currentStatus: ProcessingState = .inactive
+
+  /// Capture and playback share the device's channel count.
+  private var channels: Int { devices.playbackConfig.channels }
+
+  private var isProducing: Bool { currentStatus != .inactive && currentStatus != .paused }
 
   // MARK: - Init
 
   init(
     engine: DSPEngine,
-    devices: AudioDeviceManager
+    devices: AudioDeviceManager,
+    levels: LevelState,
+    spectrum: SpectrumEngine,
+    spectroscope: SpectrogramEngine,
+    vectorscope: VectorScopeEngine
   ) {
     self.engine = engine
     self.devices = devices
+    self.levels = levels
+    self.spectrum = spectrum
+    self.spectroscope = spectroscope
+    self.vectorscope = vectorscope
 
     let savedPollingRate = UserDefaults.standard.double(forKey: "pollingRate")
     self.pollingRate = savedPollingRate > 0 ? savedPollingRate : 10.0
@@ -57,12 +74,83 @@ final class MonitoringController {
   }
 
   private func poll() async {
-    // Poll Status
     let update = await engine.getStatus()
-    handleStateUpdate(
-      state: update.state,
-      stopReason: update.stopReason
+    handleStateUpdate(state: update.state, stopReason: update.stopReason)
+
+    await pollLevels()
+    await pollSpectrum()
+    await pollSpectroscope()
+    await pollVectorScope()
+  }
+
+  private func pollLevels() async {
+    guard isProducing, levels.visibilityCount > 0 else {
+      levels.reset(captureChannels: channels, playbackChannels: channels)
+      return
+    }
+    let vu = await engine.getVuLevels()
+    levels.update(
+      capturePeak: vu.capture_peak.map { max(-100.0, $0) },
+      captureRms: vu.capture_rms.map { max(-100.0, $0) },
+      playbackPeak: vu.playback_peak.map { max(-100.0, $0) },
+      playbackRms: vu.playback_rms.map { max(-100.0, $0) }
     )
+  }
+
+  private func pollSpectrum() async {
+    guard isProducing, spectrum.visibilityCount > 0,
+      let data = await fetchSpectrum(
+        isCapture: spectrum.isCapture, channel: spectrum.channel,
+        minFreq: spectrum.minFreq, maxFreq: spectrum.maxFreq, nBins: spectrum.nBins)
+    else {
+      spectrum.reset()
+      return
+    }
+    spectrum.updateSpectrum(frequencies: data.frequencies, magnitudes: data.magnitudes)
+  }
+
+  private func pollSpectroscope() async {
+    guard isProducing, spectroscope.visibilityCount > 0,
+      let data = await fetchSpectrum(
+        isCapture: spectroscope.isCapture, channel: spectroscope.channel,
+        minFreq: spectroscope.minFreq, maxFreq: spectroscope.maxFreq,
+        nBins: spectroscope.nBins)
+    else {
+      spectroscope.reset()
+      return
+    }
+    spectroscope.updateSpectrum(frequencies: data.frequencies, magnitudes: data.magnitudes)
+  }
+
+  private func pollVectorScope() async {
+    guard isProducing, vectorscope.visibilityCount > 0 else {
+      vectorscope.reset()
+      return
+    }
+    do {
+      // Capture runs at the playback rate: there is no resampler.
+      let sampleRate = Double(devices.playbackConfig.sampleRate)
+      let samples = try await engine.getSamples(
+        isCapture: vectorscope.isCapture,
+        nFrames: vectorscope.framesToFetch(sampleRate: sampleRate))
+      vectorscope.updateSamples(left: samples.left, right: samples.right)
+    } catch {
+      log.error("Failed to get samples: \(error.localizedDescription)")
+      vectorscope.reset()
+    }
+  }
+
+  private func fetchSpectrum(
+    isCapture: Bool, channel: Int?, minFreq: Double, maxFreq: Double, nBins: UInt32
+  ) async -> Spectrum? {
+    do {
+      return try await engine.getSpectrum(
+        isCapture: isCapture, channel: channel.map { UInt32($0) },
+        minFreq: minFreq, maxFreq: maxFreq, nBins: nBins)
+    } catch {
+      log.error("Failed to get spectrum: \(error.localizedDescription)")
+      return nil
+    }
   }
 
   // MARK: - State Change Handling
@@ -71,6 +159,12 @@ final class MonitoringController {
     if state != currentStatus {
       currentStatus = state
       onStatusChange?(state)
+      if !isProducing {
+        levels.reset(captureChannels: channels, playbackChannels: channels)
+        spectrum.reset()
+        spectroscope.reset()
+        vectorscope.reset()
+      }
     }
 
     switch stopReason {

@@ -15,8 +15,40 @@ final class AppState {
   let pipeline: PipelineStore
   let devices: AudioDeviceManager
   let monitoring: MonitoringController
+  let levels: LevelState
+  let spectrum: SpectrumEngine
+  let spectroscope: SpectrogramEngine
+  let vectorscope: VectorScopeEngine
   let dsp: DSPEngineController
   let logManager = LogManager()
+  let vuSettings = VUSettings()
+
+  // MARK: - Dashboard visibility
+
+  var showLevelMetersInDashboard = AppState.loadFlag("show_levels_in_dashboard") {
+    didSet { UserDefaults.standard.set(showLevelMetersInDashboard, forKey: "show_levels_in_dashboard") }
+  }
+  var showSpectrumInDashboard = AppState.loadFlag("show_spectrum_in_dashboard") {
+    didSet { UserDefaults.standard.set(showSpectrumInDashboard, forKey: "show_spectrum_in_dashboard") }
+  }
+  var showSpectrogramInDashboard = AppState.loadFlag("show_spectrogram_in_dashboard") {
+    didSet {
+      UserDefaults.standard.set(showSpectrogramInDashboard, forKey: "show_spectrogram_in_dashboard")
+    }
+  }
+  var showVectorScopeInDashboard = AppState.loadFlag("show_vectorscope_in_dashboard") {
+    didSet {
+      UserDefaults.standard.set(showVectorScopeInDashboard, forKey: "show_vectorscope_in_dashboard")
+    }
+  }
+  var showAnalogVUInDashboard = AppState.loadFlag("show_analog_vu_in_dashboard") {
+    didSet { UserDefaults.standard.set(showAnalogVUInDashboard, forKey: "show_analog_vu_in_dashboard") }
+  }
+
+  /// A dashboard flag that defaults to on when it was never stored.
+  private static func loadFlag(_ key: String) -> Bool {
+    UserDefaults.standard.object(forKey: key) as? Bool ?? true
+  }
 
   init() {
     log.info("Initializing...")
@@ -26,9 +58,14 @@ final class AppState {
     let pipeline = PipelineStore()
     let devices = AudioDeviceManager(engine: engine, settings: settings)
 
+    let levels = LevelState()
+    let spectrum = SpectrumEngine()
+    let spectroscope = SpectrogramEngine()
+    let vectorscope = VectorScopeEngine()
+
     let monitoring = MonitoringController(
-      engine: engine,
-      devices: devices)
+      engine: engine, devices: devices, levels: levels, spectrum: spectrum,
+      spectroscope: spectroscope, vectorscope: vectorscope)
 
     let dsp = DSPEngineController(
       engine: engine, devices: devices, settings: settings, pipeline: pipeline,
@@ -38,6 +75,10 @@ final class AppState {
     self.pipeline = pipeline
     self.devices = devices
     self.monitoring = monitoring
+    self.levels = levels
+    self.spectrum = spectrum
+    self.spectroscope = spectroscope
+    self.vectorscope = vectorscope
     self.dsp = dsp
 
     // Load persisted preferences.

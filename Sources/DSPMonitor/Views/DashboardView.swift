@@ -71,12 +71,106 @@ struct DashboardView: View {
 
   var body: some View {
     ScrollView {
-      VStack(spacing: 20) {
+      LazyVStack(spacing: 20) {
         PipelineOverview()
+        if appState.showLevelMetersInDashboard {
+          LevelMetersCard()
+        }
+        if appState.showAnalogVUInDashboard {
+          AnalogVUCard()
+        }
+        if appState.showSpectrumInDashboard {
+          SpectrumCard()
+        }
+        if appState.showSpectrogramInDashboard {
+          SpectrogramCard()
+        }
+        if appState.showVectorScopeInDashboard {
+          VectorScopeView()
+            .frame(height: 700)
+        }
       }
       .padding()
     }
     .background(Color(nsColor: .controlBackgroundColor))
+  }
+}
+
+struct LevelMetersCard: View {
+  @Environment(LevelState.self) var levels
+  var body: some View {
+    let captureCount = levels.captureChannelCount
+    let playbackCount = levels.playbackChannelCount
+
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .firstTextBaseline) {
+        Text("Levels").font(.headline)
+        Spacer()
+        Text("RMS / Peak").font(.caption).foregroundStyle(.tertiary)
+      }
+      HStack(spacing: 24) {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Capture").font(.subheadline).foregroundStyle(.secondary)
+          ForEach(0..<captureCount, id: \.self) { ch in
+            DualLevelMeterView(
+              isPlayback: false,
+              channelIndex: ch,
+              label: channelLabel(for: ch, totalCount: captureCount)
+            )
+          }
+        }
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Playback").font(.subheadline).foregroundStyle(.secondary)
+          ForEach(0..<playbackCount, id: \.self) { ch in
+            DualLevelMeterView(
+              isPlayback: true,
+              channelIndex: ch,
+              label: channelLabel(for: ch, totalCount: playbackCount)
+            )
+          }
+        }
+      }
+    }
+    .padding()
+    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+    .onAppear { levels.visibilityCount += 1 }
+    .onDisappear { levels.visibilityCount -= 1 }
+  }
+
+  private func channelLabel(for index: Int, totalCount: Int) -> String {
+    "\(index + 1)"
+  }
+}
+
+struct SpectrumCard: View {
+  @Environment(SpectrumEngine.self) var spectrum
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Spectrum").font(.headline)
+      SpectrumView(bands: spectrum.bands, frequencies: spectrum.frequencies).frame(height: 160)
+    }
+    .padding()
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    .onAppear { spectrum.visibilityCount += 1 }
+    .onDisappear { spectrum.visibilityCount -= 1 }
+  }
+}
+
+struct SpectrogramCard: View {
+  @Environment(SpectrogramEngine.self) var spectroscope
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Spectroscope").font(.headline)
+      SpectrogramView()
+        .frame(height: 480)
+        .cornerRadius(8)
+    }
+    .padding()
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    .onAppear { spectroscope.visibilityCount += 1 }
+    .onDisappear { spectroscope.visibilityCount -= 1 }
   }
 }
 
