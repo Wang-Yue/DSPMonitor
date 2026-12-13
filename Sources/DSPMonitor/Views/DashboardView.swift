@@ -73,6 +73,7 @@ struct DashboardView: View {
     ScrollView {
       LazyVStack(spacing: 20) {
         PipelineOverviewCard()
+        DSPDetailedSignalGraphCard()
         ChannelRoutingCard()
         if appState.showLevelMetersInDashboard {
           LevelMetersCard()
