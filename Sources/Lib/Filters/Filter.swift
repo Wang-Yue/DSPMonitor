@@ -18,7 +18,7 @@ public protocol Filter: Sendable {
 public enum AnyFilter: Filter {
   case gain(GainFilter)
   case loudness(LoudnessFilter)
-  case volume(FaderVolumeFilter)
+  case volume(VolumeFilter)
   /// One or more biquads in series; see `merged(_:)`.
   case biquads(BiquadCascade)
 
@@ -153,7 +153,7 @@ public enum FilterFactory {
     case .gain(let p):
       return .gain(GainFilter(parameters: p))
     case .volume(let p):
-      return .volume(FaderVolumeFilter(parameters: p, sampleRate: sampleRate))
+      return .volume(VolumeFilter(parameters: p, sampleRate: sampleRate))
     case .loudness(let p):
       return .loudness(LoudnessFilter(parameters: p, sampleRate: sampleRate))
     case .biquad(let p):

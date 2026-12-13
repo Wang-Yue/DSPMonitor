@@ -213,3 +213,62 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     #expect(abs(boosted[0, frames - 1] / expected - 1) < 0.02)
   }
 }
+
+@Suite struct MainFaderTests {
+  /// 400 ms at 48 kHz.
+  private let rampFrames = Int(VolumeFilter.defaultRampTime) * rate / 1000
+
+  @Test func firstChunkStartsAtTheMainLevel() throws {
+    let params = ProcessingParameters()
+    params.targetVolume = -6
+    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params)
+    let out = try run(&pipeline)
+    #expect(abs(out[0, 0] - PrcFmt.fromDB(-6)) < 1e-9)
+    #expect(abs(out[1, frames - 1] - PrcFmt.fromDB(-6)) < 1e-9)
+  }
+
+  @Test func mainChangesRampOnEveryChannelAlike() throws {
+    let params = ProcessingParameters()
+    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params)
+    _ = try run(&pipeline)
+    params.targetVolume = -20
+    let out = try run(&pipeline)
+    let perSample = (1.0 - PrcFmt.fromDB(-20)) / PrcFmt(rampFrames)
+    #expect(abs(out[0, 0] - 1.0) < 1e-9)
+    #expect(abs((out[0, 0] - out[0, 1]) - perSample) < 1e-9)
+    for t in 0..<frames { #expect(out[0, t] == out[1, t]) }
+
+    // The ramp reaches the target after the ramp time and stays there.
+    for _ in 0..<(rampFrames / frames) { _ = try run(&pipeline) }
+    let settled = try run(&pipeline)
+    #expect(abs(settled[0, 0] - PrcFmt.fromDB(-20)) < 1e-9)
+  }
+
+  @Test func mainMuteRampsToSilence() throws {
+    let params = ProcessingParameters()
+    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params)
+    _ = try run(&pipeline)
+    params.isMuted = true
+    let fading = try run(&pipeline)
+    #expect(fading[0, frames - 1] > 0.9)
+    for _ in 0..<(rampFrames / frames) { _ = try run(&pipeline) }
+    let silent = try run(&pipeline)
+    #expect(silent[0, 0] == 0)
+  }
+
+  @Test func rebuildContinuesTheMainRamp() throws {
+    let params = ProcessingParameters()
+    var registry = FilterSlotRegistry()
+    var running = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params, registry: &registry)
+    _ = try run(&running)
+    params.targetVolume = -20
+    let before = try run(&running)
+
+    var next = try Pipeline(
+      config: config(["v": volume(fader: .aux2)]), processingParams: params, registry: &registry)
+    next.adoptState(from: running)
+    let after = try run(&next)
+    let perSample = (1.0 - PrcFmt.fromDB(-20)) / PrcFmt(rampFrames)
+    #expect(abs((before[0, frames - 1] - after[0, 0]) - perSample) < 1e-9)
+  }
+}

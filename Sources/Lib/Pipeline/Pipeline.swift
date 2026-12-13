@@ -84,7 +84,7 @@ public struct Pipeline: Sendable {
   /// a filter never copies the step list).
   private(set) var chains: [[AnyFilter]]
   private let mixers: [AudioMixer]
-  private let masterVolume: VolumeFilter
+  private var masterVolume: VolumeFilter
   /// `buffers[0]` holds the processed input; `buffers[k]` is the output of
   /// the k-th mixer.
   private var buffers: [AudioChunk]
@@ -122,7 +122,9 @@ public struct Pipeline: Sendable {
     let frames = explicitChunkSize ?? config.devices.chunksize
     let rate = config.devices.samplerate
     framesPerChunk = frames
-    masterVolume = VolumeFilter(processingParameters: processingParams)
+    masterVolume = VolumeFilter(
+      processingParameters: processingParams, rampTime: VolumeFilter.defaultRampTime,
+      sampleRate: rate)
     inputChannels = config.devices.capture.channels
 
     var steps: [PipelineStep] = []
@@ -222,6 +224,7 @@ public struct Pipeline: Sendable {
   /// state is only final then). Both slot lists are sorted by ID, so this
   /// is one merge pass: no allocation, no locking, no string comparison.
   public mutating func adoptState(from old: borrowing Pipeline) {
+    masterVolume.takeState(from: old.masterVolume)
     var i = 0
     var j = 0
     while i < slots.count, j < old.slots.count {
@@ -266,11 +269,14 @@ public struct Pipeline: Sendable {
     }
 
     // 1. Copy the input and apply the master volume.
-    let gain = masterVolume.currentGain()
+    // Every channel gets the same ramp, which then moves on by one chunk.
+    masterVolume.update()
+    let volume = masterVolume
     for ch in 0..<inputChannels {
       buffers[0].copyChannel(from: input, ch, to: ch)
-      buffers[0].withMutableChannel(ch) { VolumeFilter.apply(gain: gain, to: &$0) }
+      buffers[0].withMutableChannel(ch) { volume.apply(to: &$0) }
     }
+    masterVolume.advance(by: frames)
 
     // 2. Run the steps. A value being mutated is swapped out of its array
     // first, so no second reference (and so no copy-on-write) ever exists.

@@ -163,12 +163,14 @@ The design enforces this as follows:
   recomputing its shelf coefficients in place so the filter state is kept and
   nothing clicks.
 - **Faders.** `ProcessingParameters` holds an atomic target volume,
-  current volume and mute for each of five faders. Main is applied by the
-  master volume above. Aux1 to Aux4 are applied by `Volume` filters in the
-  pipeline, which ramp linearly in amplitude, sample by sample, over their
-  `ramp_time` on any volume or mute change, and clamp to their `limit`. A
-  new Volume filter starts at its fader's level, and a rebuilt one continues
-  the running ramp. Loudness follows the current volume of the fader its
+  current volume and mute for each of five faders. One `VolumeFilter`
+  type applies them all: the pipeline's built-in master volume follows
+  Main, applying one ramp to every channel, and `Volume` filters follow
+  Aux1 to Aux4 on the channels they are placed on, clamped to their
+  `limit`. Every volume or mute change ramps linearly in amplitude, sample
+  by sample (400 ms for Main, `ramp_time` for a Volume filter). A new
+  pipeline starts at the faders' levels, and a rebuilt one continues the
+  running ramps. Loudness follows the current volume of the fader its
   parameters name (Main by default).
 - **Configuration changes.** The app builds a `DSPConfiguration` (devices,
   filters, mixers, pipeline steps) and sends it
