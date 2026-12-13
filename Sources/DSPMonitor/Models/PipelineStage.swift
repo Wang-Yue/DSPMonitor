@@ -23,6 +23,7 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
   case emphasis = "Emphasis"
   case dcProtection = "DC Protection"
   case gain = "Gain"
+  case volume = "Volume"
   case mixer = "Matrix Mixer"
 
   var id: String { rawValue }
@@ -41,13 +42,14 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
     case .emphasis: return "emphasis"
     case .dcProtection: return "dcp"
     case .gain: return "gain"
+    case .volume: return "volume"
     case .mixer: return "mixer"
     }
   }
 
   var category: StageCategory {
     switch self {
-    case .eq, .loudness, .emphasis, .dcProtection, .gain, .phaseInvert: return .filters
+    case .eq, .loudness, .emphasis, .dcProtection, .gain, .volume, .phaseInvert: return .filters
     case .mixer: return .mixer
     case .balance, .width, .msProc, .crossfeed, .splitWidth: return .stereo
     }
@@ -69,6 +71,7 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
     case .emphasis: return "waveform"
     case .dcProtection: return "bolt.shield"
     case .gain: return "plus.minus"
+    case .volume: return "speaker.wave.2"
     case .mixer: return "grid"
     }
   }
@@ -136,10 +139,18 @@ final class PipelineStage: Identifiable, Hashable {
   var loudnessHighBoost: Double = 7.0
   var loudnessLowBoost: Double = 7.0
   var loudnessAttenuateMid: Bool = false
+  /// Fader whose volume drives the compensation.
+  var loudnessFader: Fader = .main
 
   var gainValue: Double = 0.0
   var gainInverted: Bool = false
   var gainMuted: Bool = false
+
+  /// Aux fader a volume stage follows (the main fader is the built-in
+  /// master volume).
+  var volumeFader: Fader = .aux1
+  var volumeRampTime: Double = VolumeParameters.defaultRampTime
+  var volumeLimit: Double = 10.0
 
   /// Matrix mixer output width. The input width is whatever reaches the stage.
   var mixerChannelsOut: Int = 2

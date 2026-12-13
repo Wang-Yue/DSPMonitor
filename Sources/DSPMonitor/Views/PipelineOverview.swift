@@ -634,7 +634,10 @@ extension PipelineStage {
     case "lo_gain": return "Cross-path Attenuation"
     case "lp": return "Crossover Lowpass (\(Int(splitWidthCrossover)) Hz)"
     case "hp": return "Crossover Highpass (\(Int(splitWidthCrossover)) Hz)"
-    case "loudness": return "Loudness Compensation"
+    case "loudness":
+      return loudnessFader == .main
+        ? "Loudness Compensation" : "Loudness Compensation (\(loudnessFader.displayName))"
+    case "volume": return "Volume (\(volumeFader.displayName))"
     case "emphasis": return "\(emphasisMode.rawValue) Highshelf"
     case "dcp": return "DC Protection Highpass (7 Hz)"
     case "gain": return "Gain (\(gainValue.fixed(1, sign: true)) dB)"

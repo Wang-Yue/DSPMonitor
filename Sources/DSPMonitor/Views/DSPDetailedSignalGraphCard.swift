@@ -755,6 +755,7 @@ struct DSPDetailedSignalGraphCard: View {
     case "lo_gain": return "Crossfeed_LO_Gain"
     case "gain": return "Gain"
     case "loudness": return "Loudness"
+    case "volume": return "Volume_\(stage.volumeFader.name)"
     case "emphasis": return "De-emphasis"
     case "dcp": return "DC_Protect"
     default:

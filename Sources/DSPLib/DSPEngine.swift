@@ -31,6 +31,14 @@ public actor DSPEngine {
     await engine.setMute(mute)
   }
 
+  public func setFaderVolume(_ fader: Fader, _ db: Float) async {
+    await engine.setFaderVolume(fader, db)
+  }
+
+  public func setFaderMute(_ fader: Fader, _ mute: Bool) async {
+    await engine.setFaderMute(fader, mute)
+  }
+
   public func getStatus() async -> StateUpdate {
     await engine.getStatus()
   }

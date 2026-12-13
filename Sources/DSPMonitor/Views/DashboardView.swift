@@ -77,6 +77,7 @@ struct DashboardView: View {
         if appState.showLevelMetersInDashboard {
           LevelMetersCard()
         }
+        FadersCard()
         if appState.showAnalogVUInDashboard {
           AnalogVUCard()
         }

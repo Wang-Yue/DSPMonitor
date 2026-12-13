@@ -43,9 +43,13 @@ extension PipelineStage {
     var loudnessHighBoost: Double?
     var loudnessLowBoost: Double?
     var loudnessAttenuateMid: Bool?
+    var loudnessFader: Int?
     var gainValue: Double?
     var gainInverted: Bool?
     var gainMuted: Bool?
+    var volumeFader: Int?
+    var volumeRampTime: Double?
+    var volumeLimit: Double?
     var mixerChannelsOut: Int?
     var mixerMappings: [MixerMapping]?
 
@@ -66,7 +70,10 @@ extension PipelineStage {
       eqPresetID: eqPresetID?.uuidString, emphasisMode: emphasisMode.rawValue,
       loudnessReference: loudnessReference, loudnessHighBoost: loudnessHighBoost,
       loudnessLowBoost: loudnessLowBoost, loudnessAttenuateMid: loudnessAttenuateMid,
+      loudnessFader: loudnessFader.rawValue,
       gainValue: gainValue, gainInverted: gainInverted, gainMuted: gainMuted,
+      volumeFader: volumeFader.rawValue, volumeRampTime: volumeRampTime,
+      volumeLimit: volumeLimit,
       mixerChannelsOut: mixerChannelsOut, mixerMappings: mixerMappings)
   }
 
@@ -97,9 +104,13 @@ extension PipelineStage {
     if let v = s.loudnessHighBoost { loudnessHighBoost = v }
     if let v = s.loudnessLowBoost { loudnessLowBoost = v }
     if let v = s.loudnessAttenuateMid { loudnessAttenuateMid = v }
+    if let v = s.loudnessFader.flatMap(Fader.init(rawValue:)) { loudnessFader = v }
     if let v = s.gainValue { gainValue = v }
     if let v = s.gainInverted { gainInverted = v }
     if let v = s.gainMuted { gainMuted = v }
+    if let v = s.volumeFader.flatMap(Fader.init(rawValue:)), v != .main { volumeFader = v }
+    if let v = s.volumeRampTime { volumeRampTime = v }
+    if let v = s.volumeLimit { volumeLimit = v }
     if let v = s.mixerChannelsOut { mixerChannelsOut = max(1, v) }
     if let v = s.mixerMappings { mixerMappings = v }
   }

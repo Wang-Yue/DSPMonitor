@@ -60,8 +60,16 @@ extension PipelineStage {
       out.filters["\(prefix)_loudness"] = .loudness(
         LoudnessParameters(
           referenceLevel: loudnessReference, highBoost: loudnessHighBoost,
-          lowBoost: loudnessLowBoost, attenuateMid: loudnessAttenuateMid))
+          lowBoost: loudnessLowBoost, attenuateMid: loudnessAttenuateMid,
+          fader: loudnessFader == .main ? nil : loudnessFader))
       filterStep(["\(prefix)_loudness"])
+
+    case .volume:
+      out.filters["\(prefix)_volume"] = .volume(
+        VolumeParameters(
+          rampTime: volumeRampTime, limit: volumeLimit,
+          fader: volumeFader == .main ? .aux1 : volumeFader))
+      filterStep(["\(prefix)_volume"])
 
     case .emphasis:
       let gain = emphasisMode == .preEmphasis ? 9.5 : -9.5

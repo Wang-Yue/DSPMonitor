@@ -51,6 +51,7 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 - **Editable Pipeline**: Add, remove, rename and reorder stages from the sidebar. Stages of the same type can appear more than once.
 - **Multichannel**: Each stage picks the channels it acts on, and stereo stages pick their left/right pair. A matrix mixer stage can change the channel count; the end of the chain is fitted to the output device automatically.
 - **Split Width**: Widen or narrow only the high band above a crossover, keeping the bass centred.
+- **Volume Faders**: A main volume plus four aux faders. A Volume stage applies an aux fader to the channels you choose, for example to trim a subwoofer or a pair of rear speakers, with smooth ramps and a level limit. Loudness compensation can follow any fader.
 - **Live Editing**: Moving a slider updates the running chain without a restart, and filters keep their state, so there are no clicks or dropouts.
 
 ### See What You Hear
@@ -161,6 +162,14 @@ The design enforces this as follows:
   value as `currentVolume`. Loudness compensation follows `currentVolume`,
   recomputing its shelf coefficients in place so the filter state is kept and
   nothing clicks.
+- **Faders.** `ProcessingParameters` holds an atomic target volume,
+  current volume and mute for each of five faders. Main is applied by the
+  master volume above. Aux1 to Aux4 are applied by `Volume` filters in the
+  pipeline, which ramp linearly in amplitude, sample by sample, over their
+  `ramp_time` on any volume or mute change, and clamp to their `limit`. A
+  new Volume filter starts at its fader's level, and a rebuilt one continues
+  the running ramp. Loudness follows the current volume of the fader its
+  parameters name (Main by default).
 - **Configuration changes.** The app builds a `DSPConfiguration` (devices,
   filters, mixers, pipeline steps) and sends it
   as JSON.

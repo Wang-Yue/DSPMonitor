@@ -408,3 +408,78 @@ private func everyStage(presetID: UUID, left: Int = 0, right: Int = 1) -> [Pipel
     #expect(PipelineStore.stages(from: snapshots).first?.isEnabled == false)
   }
 }
+
+@MainActor @Suite struct FaderStageTests {
+
+  @Test func volumeStageFollowsItsAuxFader() throws {
+    let volume = stage(.volume) {
+      $0.volumeFader = .aux3
+      $0.volumeRampTime = 0
+      $0.channels = [1]
+    }
+    let config = config(store([volume]), channels: 2)
+    #expect(config.filters?["\(volume.namePrefix)_volume"]
+      == .volume(VolumeParameters(rampTime: 0, limit: 10, fader: .aux3)))
+
+    let params = ProcessingParameters()
+    params.fader(.aux3).targetVolume = -12
+    params.fader(.aux1).targetVolume = -40
+    var pipeline = try Pipeline(config: config, processingParams: params)
+    var input = AudioChunk(frames: frames, channels: 2)
+    for ch in 0..<2 { for t in 0..<frames { input[ch, t] = 1 } }
+    var output = AudioChunk(frames: frames, channels: 2)
+    try pipeline.process(input: input, into: &output)
+    #expect(output[0, 5] == 1)
+    #expect(abs(output[1, 5] - PrcFmt.fromDB(-12)) < 1e-12)
+  }
+
+  @Test func loudnessNamesItsFaderOnlyWhenNotMain() {
+    let main = stage(.loudness)
+    let aux = stage(.loudness) { $0.loudnessFader = .aux2 }
+    let filters = config(store([main, aux]), channels: 2).filters ?? [:]
+    guard case .loudness(let p1) = filters["\(main.namePrefix)_loudness"],
+      case .loudness(let p2) = filters["\(aux.namePrefix)_loudness"]
+    else {
+      Issue.record("missing loudness filters")
+      return
+    }
+    #expect(p1.fader == nil)
+    #expect(p2.fader == .aux2)
+  }
+
+  @Test func faderSettingsAreParameterChanges() {
+    let volume = stage(.volume)
+    let loud = stage(.loudness)
+    let s = store([volume, loud])
+    let before = config(s, channels: 2)
+    volume.volumeRampTime = 800
+    volume.volumeLimit = 0
+    volume.volumeFader = .aux4
+    #expect(ConfigChange.between(before, config(s, channels: 2)) == .filterParameters)
+    let middle = config(s, channels: 2)
+    loud.loudnessFader = .aux4
+    #expect(ConfigChange.between(middle, config(s, channels: 2)) == .filterParameters)
+  }
+
+  @Test func faderSettingsPersist() throws {
+    let volume = stage(.volume) {
+      $0.volumeFader = .aux2
+      $0.volumeRampTime = 150
+      $0.volumeLimit = -3
+    }
+    let loud = stage(.loudness) { $0.loudnessFader = .aux4 }
+    let data = try JSONEncoder().encode([volume, loud].map { $0.toSnapshot() })
+    let restored = PipelineStore.stages(
+      from: try JSONDecoder().decode([PipelineStage.Snapshot].self, from: data))
+    #expect(restored[0].volumeFader == .aux2)
+    #expect(restored[0].volumeRampTime == 150)
+    #expect(restored[0].volumeLimit == -3)
+    #expect(restored[1].loudnessFader == .aux4)
+
+    // A volume stage can never end up on the main fader: it keeps the
+    // default instead.
+    var snapshot = volume.toSnapshot()
+    snapshot.volumeFader = Fader.main.rawValue
+    #expect(PipelineStage(snapshot: snapshot)?.volumeFader == .aux1)
+  }
+}

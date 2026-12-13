@@ -63,6 +63,7 @@ private struct StageDetailContent: View {
           case .emphasis: EmphasisOptions(stage: stage)
           case .dcProtection: DCProtectionDescription()
           case .gain: GainOptions(stage: stage)
+          case .volume: VolumeOptions(stage: stage)
           case .mixer: MatrixMixerOptions(stage: stage)
           }
         }
@@ -589,6 +590,15 @@ struct LoudnessOptions: View {
           ).fixedSize()
           Spacer()
         }
+        HStack(spacing: 16) {
+          Text("Follows Fader")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+          FaderPicker(selection: $stage.loudnessFader, faders: Fader.allCases)
+            .onChange(of: stage.loudnessFader) { _, _ in dsp.applyConfig() }
+          Spacer()
+        }
         Toggle("Attenuate mids instead of boosting the ends", isOn: $stage.loudnessAttenuateMid)
           .onChange(of: stage.loudnessAttenuateMid) { _, _ in dsp.applyConfig() }
       }
@@ -689,6 +699,71 @@ struct GainOptions: View {
             .onChange(of: stage.gainMuted) { _, _ in dsp.applyConfig() }
         }
       }
+      .padding(.vertical, 4)
+    }
+  }
+}
+
+// MARK: - Volume
+
+struct VolumeOptions: View {
+  @Bindable var stage: PipelineStage
+  @Environment(DSPEngineController.self) var dsp
+
+  var body: some View {
+    GroupBox("Volume Control") {
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 16) {
+          Text("Fader")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+          FaderPicker(selection: $stage.volumeFader, faders: Fader.auxFaders)
+            .onChange(of: stage.volumeFader) { _, _ in dsp.applyConfig() }
+          Spacer()
+        }
+
+        FaderControlView(fader: stage.volumeFader)
+
+        Divider()
+
+        HStack(spacing: 16) {
+          Text("Ramp Time")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+          Slider(value: $stage.volumeRampTime, in: 0...2000, step: 50)
+            .frame(maxWidth: .infinity)
+            .frame(minWidth: 200)
+            .onChange(of: stage.volumeRampTime) { _, _ in dsp.applyConfig() }
+          Text("\(Int(stage.volumeRampTime)) ms")
+            .font(.system(.body, design: .monospaced))
+            .fixedSize()
+          Spacer()
+        }
+
+        HStack(spacing: 16) {
+          Text("Limit")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+          Slider(value: $stage.volumeLimit, in: -50...20, step: 0.5)
+            .frame(maxWidth: .infinity)
+            .frame(minWidth: 200)
+            .onChange(of: stage.volumeLimit) { _, _ in dsp.applyConfig() }
+          Text("\(stage.volumeLimit.fixed(1, sign: true)) dB")
+            .font(.system(.body, design: .monospaced))
+            .fixedSize()
+          Spacer()
+        }
+
+        Text(
+          "Applies the chosen aux fader to this stage's channels. Volume and mute changes ramp over the ramp time; the fader never goes above the limit."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.vertical, 4)
     }
   }
