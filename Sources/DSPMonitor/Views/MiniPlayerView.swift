@@ -146,8 +146,12 @@ struct MiniPlayerView: View {
     .onHover { hovering in
       withAnimation(.easeInOut(duration: 0.2)) { isHovering = hovering }
     }
-    .onTapGesture(count: 2) {
-      MiniPlayerWindowController.shared.closeMiniPlayer()
-    }
+    // SwiftUI takes the mouse for the double-click below, so AppKit's
+    // move-by-background never sees it; drag the panel from SwiftUI instead.
+    .gesture(WindowDragGesture())
+    .simultaneousGesture(
+      TapGesture(count: 2).onEnded {
+        MiniPlayerWindowController.shared.closeMiniPlayer()
+      })
   }
 }
