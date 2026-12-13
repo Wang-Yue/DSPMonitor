@@ -72,7 +72,8 @@ struct DashboardView: View {
   var body: some View {
     ScrollView {
       LazyVStack(spacing: 20) {
-        PipelineOverview()
+        PipelineOverviewCard()
+        ChannelRoutingCard()
         if appState.showLevelMetersInDashboard {
           LevelMetersCard()
         }
@@ -174,97 +175,19 @@ struct SpectrogramCard: View {
   }
 }
 
-struct PipelineOverview: View {
-  @Environment(DSPEngineController.self) var dsp
-  @Environment(AudioDeviceManager.self) var devices
-  @Environment(PipelineStore.self) var pipeline
+/// Per-channel view of the signal chain, collapsed by default.
+struct ChannelRoutingCard: View {
+  @AppStorage("show_channel_routing") private var isExpanded = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Signal Chain").font(.headline)
-      HorizontalScrollWithVerticalWheel {
-        HStack(spacing: 4) {
-          StageChip(
-            icon: "waveform",
-            label: "Tap: \(devices.playbackConfig.deviceName ?? "System Default")",
-            color: .blue,
-            isActive: dsp.status == .running)
-          Image(systemName: "chevron.right").foregroundStyle(.tertiary).font(.caption)
-          ForEach(pipeline.stages) { stage in
-            StageChipButton(stage: stage)
-            Image(systemName: "chevron.right").foregroundStyle(.tertiary).font(.caption)
-          }
-          StageChip(
-            icon: "hifispeaker",
-            label: devices.playbackConfig.deviceName ?? "System Default Output",
-            color: .green, isActive: dsp.status == .running)
-        }.padding(.vertical, 4)
-      }
-    }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-  }
-}
-
-struct StageChip: View {
-  let icon: String
-  let label: String
-  let color: Color
-  let isActive: Bool
-  var compact: Bool = false
-
-  var body: some View {
-    HStack(spacing: compact ? 3 : 6) {
-      Image(systemName: icon)
-        .font(compact ? .system(size: 8) : .caption)
-      Text(label)
-        .font(compact ? .system(size: 9, weight: isActive ? .semibold : .regular) : .caption)
-        .lineLimit(1)
-    }
-    .padding(.horizontal, compact ? 6 : 10)
-    .padding(.vertical, compact ? 4 : 6)
-    .background(
-      compact
-        ? (isActive ? color : Color.gray.opacity(0.3))
-        : (isActive ? color.opacity(0.15) : Color.gray.opacity(0.08))
-    )
-    .foregroundStyle(
-      compact
-        ? (isActive ? AnyShapeStyle(.black) : AnyShapeStyle(.white.opacity(0.6)))
-        : (isActive ? AnyShapeStyle(color) : AnyShapeStyle(.secondary))
-    )
-    .clipShape(Capsule())
-    .modifier(StageChipBorderModifier(color: color, isActive: isActive, compact: compact))
-  }
-}
-
-private struct StageChipBorderModifier: ViewModifier {
-  let color: Color
-  let isActive: Bool
-  let compact: Bool
-  func body(content: Content) -> some View {
-    if compact {
-      content
-    } else {
-      content
-        .onHover { h in if h { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
-        .overlay(Capsule().stroke(isActive ? color.opacity(0.3) : Color.clear, lineWidth: 1))
-    }
-  }
-}
-
-struct StageChipButton: View {
-  let stage: PipelineStage
-  @Environment(DSPEngineController.self) var dsp
-  var compact: Bool = false
-
-  var body: some View {
-    Button {
-      stage.isEnabled.toggle()
-      dsp.applyConfig()
+    DisclosureGroup(isExpanded: $isExpanded) {
+      PipelineChannelRoutingCanvas()
+        .padding(.top, 8)
     } label: {
-      StageChip(
-        icon: stage.type.icon, label: stage.name,
-        color: stage.isEnabled ? Color.accentColor : .gray,
-        isActive: stage.isEnabled, compact: compact)
-    }.buttonStyle(.plain)
+      Label("Channel Routing", systemImage: "point.3.connected.trianglepath.dotted")
+        .font(.headline)
+    }
+    .padding()
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
   }
 }
