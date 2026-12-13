@@ -16,11 +16,28 @@
 //     pipeline. The control side holds them only to move a value in or
 //     out, and the old pipeline is freed on the control side.
 //   * `fault` — the first processing error, for the control side to report.
+//   * `telemetry` — levels and sample history for the UI, atomic cells the
+//     IO thread only stores into.
 
 import DSPAudio
 import DSPBackend
 import DSPPipeline
 import Synchronization
+
+/// What the IO thread publishes about the signal, for the UI.
+final class Telemetry: Sendable {
+  let captureLevels: SignalLevels
+  let playbackLevels: SignalLevels
+  let captureHistory: HistoryRing
+  let playbackHistory: HistoryRing
+
+  init(captureChannels: Int, playbackChannels: Int, chunkSize: Int) {
+    captureLevels = SignalLevels(channels: captureChannels)
+    playbackLevels = SignalLevels(channels: playbackChannels)
+    captureHistory = HistoryRing(channels: captureChannels, maxWriteFrames: chunkSize)
+    playbackHistory = HistoryRing(channels: playbackChannels, maxWriteFrames: chunkSize)
+  }
+}
 
 final class RenderEngine: Sendable {
   private struct State: Sendable {
@@ -39,6 +56,7 @@ final class RenderEngine: Sendable {
   private let fault = Mutex<PipelineError?>(nil)
 
   private let ring: SampleRing
+  let telemetry: Telemetry
   private let playback: PlaybackState
   private let chunkSize: Int
   private let channels: Int
@@ -56,6 +74,9 @@ final class RenderEngine: Sendable {
     self.chunkSize = chunkSize
     self.channels = pipeline.inputChannels
     self.ring = ring
+    self.telemetry = Telemetry(
+      captureChannels: pipeline.inputChannels, playbackChannels: pipeline.outputChannels,
+      chunkSize: chunkSize)
     self.playback = playback
     self.state = Mutex(
       State(
@@ -110,7 +131,13 @@ final class RenderEngine: Sendable {
     let silent = state.silence.isSilent(afterPeakDb: state.input.peakDB())
     paused.store(silent, ordering: .relaxed)
     playback.isPaused = silent
-    if silent { return }
+    telemetry.captureLevels.update(state.input)
+    telemetry.captureHistory.write(state.input)
+    if silent {
+      telemetry.playbackLevels.clear()
+      telemetry.playbackHistory.writeSilence(frames: chunkSize)
+      return
+    }
 
     do {
       try state.pipeline.process(input: state.input, into: &state.output)
@@ -120,6 +147,8 @@ final class RenderEngine: Sendable {
       }
       return
     }
+    telemetry.playbackLevels.update(state.output)
+    telemetry.playbackHistory.write(state.output)
     let dropped = ring.write(state.output)
     if dropped > 0 { droppedFrames.wrappingAdd(dropped, ordering: .relaxed) }
   }

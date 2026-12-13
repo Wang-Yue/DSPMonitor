@@ -19,6 +19,9 @@ public actor SwiftDSPEngine {
   private var session: EngineSession?
   private var lastStopReason: ProcessingStopReason?
   private var monitor: Task<Void, Never>?
+  /// One per side, so each keeps its FFT setup and binning plan.
+  private let captureAnalyzer = SpectrumAnalyzer()
+  private let playbackAnalyzer = SpectrumAnalyzer()
 
   // Stall watchdog: no capture IO cycle for `stallTimeout` means stalled.
   private static let stallTimeout: Duration = .milliseconds(500)
@@ -118,6 +121,43 @@ public actor SwiftDSPEngine {
   {
     guard backend.lowercased() == "coreaudio" else { return nil }
     return CoreAudioCapabilities.describe(deviceName: device, isCapture: isCapture)
+  }
+
+  // MARK: Telemetry
+
+  /// Levels of the latest chunk on both sides (empty when not running).
+  public func getVuLevels() -> VuLevels {
+    guard let telemetry = session?.render.telemetry else {
+      return VuLevels(playback_rms: [], playback_peak: [], capture_rms: [], capture_peak: [])
+    }
+    let playback = telemetry.playbackLevels.decibels()
+    let capture = telemetry.captureLevels.decibels()
+    return VuLevels(
+      playback_rms: playback.rms, playback_peak: playback.peak,
+      capture_rms: capture.rms, capture_peak: capture.peak)
+  }
+
+  /// Log-binned spectrum of the recent capture or playback signal, of one
+  /// channel or (if `channel` is nil) the average of all channels.
+  public func getSpectrum(
+    isCapture: Bool, channel: UInt32?, minFreq: Double, maxFreq: Double, nBins: UInt32
+  ) throws -> Spectrum {
+    guard let session else { throw AudioBackendError.engineNotRunning }
+    let telemetry = session.render.telemetry
+    let analyzer = isCapture ? captureAnalyzer : playbackAnalyzer
+    return try analyzer.compute(
+      history: isCapture ? telemetry.captureHistory : telemetry.playbackHistory,
+      channel: channel.map(Int.init), minFreq: minFreq, maxFreq: maxFreq,
+      bins: Int(nBins), sampleRate: session.config.devices.samplerate)
+  }
+
+  /// Up to the latest `nFrames` frames of every capture or playback channel.
+  public func getSamples(isCapture: Bool, nFrames: UInt32) throws -> AudioSamples {
+    guard let session else { throw AudioBackendError.engineNotRunning }
+    let telemetry = session.render.telemetry
+    let history = isCapture ? telemetry.captureHistory : telemetry.playbackHistory
+    guard history.framesWritten > 0 else { throw AudioBackendError.bufferEmpty }
+    return AudioSamples(channels: history.latest(Int(nFrames)))
   }
 
   // MARK: Lifecycle

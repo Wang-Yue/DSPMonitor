@@ -35,6 +35,23 @@ public actor DSPEngine {
     await engine.getStatus()
   }
 
+  // MARK: Telemetry
+
+  public func getVuLevels() async -> VuLevels {
+    await engine.getVuLevels()
+  }
+
+  public func getSpectrum(
+    isCapture: Bool, channel: UInt32?, minFreq: Double, maxFreq: Double, nBins: UInt32
+  ) async throws -> Spectrum {
+    try await engine.getSpectrum(
+      isCapture: isCapture, channel: channel, minFreq: minFreq, maxFreq: maxFreq, nBins: nBins)
+  }
+
+  public func getSamples(isCapture: Bool, nFrames: UInt32) async throws -> AudioSamples {
+    try await engine.getSamples(isCapture: isCapture, nFrames: nFrames)
+  }
+
   public func getAvailableDevices(backend: String, input: Bool) async -> [AudioDevice] {
     await engine.getAvailableDevices(backend: backend, input: input)
   }

@@ -58,6 +58,48 @@ public enum AudioBackendError: Error, LocalizedError, Sendable {
   }
 }
 
+// MARK: - Telemetry
+
+/// Per-channel signal levels of the latest chunk, in dBFS (-100 = silent).
+public struct VuLevels: Codable, Sendable, Equatable {
+  public let playback_rms: [Float]
+  public let playback_peak: [Float]
+  public let capture_rms: [Float]
+  public let capture_peak: [Float]
+
+  public init(
+    playback_rms: [Float], playback_peak: [Float], capture_rms: [Float], capture_peak: [Float]
+  ) {
+    self.playback_rms = playback_rms
+    self.playback_peak = playback_peak
+    self.capture_rms = capture_rms
+    self.capture_peak = capture_peak
+  }
+}
+
+/// A log-binned magnitude spectrum: bin centres (Hz) and levels (dBFS).
+public struct Spectrum: Codable, Sendable, Equatable {
+  public let frequencies: [Float]
+  public let magnitudes: [Float]
+
+  public init(frequencies: [Float], magnitudes: [Float]) {
+    self.frequencies = frequencies
+    self.magnitudes = magnitudes
+  }
+}
+
+/// Recent samples, one array per channel (oldest first).
+public struct AudioSamples: Codable, Sendable, Equatable {
+  public let channels: [[Float]]
+
+  public init(channels: [[Float]]) {
+    self.channels = channels
+  }
+
+  public var left: [Float] { channels.first ?? [] }
+  public var right: [Float] { channels.count > 1 ? channels[1] : (channels.first ?? []) }
+}
+
 // MARK: - Capability data model
 
 public enum SampleFormat: String, Codable, CaseIterable, Sendable {

@@ -320,6 +320,21 @@ private enum AllocationCounter {
     }
   }
 
+  @Test func Telemetry_AllocationFree() {
+    let levels = SignalLevels(channels: 2)
+    let history = HistoryRing(channels: 2, maxWriteFrames: 1024)
+    let chunks = makeRandomChunks(count: 32, channels: 2, frames: 1024)
+    let chunkCount = chunks.count
+    assertAllocationFree(label: "Telemetry") { i in
+      levels.update(chunks[i % chunkCount])
+      history.write(chunks[i % chunkCount])
+      if i % 4 == 0 {
+        levels.clear()
+        history.writeSilence(frames: 1024)
+      }
+    }
+  }
+
   @Test func SilenceDetection_AllocationFree() {
     var detector = SilenceDetector(
       thresholdDb: -60, timeoutSeconds: 1, samplerate: 48000, chunksize: 1024)
