@@ -74,7 +74,6 @@ struct DashboardView: View {
       LazyVStack(spacing: 20) {
         PipelineOverviewCard()
         DSPDetailedSignalGraphCard()
-        ChannelRoutingCard()
         if appState.showLevelMetersInDashboard {
           LevelMetersCard()
         }
@@ -173,22 +172,5 @@ struct SpectrogramCard: View {
     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     .onAppear { spectroscope.visibilityCount += 1 }
     .onDisappear { spectroscope.visibilityCount -= 1 }
-  }
-}
-
-/// Per-channel view of the signal chain, collapsed by default.
-struct ChannelRoutingCard: View {
-  @AppStorage("show_channel_routing") private var isExpanded = false
-
-  var body: some View {
-    DisclosureGroup(isExpanded: $isExpanded) {
-      PipelineChannelRoutingCanvas()
-        .padding(.top, 8)
-    } label: {
-      Label("Channel Routing", systemImage: "point.3.connected.trianglepath.dotted")
-        .font(.headline)
-    }
-    .padding()
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
   }
 }

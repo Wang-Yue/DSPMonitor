@@ -55,7 +55,7 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 
 ### See What You Hear
 - **Meters and Scopes**: Peak/RMS level meters, a VU meter, a spectrum analyser, a spectroscope and a vector scope.
-- **Signal Chain Overview**: The dashboard shows the stages in order, with a collapsible per-channel routing view.
+- **Signal Chain Overview**: The dashboard shows the stages in order, and a detailed graph of every channel, filter and mixer.
 - **Mini Player**: Minimizing the main window opens a compact floating player with volume, mute and levels.
 
 ## Audio System Design
