@@ -2,19 +2,19 @@
 
 import Foundation
 
-public enum FilterType: String, Codable, Sendable {
+public enum FilterType: String, Codable, Equatable, Sendable {
   case gain = "Gain"
   case volume = "Volume"
   case loudness = "Loudness"
   case biquad = "Biquad"
 }
 
-public enum GainScale: String, Codable, Sendable {
+public enum GainScale: String, Codable, Equatable, Sendable {
   case dB
   case linear
 }
 
-public struct GainParameters: Codable, Sendable {
+public struct GainParameters: Codable, Equatable, Sendable {
   public var gain: Double?
   public var scale: GainScale?
   public var inverted: Bool?
@@ -44,7 +44,7 @@ public struct GainParameters: Codable, Sendable {
   }
 }
 
-public struct LoudnessParameters: Codable, Sendable {
+public struct LoudnessParameters: Codable, Equatable, Sendable {
   public var referenceLevel: Double?
   public var highBoost: Double?
   public var lowBoost: Double?
@@ -87,7 +87,7 @@ public struct LoudnessParameters: Codable, Sendable {
   }
 }
 
-public enum BiquadType: String, Codable, Sendable {
+public enum BiquadType: String, Codable, Equatable, Sendable {
   case highpass = "Highpass"
   case lowpass = "Lowpass"
   case highpassFO = "HighpassFO"
@@ -103,7 +103,7 @@ public enum BiquadType: String, Codable, Sendable {
   case allpassFO = "AllpassFO"
 }
 
-public struct BiquadParameters: Codable, Sendable {
+public struct BiquadParameters: Codable, Equatable, Sendable {
   public var type: BiquadType?
   public var freq: Double?
   public var gain: Double?
@@ -130,7 +130,7 @@ public struct BiquadParameters: Codable, Sendable {
   }
 }
 
-public enum FilterConfig: Codable, Sendable {
+public enum FilterConfig: Codable, Equatable, Sendable {
   case gain(GainParameters)
   case volume
   case loudness(LoudnessParameters)

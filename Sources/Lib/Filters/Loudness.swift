@@ -47,6 +47,19 @@ public struct LoudnessFilter: Filter {
     }
   }
 
+  /// Continue from `source`: take over its shelves (coefficients and delay
+  /// lines) and recompute them for this filter's own parameters on the next
+  /// chunk. The recompute updates coefficients in place, exactly as a
+  /// volume change does, so the shelves keep ringing without a reset.
+  mutating func takeState(from source: LoudnessFilter) {
+    for section in 0..<2 {
+      shelves.copySection(section, from: source.shelves.section(section))
+    }
+    isActive = source.isActive
+    midbandGain = source.midbandGain
+    hasCoefficients = false
+  }
+
   /// Allocation-free: only scalar math and in-place coefficient updates,
   /// which keep the shelves' delay lines (no clicks).
   private mutating func recomputeShelves(volume: PrcFmt) {

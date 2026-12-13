@@ -125,13 +125,17 @@ final class RenderEngine: Sendable {
   }
 
   /// Swap in a pending pipeline, parking the old one in `retired` so it is
-  /// freed on the control side. Skipped (until the next cycle) if the
-  /// previous retiree has not been collected yet.
+  /// freed on the control side. A pipeline marked `inheritsState` first
+  /// takes over the running pipeline's filter state. Skipped (until the
+  /// next cycle) if the previous retiree has not been collected yet.
   private func adoptPendingPipeline(_ state: inout State) {
     _ = retired.withLockIfAvailable { retired in
       guard retired == nil else { return }
       _ = pending.withLockIfAvailable { pending in
         guard var next = pending.take() else { return }
+        // Hand the filter state over now, while it is current: the old
+        // pipeline ran right up to this cycle.
+        if next.inheritsState { next.adoptState(from: state.pipeline) }
         swap(&next, &state.pipeline)
         retired = consume next
       }

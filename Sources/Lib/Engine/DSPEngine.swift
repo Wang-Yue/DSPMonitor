@@ -39,22 +39,32 @@ public actor SwiftDSPEngine {
   public func setConfig(json: String) async throws {
     logger.info("Set config: \(json)")
     let parsed: DSPConfiguration
+    // An invalid config is rejected without touching a running session:
+    // with live editing, a half-typed value must not cut the audio.
     do {
       parsed = try ConfigLoader.parse(json: json)
     } catch {
-      end(.none)
+      logger.error("Rejected config: \(error)")
       throw AudioBackendError.configParse(message: "\(error)")
     }
 
-    if let session, session.config.devices == parsed.devices {
-      do {
-        try session.reload(parsed)
-        logger.info("Pipeline rebuilt without audio-device restart")
-      } catch {
-        end(.none)
-        throw AudioBackendError.configParse(message: "\(error)")
+    if let session {
+      let change = ConfigChange.between(session.config, parsed)
+      if change == .none {
+        logger.info("No changes in config")
+        return
       }
-      return
+      if change < .devices {
+        do {
+          try session.reload(parsed, change: change)
+          logger.info("Config change (\(change)): pipeline rebuilt without audio-device restart")
+        } catch {
+          logger.error("Rejected config: \(error)")
+          throw AudioBackendError.configParse(message: "\(error)")
+        }
+        return
+      }
+      logger.info("Config change (devices): restarting session")
     }
 
     end(.none)

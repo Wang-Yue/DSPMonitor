@@ -14,14 +14,18 @@ final class EngineSession {
   let capture: CaptureStream
   let playback: PlaybackStream
   private let processingParams: ProcessingParameters
+  /// Filter identities for every pipeline built in this session, so a
+  /// rebuilt pipeline can take over the running one's filter state.
+  private var registry = FilterSlotRegistry()
 
   /// Open both devices and start audio. Playback starts first so the
   /// capture side never feeds a stopped consumer.
   init(config: DSPConfiguration, processingParams: ProcessingParameters) throws {
     let devices = config.devices
+    var registry = FilterSlotRegistry()
     let pipeline = try Pipeline(
       config: config, processingParams: processingParams,
-      explicitChunkSize: devices.chunksize)
+      explicitChunkSize: devices.chunksize, registry: &registry)
 
     let playback = try PlaybackStream(
       deviceName: devices.playback.device, channels: devices.playback.channels,
@@ -39,6 +43,7 @@ final class EngineSession {
 
     self.config = config
     self.processingParams = processingParams
+    self.registry = registry
     self.render = render
     self.capture = capture
     self.playback = playback
@@ -49,12 +54,23 @@ final class EngineSession {
 
   deinit { stop() }
 
-  /// Rebuild the pipeline for `newConfig` (same devices) without touching
-  /// the audio devices.
-  func reload(_ newConfig: DSPConfiguration) throws {
-    let pipeline = try Pipeline(
+  /// Rebuild the pipeline for `newConfig` without touching the audio
+  /// devices. `change` must be below `.devices` (see `ConfigChange`).
+  ///
+  /// The new pipeline continues from the running one's filter state for
+  /// every kind of change, not only `.filterParameters`. Filters are
+  /// matched by a stable identity (name, channel, occurrence, kind), so a
+  /// filter that survives a mixer or step change is the same filter.
+  /// Carrying its state over avoids the click a reset makes, which matters
+  /// because the app rebuilds the pipeline on every edit (dragging a
+  /// balance slider is a mixer change; adding a stage is a pipeline
+  /// change).
+  func reload(_ newConfig: DSPConfiguration, change: ConfigChange) throws {
+    precondition(change < .devices, "a device change needs a new session")
+    var pipeline = try Pipeline(
       config: newConfig, processingParams: processingParams,
-      explicitChunkSize: config.devices.chunksize)
+      explicitChunkSize: config.devices.chunksize, registry: &registry)
+    pipeline.inheritsState = true
     render.collectRetired()
     render.install(pipeline)
     config = newConfig

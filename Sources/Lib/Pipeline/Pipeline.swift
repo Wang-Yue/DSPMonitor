@@ -34,6 +34,43 @@ enum PipelineStep: Sendable {
   case mixer(Int)
 }
 
+/// Identity of one stateful filter instance, stable across pipeline
+/// rebuilds: the n-th use of filter `name` (of `kind`) on `channel`.
+///
+/// The occurrence count lets cascaded copies of one filter
+/// (`names: [hp, hp]`) each keep their own state.
+struct FilterSlotKey: Hashable, Sendable {
+  var name: String
+  var channel: Int
+  var occurrence: Int
+  var kind: AnyFilter.StateKind
+}
+
+/// Hands out integer IDs for `FilterSlotKey`s. One registry lives as long
+/// as an engine session, so the same filter instance gets the same ID in
+/// every pipeline built for that session, and pipelines can be paired up
+/// on the IO thread by comparing integers.
+public struct FilterSlotRegistry: Sendable {
+  private var ids: [FilterSlotKey: Int] = [:]
+
+  public init() {}
+
+  mutating func id(for key: FilterSlotKey) -> Int {
+    if let id = ids[key] { return id }
+    let id = ids.count
+    ids[key] = id
+    return id
+  }
+}
+
+/// Where one stateful filter instance lives in a pipeline.
+struct FilterSlot: Sendable {
+  var id: Int
+  var chain: Int
+  var filter: Int
+  var section: Int
+}
+
 /// The processing graph: master volume, then the configured filter and
 /// mixer steps.
 ///
@@ -51,6 +88,12 @@ public struct Pipeline: Sendable {
   /// `buffers[0]` holds the processed input; `buffers[k]` is the output of
   /// the k-th mixer.
   private var buffers: [AudioChunk]
+  /// Every stateful filter instance, sorted by `id`.
+  private let slots: [FilterSlot]
+
+  /// Whether this pipeline continues from the state of the one it replaces
+  /// (see `adoptState(from:)`). Set by the engine before installing it.
+  public var inheritsState = false
 
   public let framesPerChunk: Int
   public let inputChannels: Int
@@ -61,6 +104,21 @@ public struct Pipeline: Sendable {
     processingParams: ProcessingParameters,
     explicitChunkSize: Int? = nil
   ) throws {
+    var registry = FilterSlotRegistry()
+    try self.init(
+      config: config, processingParams: processingParams,
+      explicitChunkSize: explicitChunkSize, registry: &registry)
+  }
+
+  /// Build a pipeline whose filter instances are identified through
+  /// `registry`. Pipelines built from one registry can hand filter state to
+  /// each other with `adoptState(from:)`.
+  public init(
+    config: DSPConfiguration,
+    processingParams: ProcessingParameters,
+    explicitChunkSize: Int? = nil,
+    registry: inout FilterSlotRegistry
+  ) throws {
     let frames = explicitChunkSize ?? config.devices.chunksize
     let rate = config.devices.samplerate
     framesPerChunk = frames
@@ -69,6 +127,9 @@ public struct Pipeline: Sendable {
 
     var steps: [PipelineStep] = []
     var chains: [[AnyFilter]] = []
+    // Slot ID (or nil for a stateless filter) of every unmerged filter.
+    var chainIDs: [[Int?]] = []
+    var occurrences: [FilterSlotKey: Int] = [:]
     var mixers: [AudioMixer] = []
     var buffers = [AudioChunk(frames: frames, channels: inputChannels)]
     var currentChannels = inputChannels
@@ -96,17 +157,28 @@ public struct Pipeline: Sendable {
         // Each target channel gets its own filter instances (own state).
         for channel in channels {
           var chain: [AnyFilter] = []
-          for filterConfig in configs {
+          var ids: [Int?] = []
+          for (name, filterConfig) in zip(names, configs) {
             var filter = try FilterFactory.create(config: filterConfig, sampleRate: rate)
             filter.attach(processingParams)
+            if let kind = filter.stateKind {
+              var key = FilterSlotKey(name: name, channel: channel, occurrence: 0, kind: kind)
+              key.occurrence = occurrences[key, default: 0]
+              occurrences[key] = key.occurrence + 1
+              ids.append(registry.id(for: key))
+            } else {
+              ids.append(nil)
+            }
             chain.append(filter)
           }
           if let index = chainOfChannel[channel] {
             chains[index] += chain
+            chainIDs[index] += ids
           } else {
             chainOfChannel[channel] = chains.count
             steps.append(.filter(channel: channel, chain: chains.count))
             chains.append(chain)
+            chainIDs.append(ids)
           }
         }
 
@@ -122,12 +194,59 @@ public struct Pipeline: Sendable {
       }
     }
 
+    var merged: [[AnyFilter]] = []
+    var slots: [FilterSlot] = []
+    for (chain, (filters, ids)) in zip(chains, chainIDs).enumerated() {
+      let (result, locations) = AnyFilter.mergedWithLocations(filters)
+      for (id, location) in zip(ids, locations) {
+        guard let id else { continue }
+        slots.append(
+          FilterSlot(id: id, chain: chain, filter: location.filter, section: location.section))
+      }
+      merged.append(result)
+    }
+
     self.steps = steps
-    self.chains = chains.map(AnyFilter.merged)
+    self.chains = merged
+    self.slots = slots.sorted { $0.id < $1.id }
     self.mixers = mixers
     self.buffers = buffers
     self.outputChannels = currentChannels
   }
+
+  /// Continue every filter instance that also exists in `old` from its
+  /// state there, so a rebuilt pipeline picks up where the running one left
+  /// off instead of starting from silence.
+  ///
+  /// Runs on the IO thread at the moment of the swap (the old pipeline's
+  /// state is only final then). Both slot lists are sorted by ID, so this
+  /// is one merge pass: no allocation, no locking, no string comparison.
+  public mutating func adoptState(from old: borrowing Pipeline) {
+    var i = 0
+    var j = 0
+    while i < slots.count, j < old.slots.count {
+      let mine = slots[i]
+      let theirs = old.slots[j]
+      if mine.id < theirs.id {
+        i += 1
+      } else if mine.id > theirs.id {
+        j += 1
+      } else {
+        // Move the filter out so mutating it can't copy the chain.
+        var filter = AnyFilter.gain(GainFilter.unity)
+        swap(&filter, &chains[mine.chain][mine.filter])
+        filter.takeState(
+          from: old.chains[theirs.chain][theirs.filter],
+          section: mine.section, sourceSection: theirs.section)
+        swap(&filter, &chains[mine.chain][mine.filter])
+        i += 1
+        j += 1
+      }
+    }
+  }
+
+  /// Number of stateful filter instances (for tests).
+  var slotCount: Int { slots.count }
 
   public mutating func process(input: borrowing AudioChunk, into output: inout AudioChunk)
     throws(PipelineError)

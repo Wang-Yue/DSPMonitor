@@ -5,6 +5,10 @@ public struct GainFilter: Filter {
   private let linearGain: PrcFmt
   private let muted: Bool
 
+  /// A pass-through gain, used as a placeholder when moving filters out of
+  /// an array.
+  public static let unity = GainFilter(parameters: GainParameters(gain: 0))
+
   init(parameters: GainParameters) {
     self.muted = parameters.mute ?? false
     let gainValue = parameters.gain ?? 0.0

@@ -277,6 +277,32 @@ private enum AllocationCounter {
     }
   }
 
+  @Test func PipelineAdoptState_AllocationFree() throws {
+    // The IO thread runs `adoptState` when it swaps in a rebuilt pipeline.
+    var config = DSPConfiguration(
+      devices: DevicesConfig(
+        samplerate: 48000, chunksize: 1024,
+        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
+        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+    var loudness = LoudnessParameters()
+    loudness.referenceLevel = -25
+    config.filters = [
+      "lp": .biquad(BiquadParameters(type: .lowpass, freq: 5000, q: 0.7)),
+      "peq": .biquad(BiquadParameters(type: .peaking, freq: 1000, gain: 3, q: 1)),
+      "loud": .loudness(loudness),
+    ]
+    config.pipeline = [PipelineStep(type: .filter, names: ["lp", "peq", "loud"])]
+    let params = ProcessingParameters()
+    var registry = FilterSlotRegistry()
+    let old = try Pipeline(config: config, processingParams: params, registry: &registry)
+    config.filters?["peq"] = .biquad(BiquadParameters(type: .peaking, freq: 1000, gain: 4, q: 1))
+    var next = try Pipeline(config: config, processingParams: params, registry: &registry)
+
+    assertAllocationFree(label: "Pipeline.adoptState") { _ in
+      next.adoptState(from: old)
+    }
+  }
+
   // MARK: - Ring and silence detection
 
   @Test func SampleRing_AllocationFree() {
