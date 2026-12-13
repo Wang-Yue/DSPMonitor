@@ -43,9 +43,9 @@ enum SidebarItem: Hashable {
   case analogVU
   case logs
   case dashboard
-  case stage(Int)
-  /// Identified by UUID rather than array index so deleting a
-  /// preset doesn't leave stale indices in `ForEach` closures
+  case stage(UUID)
+  /// Stages and presets are identified by UUID rather than array index
+  /// so deleting one doesn't leave stale indices in `ForEach` closures
   /// (SwiftUI keeps the closures around briefly during the
   /// transition; an Int index that was valid before deletion
   /// becomes out-of-range after).
@@ -145,10 +145,40 @@ struct SidebarView: View {
       }
 
       Section("Pipeline") {
-        ForEach(pipeline.stages.indices, id: \.self) { index in
-          PipelineSidebarRow(stage: pipeline.stages[index])
-            .tag(SidebarItem.stage(index))
+        ForEach(pipeline.stages) { stage in
+          PipelineSidebarRow(stage: stage)
+            .tag(SidebarItem.stage(stage.id))
+            .contextMenu {
+              Button(role: .destructive) {
+                deleteStage(stage.id)
+              } label: {
+                Label("Remove Stage", systemImage: "trash")
+              }
+            }
         }
+        .onMove { pipeline.moveStages(fromOffsets: $0, toOffset: $1) }
+        .onDelete { offsets in
+          for id in offsets.map({ pipeline.stages[$0].id }) { deleteStage(id) }
+        }
+
+        Menu {
+          ForEach(StageCategory.allCases) { category in
+            Section(category.rawValue) {
+              ForEach(StageType.allCases.filter { $0.category == category }) { type in
+                Button {
+                  selection = .stage(pipeline.addStage(type).id)
+                } label: {
+                  Label(type.rawValue, systemImage: type.icon)
+                }
+              }
+            }
+          }
+        } label: {
+          Label("Add Stage", systemImage: "plus")
+        }
+        .menuStyle(.borderlessButton)
+        .foregroundStyle(.secondary)
+        .font(.caption)
       }
 
       Section("EQ Presets") {
@@ -192,6 +222,11 @@ struct SidebarView: View {
     }
     .listStyle(.sidebar)
     .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+  }
+
+  private func deleteStage(_ id: UUID) {
+    if selection == .stage(id) { selection = .dashboard }
+    pipeline.deleteStage(id: id)
   }
 }
 
@@ -242,8 +277,8 @@ struct DetailPanel: View {
           .frame(maxHeight: .infinity)
         }
 
-      case .stage(let index):
-        StageDetailView(stageIndex: index)
+      case .stage(let id):
+        StageDetailView(stageID: id)
       }
     }
   }

@@ -1,5 +1,6 @@
 // PipelineStore - Pipeline stage and EQ preset management with persistence
 
+import DSPConfig
 import Foundation
 import Observation
 
@@ -11,8 +12,76 @@ final class PipelineStore {
   var stages: [PipelineStage] = PipelineStage.defaultStages()
   var eqPresets: [EQPreset] = []
 
-  /// Fired after any change that requires a DSP config rebuild (currently only preset deletion).
+  /// Fired after any change that requires a DSP config rebuild.
   var onChanged: (() -> Void)?
+
+  // MARK: - Editing
+
+  func addStage(_ type: StageType) -> PipelineStage {
+    let stage = PipelineStage(type: type, isEnabled: true)
+    stages.append(stage)
+    onChanged?()
+    return stage
+  }
+
+  func deleteStage(id: UUID) {
+    stages.removeAll { $0.id == id }
+    onChanged?()
+  }
+
+  func moveStages(fromOffsets source: IndexSet, toOffset destination: Int) {
+    stages.move(fromOffsets: source, toOffset: destination)
+    onChanged?()
+  }
+
+  func stage(id: UUID) -> PipelineStage? {
+    stages.first { $0.id == id }
+  }
+
+  // MARK: - Building
+
+  /// The channel count reaching the stage at `index`, given `channels`
+  /// device channels at the start of the pipeline.
+  func channelCount(beforeStageAtIndex index: Int, captureChannels channels: Int) -> Int {
+    var count = channels
+    for stage in stages.prefix(index) {
+      count = stage.build(channels: count, eqPresets: eqPresets).channelsOut
+    }
+    return count
+  }
+
+  /// Channel count leaving the last stage.
+  func outputChannelCount(captureChannels channels: Int) -> Int {
+    channelCount(beforeStageAtIndex: stages.count, captureChannels: channels)
+  }
+
+  /// Builds every stage in order. When the stages leave a channel count
+  /// other than the device's, a final mixer passes the channels that
+  /// exist through and silences the rest, so the device still plays.
+  func build(channels: Int) -> StageBuild {
+    var result = StageBuild(channelsOut: channels)
+    for stage in stages {
+      let part = stage.build(channels: result.channelsOut, eqPresets: eqPresets)
+      result.filters.merge(part.filters) { $1 }
+      result.mixers.merge(part.mixers) { $1 }
+      result.steps.append(contentsOf: part.steps)
+      result.channelsOut = part.channelsOut
+    }
+    if result.channelsOut != channels {
+      let incoming = result.channelsOut
+      let mapping = (0..<channels).map { dest in
+        dest < incoming
+          ? MixerMapping(dest: dest, sources: [MixerSource(channel: dest, gain: 0.0)])
+          : MixerMapping(dest: dest, sources: [], mute: true)
+      }
+      let name = "output_fit"
+      result.mixers[name] = MixerConfig(
+        channelsIn: incoming, channelsOut: channels, mapping: mapping)
+      result.steps.append(PipelineStep(type: .mixer, name: name))
+      result.channelsOut = channels
+    }
+    return result
+  }
 
   // MARK: - Pipeline Stage Persistence
 
@@ -27,11 +96,15 @@ final class PipelineStore {
     guard let data = defaults.data(forKey: "pipelineStages"),
       let snapshots = try? JSONDecoder().decode([PipelineStage.Snapshot].self, from: data)
     else { return }
-    for stage in stages {
-      if let snap = snapshots.first(where: { $0.stageType == stage.type.rawValue }) {
-        stage.restore(from: snap)
-      }
+    stages = Self.stages(from: snapshots)
+  }
+
+  /// Restores saved stages, migrating snapshots written before stages had IDs.
+  static func stages(from snapshots: [PipelineStage.Snapshot]) -> [PipelineStage] {
+    if snapshots.contains(where: { $0.id == nil }) {
+      return PipelineStage.migrateLegacy(snapshots)
     }
+    return snapshots.compactMap { PipelineStage(snapshot: $0) }
   }
 
   // MARK: - EQ Preset Persistence
@@ -67,8 +140,6 @@ final class PipelineStore {
     let presetToDelete = eqPresets[index]
     for stage in stages {
       if stage.eqPresetID == presetToDelete.id { stage.eqPresetID = nil }
-      if stage.eqLeftPresetID == presetToDelete.id { stage.eqLeftPresetID = nil }
-      if stage.eqRightPresetID == presetToDelete.id { stage.eqRightPresetID = nil }
     }
     eqPresets.remove(at: index)
     saveEQPresets()

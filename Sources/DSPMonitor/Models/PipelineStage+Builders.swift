@@ -1,244 +1,218 @@
-// PipelineStage+Builders - Build DSP config components using Dictionaries
+// PipelineStage+Builders - Translate a stage into filters, mixers and pipeline steps
 
 import DSPConfig
 import Foundation
 
+/// The configuration one stage contributes to the pipeline.
+struct StageBuild {
+  var filters: [String: FilterConfig] = [:]
+  var mixers: [String: MixerConfig] = [:]
+  var steps: [PipelineStep] = []
+  /// Channel count leaving the stage.
+  var channelsOut: Int
+}
+
 extension PipelineStage {
 
-  func buildFilters() -> [String: FilterConfig] {
-    guard isActive else { return [:] }
-    switch type {
-    case .balance, .width, .msProc: return [:]
-    case .phaseInvert:
-      return ["invert": .gain(GainParameters(gain: 0.0, inverted: true))]
-    case .crossfeed:
-      let cx = activeCrossfeedParams
-      return [
-        "cx_hi": .biquad(
-          BiquadParameters(type: .lowshelf, freq: cx.hiFreq, gain: cx.hiGain, q: cx.hiQ)),
-        "cx_lo": .biquad(BiquadParameters(type: .lowpassFO, freq: cx.loFreq)),
-        "cx_lo_gain": .gain(GainParameters(gain: cx.loGain, inverted: false)),
-      ]
-    case .eq: return [:]
-    case .loudness:
-      return [
-        "loudness": .loudness(
-          LoudnessParameters(
-            referenceLevel: loudnessReference,
-            highBoost: loudnessHighBoost,
-            lowBoost: loudnessLowBoost,
-          )
-        )
-      ]
-    case .emphasis:
-      let subtype = BiquadType.highshelf
-      let freq = 5200.0
-      let q = 0.5
-      switch emphasisMode {
-      case .off: return [:]
-      case .deEmphasis:
-        return [
-          "deemphasis": .biquad(BiquadParameters(type: subtype, freq: freq, gain: -9.5, q: q))
-        ]
-      case .preEmphasis:
-        return [
-          "preemphasis": .biquad(BiquadParameters(type: subtype, freq: freq, gain: 9.5, q: q))
-        ]
-      }
-    case .dcProtection:
-      return ["dcp": .biquad(BiquadParameters(type: .highpassFO, freq: 7.0))]
+  /// Builds the stage for `channels` incoming channels. An inactive stage,
+  /// or one whose channels do not fit, passes the signal through untouched.
+  func build(channels: Int, eqPresets: [EQPreset]) -> StageBuild {
+    var out = StageBuild(channelsOut: channels)
+    guard isActive, channels > 0 else { return out }
+    let prefix = namePrefix
+    let targets = targetChannels(channels: channels)
+
+    func filterStep(_ names: [String], on channelList: [Int] = targets) {
+      guard !channelList.isEmpty else { return }
+      out.steps.append(PipelineStep(type: .filter, channels: channelList, names: names))
     }
+    func mixer(_ name: String, _ config: MixerConfig) {
+      out.mixers[name] = config
+      out.steps.append(PipelineStep(type: .mixer, name: name))
+      out.channelsOut = config.channelsOut
+    }
+
+    switch type {
+    case .phaseInvert:
+      out.filters["\(prefix)_invert"] = .gain(GainParameters(gain: 0.0, inverted: true))
+      filterStep(["\(prefix)_invert"])
+
+    case .gain:
+      out.filters["\(prefix)_gain"] = .gain(
+        GainParameters(gain: gainValue, scale: .dB, inverted: gainInverted, mute: gainMuted))
+      filterStep(["\(prefix)_gain"])
+
+    case .eq:
+      guard let preset = eqPresets.first(where: { $0.id == eqPresetID }) else { break }
+      var names = ["\(prefix)_preamp"]
+      out.filters["\(prefix)_preamp"] = .gain(GainParameters(gain: preset.preampGain))
+      for (i, band) in preset.bands.enumerated() where band.isEnabled {
+        let name = "\(prefix)_\(i + 1)"
+        out.filters[name] = .biquad(
+          BiquadParameters(
+            type: BiquadType(rawValue: band.type.rawValue) ?? .peaking, freq: band.freq,
+            gain: band.type.hasGain ? band.gain : nil, q: band.type.hasQ ? band.q : nil))
+        names.append(name)
+      }
+      filterStep(names)
+
+    case .loudness:
+      out.filters["\(prefix)_loudness"] = .loudness(
+        LoudnessParameters(
+          referenceLevel: loudnessReference, highBoost: loudnessHighBoost,
+          lowBoost: loudnessLowBoost, attenuateMid: loudnessAttenuateMid))
+      filterStep(["\(prefix)_loudness"])
+
+    case .emphasis:
+      let gain = emphasisMode == .preEmphasis ? 9.5 : -9.5
+      out.filters["\(prefix)_emphasis"] = .biquad(
+        BiquadParameters(type: .highshelf, freq: 5200, gain: gain, q: 0.5))
+      filterStep(["\(prefix)_emphasis"])
+
+    case .dcProtection:
+      out.filters["\(prefix)_dcp"] = .biquad(BiquadParameters(type: .highpassFO, freq: 7.0))
+      filterStep(["\(prefix)_dcp"])
+
+    case .mixer:
+      mixer(prefix, matrixMixer(channels: channels))
+
+    case .balance, .width, .msProc:
+      guard let pair = stereoPair(channels: channels) else { break }
+      mixer(prefix, pairMixer(channels: channels, pair: pair))
+
+    case .crossfeed:
+      guard let pair = stereoPair(channels: channels) else { break }
+      // Split L and R into direct (0, 3) and cross (1, 2) paths, filter
+      // them, then sum each direct path with the opposite cross path.
+      let cx = activeCrossfeedParams
+      out.filters["\(prefix)_hi"] = .biquad(
+        BiquadParameters(type: .lowshelf, freq: cx.hiFreq, gain: cx.hiGain, q: cx.hiQ))
+      out.filters["\(prefix)_lo"] = .biquad(BiquadParameters(type: .lowpassFO, freq: cx.loFreq))
+      out.filters["\(prefix)_lo_gain"] = .gain(GainParameters(gain: cx.loGain))
+      let (split, merge) = splitMixers(
+        channels: channels, pair: pair, order: [pair.left, pair.left, pair.right, pair.right],
+        left: [(0, 1.0), (2, 1.0)], right: [(1, 1.0), (3, 1.0)])
+      mixer("\(prefix)_split", split)
+      filterStep(["\(prefix)_hi"], on: [0, 3])
+      filterStep(["\(prefix)_lo", "\(prefix)_lo_gain"], on: [1, 2])
+      mixer("\(prefix)_merge", merge)
+
+    case .splitWidth:
+      guard let pair = stereoPair(channels: channels) else { break }
+      // Fourth-order Linkwitz-Riley crossover: two cascaded second-order
+      // Butterworth sections per band. The low band (0, 1) passes as is;
+      // the high band (2, 3) gets the width matrix.
+      let butterworthQ = 0.5.squareRoot()
+      out.filters["\(prefix)_lp"] = .biquad(
+        BiquadParameters(type: .lowpass, freq: splitWidthCrossover, q: butterworthQ))
+      out.filters["\(prefix)_hp"] = .biquad(
+        BiquadParameters(type: .highpass, freq: splitWidthCrossover, q: butterworthQ))
+      let c1 = 0.5 * (1.0 + splitWidthAmount)
+      let c2 = 0.5 * (1.0 - splitWidthAmount)
+      let (split, merge) = splitMixers(
+        channels: channels, pair: pair, order: [pair.left, pair.right, pair.left, pair.right],
+        left: [(0, 1.0), (2, c1), (3, c2)], right: [(1, 1.0), (2, c2), (3, c1)])
+      mixer("\(prefix)_split", split)
+      filterStep(["\(prefix)_lp", "\(prefix)_lp"], on: [0, 1])
+      filterStep(["\(prefix)_hp", "\(prefix)_hp"], on: [2, 3])
+      mixer("\(prefix)_merge", merge)
+    }
+    return out
   }
 
-  func buildMixers() -> [String: MixerConfig] {
-    guard isActive else { return [:] }
+  // MARK: - Mixers
+
+  /// A source with a linear gain, expressed in dB with polarity.
+  private static func source(_ channel: Int, linear: Double) -> MixerSource? {
+    let magnitude = abs(linear)
+    guard magnitude > 1e-6 else { return nil }
+    return MixerSource(
+      channel: channel, gain: 20.0 * log10(magnitude), inverted: linear < 0 ? true : nil)
+  }
+
+  /// A mixer that rewrites the stereo pair and passes other channels through.
+  private func pairMixer(channels: Int, pair: (left: Int, right: Int)) -> MixerConfig {
+    // Linear gains from (left, right) into each output of the pair.
+    let toLeft: (Double, Double)
+    let toRight: (Double, Double)
     switch type {
     case .balance:
-      let leftLin = 1.0 - max(0.0, balancePosition)
-      let rightLin = 1.0 + min(0.0, balancePosition)
-      let leftDB = leftLin > 0 ? 20.0 * log10(leftLin) : -100.0
-      let rightDB = rightLin > 0 ? 20.0 * log10(rightLin) : -100.0
-      return [
-        "balance": MixerConfig(
-          channelsIn: 2,
-          channelsOut: 2,
-          mapping: [
-            MixerMapping(dest: 0, sources: [MixerSource(channel: 0, gain: leftDB)]),
-            MixerMapping(dest: 1, sources: [MixerSource(channel: 1, gain: rightDB)]),
-          ]
-        )
-      ]
+      toLeft = (1.0 - max(0.0, balancePosition), 0)
+      toRight = (0, 1.0 + min(0.0, balancePosition))
     case .width:
-      let w = widthAmount
-      let ll = (1.0 + w) / 2.0
-      let lr = (1.0 - w) / 2.0
-      let threshold = 1e-6
-
-      func makeSources(ch0: Double, ch1: Double) -> [MixerSource] {
-        var sources: [MixerSource] = []
-        if abs(ch0) > threshold {
-          sources.append(MixerSource(channel: 0, gain: 20.0 * log10(abs(ch0)), inverted: ch0 < 0))
-        }
-        if abs(ch1) > threshold {
-          sources.append(MixerSource(channel: 1, gain: 20.0 * log10(abs(ch1)), inverted: ch1 < 0))
-        }
-        return sources
-      }
-
-      return [
-        "width": MixerConfig(
-          channelsIn: 2,
-          channelsOut: 2,
-          mapping: [
-            MixerMapping(dest: 0, sources: makeSources(ch0: ll, ch1: lr)),
-            MixerMapping(dest: 1, sources: makeSources(ch0: lr, ch1: ll)),
-          ]
-        )
-      ]
-    case .msProc:
-      return [
-        "msproc": MixerConfig(
-          channelsIn: 2,
-          channelsOut: 2,
-          mapping: [
-            MixerMapping(
-              dest: 0,
-              sources: [MixerSource(channel: 0, gain: -6.02), MixerSource(channel: 1, gain: -6.02)]),
-            MixerMapping(
-              dest: 1,
-              sources: [
-                MixerSource(channel: 0, gain: -6.02),
-                MixerSource(channel: 1, gain: -6.02, inverted: true),
-              ]),
-          ]
-        )
-      ]
-    case .crossfeed:
-      guard crossfeedLevel != .off else { return [:] }
-      return [
-        "2to4": MixerConfig(
-          channelsIn: 2,
-          channelsOut: 4,
-          mapping: [
-            MixerMapping(dest: 0, sources: [MixerSource(channel: 0, gain: 0.0)]),
-            MixerMapping(dest: 1, sources: [MixerSource(channel: 0, gain: 0.0)]),
-            MixerMapping(dest: 2, sources: [MixerSource(channel: 1, gain: 0.0)]),
-            MixerMapping(dest: 3, sources: [MixerSource(channel: 1, gain: 0.0)]),
-          ]
-        ),
-        "4to2": MixerConfig(
-          channelsIn: 4,
-          channelsOut: 2,
-          mapping: [
-            MixerMapping(
-              dest: 0,
-              sources: [MixerSource(channel: 0, gain: 0.0), MixerSource(channel: 2, gain: 0.0)]),
-            MixerMapping(
-              dest: 1,
-              sources: [MixerSource(channel: 1, gain: 0.0), MixerSource(channel: 3, gain: 0.0)]),
-          ]
-        ),
-      ]
-    default: return [:]
+      let direct = (1.0 + widthAmount) / 2.0
+      let cross = (1.0 - widthAmount) / 2.0
+      toLeft = (direct, cross)
+      toRight = (cross, direct)
+    default:  // Mid/side: M = (L + R) / 2, S = (L - R) / 2.
+      toLeft = (0.5, 0.5)
+      toRight = (0.5, -0.5)
     }
+    let mapping = (0..<channels).map { dest -> MixerMapping in
+      let gains: (Double, Double)
+      if dest == pair.left {
+        gains = toLeft
+      } else if dest == pair.right {
+        gains = toRight
+      } else {
+        return MixerMapping(dest: dest, sources: [MixerSource(channel: dest, gain: 0.0)])
+      }
+      // A fully attenuated output keeps a silent mapping rather than none.
+      let sources = [
+        Self.source(pair.left, linear: gains.0), Self.source(pair.right, linear: gains.1),
+      ].compactMap { $0 }
+      return MixerMapping(dest: dest, sources: sources, mute: sources.isEmpty ? true : nil)
+    }
+    return MixerConfig(channelsIn: channels, channelsOut: channels, mapping: mapping)
   }
 
-  func buildPipelineSteps() -> [PipelineStep] {
-    guard isActive else { return [] }
-    switch type {
-    case .balance: return [PipelineStep(type: .mixer, name: "balance")]
-    case .width: return [PipelineStep(type: .mixer, name: "width")]
-    case .msProc: return [PipelineStep(type: .mixer, name: "msproc")]
-    case .phaseInvert:
-      switch phaseInvertMode {
-      case .off: return []
-      case .left: return [PipelineStep(type: .filter, channels: [0], names: ["invert"])]
-      case .right: return [PipelineStep(type: .filter, channels: [1], names: ["invert"])]
-      case .both: return [PipelineStep(type: .filter, channels: [0, 1], names: ["invert"])]
-      }
-    case .crossfeed:
-      guard crossfeedLevel != .off else { return [] }
-      return [
-        PipelineStep(type: .mixer, name: "2to4"),
-        PipelineStep(type: .filter, channels: [0, 3], names: ["cx_hi"]),
-        PipelineStep(type: .filter, channels: [1, 2], names: ["cx_lo", "cx_lo_gain"]),
-        PipelineStep(type: .mixer, name: "4to2"),
-      ]
-    case .eq: return []
-    case .loudness: return [PipelineStep(type: .filter, channels: [0, 1], names: ["loudness"])]
-    case .emphasis:
-      switch emphasisMode {
-      case .off: return []
-      case .deEmphasis:
-        return [PipelineStep(type: .filter, channels: [0, 1], names: ["deemphasis"])]
-      case .preEmphasis:
-        return [PipelineStep(type: .filter, channels: [0, 1], names: ["preemphasis"])]
-      }
-    case .dcProtection: return [PipelineStep(type: .filter, channels: [0, 1], names: ["dcp"])]
+  /// A pair of mixers that fan the stereo pair out to four working
+  /// channels (0...3, in `order`) with every other channel parked after
+  /// them, and then fold the four back into the pair.
+  private func splitMixers(
+    channels: Int, pair: (left: Int, right: Int), order: [Int],
+    left: [(Int, Double)], right: [(Int, Double)]
+  ) -> (split: MixerConfig, merge: MixerConfig) {
+    let others = (0..<channels).filter { $0 != pair.left && $0 != pair.right }
+    var splitMap = order.enumerated().map { dest, src in
+      MixerMapping(dest: dest, sources: [MixerSource(channel: src, gain: 0.0)])
     }
+    for (i, ch) in others.enumerated() {
+      splitMap.append(MixerMapping(dest: 4 + i, sources: [MixerSource(channel: ch, gain: 0.0)]))
+    }
+    var mergeMap = [MixerMapping]()
+    for dest in 0..<channels {
+      let gains: [(Int, Double)]
+      if dest == pair.left {
+        gains = left
+      } else if dest == pair.right {
+        gains = right
+      } else if let i = others.firstIndex(of: dest) {
+        gains = [(4 + i, 1.0)]
+      } else {
+        gains = []
+      }
+      let sources = gains.compactMap { Self.source($0.0, linear: $0.1) }
+      mergeMap.append(
+        MixerMapping(dest: dest, sources: sources, mute: sources.isEmpty ? true : nil))
+    }
+    let wide = channels + 2
+    return (
+      MixerConfig(channelsIn: channels, channelsOut: wide, mapping: splitMap),
+      MixerConfig(channelsIn: wide, channelsOut: channels, mapping: mergeMap)
+    )
   }
 
-  func buildEQFilters(presets: [EQPreset]) -> [String: FilterConfig] {
-    guard isActive, type == .eq else { return [:] }
-    var filters: [String: FilterConfig] = [:]
-    func addPresetFilters(_ preset: EQPreset, prefix: String) {
-      filters["\(prefix)_preamp"] = .gain(GainParameters(gain: preset.preampGain, inverted: false))
-      for (i, band) in preset.bands.enumerated() where band.isEnabled {
-        let biquadType = BiquadType(rawValue: band.type.rawValue) ?? .peaking
-        let gainVal = band.type.hasGain ? band.gain : nil
-        let qVal = band.type.hasQ ? band.q : nil
-        filters["\(prefix)_\(i + 1)"] = .biquad(
-          BiquadParameters(type: biquadType, freq: band.freq, gain: gainVal, q: qVal)
-        )
+  /// The user matrix, clipped to the channels that actually arrive.
+  private func matrixMixer(channels: Int) -> MixerConfig {
+    let mapping = (0..<mixerChannelsOut).map { dest -> MixerMapping in
+      guard let existing = mixerMappings.first(where: { $0.dest == dest }) else {
+        return MixerMapping(dest: dest, sources: [], mute: true)
       }
+      return MixerMapping(
+        dest: dest, sources: existing.sources.filter { $0.channel < channels },
+        mute: existing.mute)
     }
-    switch eqChannelMode {
-    case .same:
-      if let id = eqPresetID, let preset = presets.first(where: { $0.id == id }) {
-        addPresetFilters(preset, prefix: "eq")
-      }
-    case .separate:
-      if let id = eqLeftPresetID, let preset = presets.first(where: { $0.id == id }) {
-        addPresetFilters(preset, prefix: "eq_l")
-      }
-      if let id = eqRightPresetID, let preset = presets.first(where: { $0.id == id }) {
-        addPresetFilters(preset, prefix: "eq_r")
-      }
-    }
-    return filters
-  }
-
-  func buildEQPipelineSteps(presets: [EQPreset]) -> [PipelineStep] {
-    guard isActive, type == .eq else { return [] }
-    var steps: [PipelineStep] = []
-    switch eqChannelMode {
-    case .same:
-      if let id = eqPresetID, let preset = presets.first(where: { $0.id == id }) {
-        var names = ["eq_preamp"]
-        names.append(
-          contentsOf: preset.bands.enumerated().compactMap { i, b in
-            b.isEnabled ? "eq_\(i + 1)" : nil
-          })
-        steps.append(PipelineStep(type: .filter, channels: [0, 1], names: names))
-      }
-    case .separate:
-      if let id = eqLeftPresetID, let preset = presets.first(where: { $0.id == id }) {
-        var names = ["eq_l_preamp"]
-        names.append(
-          contentsOf: preset.bands.enumerated().compactMap { i, b in
-            b.isEnabled ? "eq_l_\(i + 1)" : nil
-          })
-        steps.append(PipelineStep(type: .filter, channels: [0], names: names))
-      }
-      if let id = eqRightPresetID, let preset = presets.first(where: { $0.id == id }) {
-        var names = ["eq_r_preamp"]
-        names.append(
-          contentsOf: preset.bands.enumerated().compactMap { i, b in
-            b.isEnabled ? "eq_r_\(i + 1)" : nil
-          })
-        steps.append(PipelineStep(type: .filter, channels: [1], names: names))
-      }
-    }
-    return steps
+    return MixerConfig(channelsIn: channels, channelsOut: mixerChannelsOut, mapping: mapping)
   }
 }

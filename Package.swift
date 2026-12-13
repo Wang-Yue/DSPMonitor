@@ -91,7 +91,7 @@ let package = Package(
     ),
     .testTarget(
       name: "DSPMonitorTests",
-      dependencies: ["DSPLib"],
+      dependencies: ["DSPLib", "DSPMonitor"],
       path: "Tests/DSPMonitorTests"
     ),
   ]

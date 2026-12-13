@@ -104,25 +104,10 @@ final class DSPEngineController {
       devicesConfig.silenceTimeout = Double(settings.silenceTimeout)
     }
 
-    var filters: [String: FilterConfig] = [:]
-    var mixers: [String: MixerConfig] = [:]
-    var pipelineSteps: [PipelineStep] = []
-
-    for stage in pipeline.stages {
-      let stageFilters = stage.buildFilters()
-      let stageMixers = stage.buildMixers()
-      let stageSteps = stage.buildPipelineSteps()
-      for (k, v) in stageFilters { filters[k] = v }
-      for (k, v) in stageMixers { mixers[k] = v }
-      pipelineSteps.append(contentsOf: stageSteps)
-      if stage.type == .eq && stage.isActive {
-        let eqFilters = stage.buildEQFilters(presets: pipeline.eqPresets)
-        let eqSteps = stage.buildEQPipelineSteps(presets: pipeline.eqPresets)
-        for (k, v) in eqFilters { filters[k] = v }
-        pipelineSteps.append(contentsOf: eqSteps)
-      }
-
-    }
+    let built = pipeline.build(channels: devices.playbackConfig.channels)
+    let filters = built.filters
+    let mixers = built.mixers
+    let pipelineSteps = built.steps
 
     var config = DSPConfiguration(devices: devicesConfig)
     if !filters.isEmpty { config.filters = filters }
@@ -162,11 +147,9 @@ final class DSPEngineController {
       await engine.setMute(settings.isMuted)
       await engine.setVolume(settings.volume)
 
-      if devices.playbackConfig.channels < 2 {
+      if devices.playbackConfig.channels < 1 {
         throw AudioBackendError.configParse(
-          message:
-            "The selected CoreAudio output must have at least 2 channels for the 2in-2out flow."
-        )
+          message: "The selected CoreAudio output has no channels.")
       }
 
       let config = buildConfig()
