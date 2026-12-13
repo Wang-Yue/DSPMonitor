@@ -47,6 +47,17 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 - **Emphasis Control**: Fix bright old CDs recorded with pre-emphasis by applying the correct de-emphasis filter.
 - **DC Protection**: Protect your speakers and headphones from harmful DC signals with a zero-latency high-pass filter at 7 Hz.
 
+### Build Your Own Chain
+- **Editable Pipeline**: Add, remove, rename and reorder stages from the sidebar. Stages of the same type can appear more than once.
+- **Multichannel**: Each stage picks the channels it acts on, and stereo stages pick their left/right pair. A matrix mixer stage can change the channel count; the end of the chain is fitted to the output device automatically.
+- **Split Width**: Widen or narrow only the high band above a crossover, keeping the bass centred.
+- **Live Editing**: Moving a slider updates the running chain without a restart, and filters keep their state, so there are no clicks or dropouts.
+
+### See What You Hear
+- **Meters and Scopes**: Peak/RMS level meters, a VU meter, a spectrum analyser, a spectroscope and a vector scope.
+- **Signal Chain Overview**: The dashboard shows the stages in order, with a collapsible per-channel routing view.
+- **Mini Player**: Minimizing the main window opens a compact floating player with volume, mute and levels.
+
 ## Audio System Design
 
 ### Signal path
@@ -151,7 +162,7 @@ The design enforces this as follows:
   recomputing its shelf coefficients in place so the filter state is kept and
   nothing clicks.
 - **Configuration changes.** The app builds a `DSPConfiguration` (devices,
-  filters, mixers, pipeline steps, in a CamillaDSP-style schema) and sends it
+  filters, mixers, pipeline steps) and sends it
   as JSON.
   - If the device settings are unchanged, the engine builds a new `Pipeline`
     off the IO thread and posts it to a single-slot `pending` mailbox. At the
@@ -159,6 +170,39 @@ The design enforces this as follows:
     a `retired` slot, which the control side frees later. The devices never
     restart.
   - If the device settings change, the session is torn down and reopened.
+- **Change classification.** `ConfigChange.between(old, new)` ranks the
+  difference as `none`, `filterParameters`, `mixerParameters`, `pipeline` or
+  `devices`. Only `devices` restarts the session; everything else becomes a
+  pipeline swap.
+- **State carry-over.** `FilterSlotRegistry` gives every filter instance a
+  stable ID derived from its name and position. At the moment of the swap,
+  the IO thread runs `Pipeline.adoptState`, a single merge pass over the
+  sorted slot lists, which copies the running state of every instance that
+  exists in both pipelines. A slider move therefore only changes
+  coefficients. Each UI stage derives its filter and
+  mixer names from a stable per-stage UUID prefix (for example
+  `eq_1a2b3c4d_3`), which keeps names fixed across edits, reorders and
+  renames.
+
+### Pipeline stages
+
+The app models the chain as an ordered list of `PipelineStage` values. Each
+stage builds its own filters, mixers and steps for the channel count it
+receives (`PipelineStage.build(channels:eqPresets:)`), and `PipelineStore`
+joins them. If the final channel count differs from the playback device, an
+`output_fit` mixer passes the matching channels through and silences the
+rest. Stereo stages that need cross-channel maths (balance, width, mid/side,
+crossfeed, split width) are built from mixers plus filters, and leave other
+channels untouched. Saved stages from older versions, which had a fixed
+chain, are migrated to the editable list on load.
+
+### Telemetry
+
+After each chunk, the IO thread stores per-channel RMS and peak levels
+(before and after the pipeline) in atomics, and writes the samples into an
+overwriting `HistoryRing`. Neither side waits or retries. The control side
+snapshots the ring and computes the spectrum (a Hann-windowed FFT), the
+scopes and the VU ballistics, away from the audio threads.
 
 ### Session lifecycle and monitoring
 
