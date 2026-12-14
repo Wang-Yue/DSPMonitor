@@ -3,13 +3,14 @@
 // Log level and log delivery are configured directly on `Logger`.
 
 import DSPConfig
+import DSPCoreAudio
 import DSPEngine
 import Foundation
 
 // MARK: - The actor
 
 public actor DSPEngine {
-  private let engine = SwiftDSPEngine()
+  private let engine = SwiftDSPEngine(backend: CoreAudioBackend())
 
   public init() {}
 

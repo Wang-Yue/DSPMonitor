@@ -11,8 +11,8 @@ import DSPPipeline
 final class EngineSession {
   private(set) var config: DSPConfiguration
   let render: RenderEngine
-  let capture: CaptureStream
-  let playback: PlaybackStream
+  let capture: any AudioCaptureStream
+  let playback: any AudioPlaybackStream
   private let processingParams: ProcessingParameters
   /// Filter identities for every pipeline built in this session, so a
   /// rebuilt pipeline can take over the running one's filter state.
@@ -21,6 +21,7 @@ final class EngineSession {
   /// Open both devices and start audio. Playback starts first so the
   /// capture side never feeds a stopped consumer.
   init(
+    backend: any AudioBackend,
     config: DSPConfiguration,
     processingParams: ProcessingParameters,
     onDeviceEvent: (@Sendable () -> Void)? = nil
@@ -31,17 +32,17 @@ final class EngineSession {
       config: config, processingParams: processingParams,
       explicitChunkSize: devices.chunksize, registry: &registry)
 
-    let playback = try PlaybackStream(
+    let playback = try backend.makePlaybackStream(
       deviceName: devices.playback.device, channels: devices.playback.channels,
       sampleRate: devices.samplerate, chunkSize: devices.chunksize,
       onDeviceEvent: onDeviceEvent)
     let render = RenderEngine(
-      pipeline: pipeline, ring: playback.ring, playback: playback.state,
+      pipeline: pipeline, ring: playback.ring, playback: playback.playbackState,
       silence: SilenceDetector(
         thresholdDb: devices.silenceThreshold ?? 0,
         timeoutSeconds: devices.silenceTimeout ?? 0,
         samplerate: devices.samplerate, chunksize: devices.chunksize))
-    let capture = try CaptureStream(
+    let capture = try backend.makeCaptureStream(
       deviceName: devices.capture.device, channels: devices.capture.channels,
       sampleRate: devices.samplerate, chunkSize: devices.chunksize,
       onDeviceEvent: onDeviceEvent,

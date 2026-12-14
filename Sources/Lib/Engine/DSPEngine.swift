@@ -15,6 +15,7 @@ import Foundation
 
 public actor SwiftDSPEngine {
   private let logger = Logger(label: "dsp.engine")
+  private let backend: any AudioBackend
   /// Shared by every session, so volume and mute survive restarts.
   private let processingParams = ProcessingParameters()
   private static let monitorInterval: Duration = .milliseconds(500)
@@ -39,7 +40,9 @@ public actor SwiftDSPEngine {
   private var skippedCycles = 0
   private var lastCounterLog = ContinuousClock.now
 
-  public init() {}
+  public init(backend: any AudioBackend) {
+    self.backend = backend
+  }
 
   // MARK: Configuration
 
@@ -77,6 +80,7 @@ public actor SwiftDSPEngine {
     end(.none)
     do {
       session = try EngineSession(
+        backend: backend,
         config: parsed,
         processingParams: processingParams,
         onDeviceEvent: { [weak self] in
@@ -128,16 +132,16 @@ public actor SwiftDSPEngine {
   }
 
   public func getAvailableDevices(backend: String, input: Bool) -> [AudioDevice] {
-    guard backend.lowercased() == "coreaudio" else { return [] }
+    guard backend.lowercased() == self.backend.name.lowercased() else { return [] }
     // Capture taps an output device, so both lists are output devices.
-    return AudioDevices.outputDeviceNames().map(AudioDevice.init(name:))
+    return self.backend.outputDeviceNames().map(AudioDevice.init(name:))
   }
 
   public func getDeviceCapabilities(backend: String, device: String, isCapture: Bool)
     -> AudioDeviceDescriptor?
   {
-    guard backend.lowercased() == "coreaudio" else { return nil }
-    return CoreAudioCapabilities.describe(deviceName: device, isCapture: isCapture)
+    guard backend.lowercased() == self.backend.name.lowercased() else { return nil }
+    return self.backend.describeDevice(name: device, isCapture: isCapture)
   }
 
   // MARK: Telemetry
@@ -256,7 +260,7 @@ public actor SwiftDSPEngine {
 
   /// Log non-zero glitch counters at most once a second.
   private func logCounters(_ session: EngineSession) {
-    underruns += session.playback.state.takeUnderruns()
+    underruns += session.playback.playbackState.takeUnderruns()
     droppedFrames += session.render.takeDroppedFrames()
     skippedCycles += session.render.takeSkippedCycles()
     let now = ContinuousClock.now

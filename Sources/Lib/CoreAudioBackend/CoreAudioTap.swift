@@ -3,6 +3,7 @@
 // [target device inputs..., tap channels...].
 
 import CoreAudio
+import DSPBackend
 import Foundation
 
 final class CoreAudioTap {

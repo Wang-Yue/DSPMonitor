@@ -52,8 +52,14 @@ let package = Package(
     ),
     .target(
       name: "DSPBackend",
-      dependencies: ["DSPConfig", "DSPAudio", "DSPLogging"],
+      dependencies: ["DSPConfig", "DSPAudio"],
       path: "Sources/Lib/Backend",
+      swiftSettings: libSettings
+    ),
+    .target(
+      name: "DSPCoreAudio",
+      dependencies: ["DSPBackend", "DSPConfig", "DSPAudio", "DSPLogging"],
+      path: "Sources/Lib/CoreAudioBackend",
       swiftSettings: libSettings,
       linkerSettings: [
         .linkedFramework("AudioToolbox"),
@@ -73,7 +79,7 @@ let package = Package(
     .target(
       name: "DSPLib",
       dependencies: [
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFilters",
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFilters",
         "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
       path: "Sources/DSPLib",
@@ -83,7 +89,7 @@ let package = Package(
       name: "DSPMonitor",
       dependencies: [
         "DSPLib",
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine", "DSPFilters",
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFilters",
         "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
       path: "Sources/DSPMonitor",

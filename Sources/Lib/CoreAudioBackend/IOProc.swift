@@ -8,6 +8,7 @@
 // the backend that touches the buffer pointers.
 
 import CoreAudio
+import DSPBackend
 
 /// Frames in a buffer list, from its first non-empty buffer.
 private func frameCount(_ list: UnsafeMutableAudioBufferListPointer) -> Int {
@@ -20,46 +21,40 @@ private func frameCount(_ list: UnsafeMutableAudioBufferListPointer) -> Int {
   return 0
 }
 
-/// The input of one IO cycle: a device's input streams in order. Each
-/// buffer is interleaved Float32 (the HAL's IOProc format) and the buffers'
-/// channels are numbered consecutively across the list.
-@safe
-public struct InputBuffers: ~Copyable {
-  private let list: UnsafeMutableAudioBufferListPointer
-  /// Device channel exposed as channel 0 of this view.
-  private let channelOffset: Int
-  /// Frames in this cycle.
-  public let frames: Int
-
-  fileprivate init(_ list: UnsafePointer<AudioBufferList>, channelOffset: Int) {
-    let list = unsafe UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
-    self.list = list
-    self.channelOffset = channelOffset
-    self.frames = frameCount(list)
-  }
-
-  /// Call `body` with the samples of `channel` as `(interleaved, stride,
-  /// lane)`: frame `i` is `interleaved[i * stride + lane]`. Returns `false`
-  /// (without calling `body`) if the channel does not exist.
-  @discardableResult
-  public func withChannel(
-    _ channel: Int, _ body: (_ interleaved: Span<Float>, _ stride: Int, _ lane: Int) -> Void
-  ) -> Bool {
-    var first = -channelOffset
-    for unsafe buffer in list {
-      let count = Int(unsafe buffer.mNumberChannels)
-      if channel >= first, channel < first + count {
-        guard let data = unsafe buffer.mData else { return false }
-        let samples = unsafe UnsafeBufferPointer(
-          start: data.assumingMemoryBound(to: Float.self),
-          count: Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
-        body(unsafe samples.span, count, channel - first)
-        return true
-      }
-      first += count
+/// Read `channel` from a CoreAudio `AudioBufferList` passed via `context`.
+/// Static function so `InputBuffers` holds no capturing closure (zero allocation).
+private func readCoreAudioChannel(
+  context: UnsafeRawPointer,
+  channelOffset: Int,
+  channel: Int,
+  body: (_ interleaved: Span<Float>, _ stride: Int, _ lane: Int) -> Void
+) -> Bool {
+  let rawList = unsafe context.assumingMemoryBound(to: AudioBufferList.self)
+  let list = unsafe UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: rawList))
+  var first = -channelOffset
+  for unsafe buffer in list {
+    let count = Int(unsafe buffer.mNumberChannels)
+    if channel >= first, channel < first + count {
+      guard let data = unsafe buffer.mData else { return false }
+      let samples = unsafe UnsafeBufferPointer(
+        start: data.assumingMemoryBound(to: Float.self),
+        count: Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+      body(unsafe samples.span, count, channel - first)
+      return true
     }
-    return false
+    first += count
   }
+  return false
+}
+
+private func makeInputBuffers(_ list: UnsafePointer<AudioBufferList>, channelOffset: Int) -> InputBuffers {
+  let mutableList = unsafe UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+  let frames = frameCount(mutableList)
+  return unsafe InputBuffers(
+    frames: frames,
+    context: UnsafeRawPointer(list),
+    channelOffset: channelOffset,
+    reader: readCoreAudioChannel)
 }
 
 /// The output of one IO cycle. Every buffer is interleaved Float32.
@@ -114,7 +109,7 @@ final class IOProc {
     input: @escaping @Sendable (borrowing InputBuffers) -> Void
   ) throws(BackendError) {
     try unsafe self.init(device: device) { _, inputList, _, _, _ in
-      unsafe input(InputBuffers(inputList, channelOffset: channelOffset))
+      unsafe input(makeInputBuffers(inputList, channelOffset: channelOffset))
     }
   }
 

@@ -7,6 +7,7 @@
 
 import CoreAudio
 import DSPAudio
+import DSPBackend
 import DSPLogging
 import Synchronization
 
@@ -37,9 +38,10 @@ private func configure(
 // MARK: - Capture
 
 /// Captures what an output device is playing, through a process tap.
-public final class CaptureStream {
+public final class CaptureStream: AudioCaptureStream {
   /// Watches the tapped output device.
-  public let watcher: DeviceWatcher
+  public let deviceWatcher: DeviceWatcher
+  public var watcher: any AudioDeviceWatcher { deviceWatcher }
   // Declared before `tap` so it is torn down first.
   private let ioProc: IOProc
   private let tap: CoreAudioTap
@@ -70,7 +72,7 @@ public final class CaptureStream {
     let offset = tap.channelOffset
     self.ioProc = try IOProc(device: aggregate, channelOffset: offset, input: onInput)
     self.tap = tap
-    self.watcher = DeviceWatcher(
+    self.deviceWatcher = DeviceWatcher(
       device: target, expectedRate: Double(sampleRate), onEvent: onDeviceEvent)
   }
 
@@ -81,14 +83,14 @@ public final class CaptureStream {
   /// Stop capturing; `onInput` is not called again once this returns.
   public func stop() {
     ioProc.stop()
-    watcher.dispose()
+    deviceWatcher.dispose()
   }
 }
 
 // MARK: - Playback
 
 /// Flags shared between the engine and the playback IO thread.
-public final class PlaybackState: Sendable {
+public final class PlaybackState: AudioPlaybackState {
   private let paused = Atomic<Bool>(false)
   private let primed = Atomic<Bool>(false)
   private let underruns = Atomic<Int>(0)
@@ -135,11 +137,13 @@ public final class PlaybackState: Sendable {
 }
 
 /// Plays the contents of a `SampleRing` on an output device.
-public final class PlaybackStream {
-  public let watcher: DeviceWatcher
+public final class PlaybackStream: AudioPlaybackStream {
+  public let deviceWatcher: DeviceWatcher
+  public var watcher: any AudioDeviceWatcher { deviceWatcher }
   /// The FIFO the engine fills with processed audio.
   public let ring: SampleRing
   public let state = PlaybackState()
+  public var playbackState: any AudioPlaybackState { state }
   private let ioProc: IOProc
 
   public init(
@@ -159,7 +163,7 @@ public final class PlaybackStream {
     self.ioProc = try IOProc(device: device) { output in
       state.render(output, from: ring)
     }
-    self.watcher = DeviceWatcher(
+    self.deviceWatcher = DeviceWatcher(
       device: device, expectedRate: Double(sampleRate), onEvent: onDeviceEvent)
   }
 
@@ -169,6 +173,6 @@ public final class PlaybackStream {
 
   public func stop() {
     ioProc.stop()
-    watcher.dispose()
+    deviceWatcher.dispose()
   }
 }

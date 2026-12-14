@@ -57,7 +57,7 @@ final class RenderEngine: Sendable {
 
   private let ring: SampleRing
   let telemetry: Telemetry
-  private let playback: PlaybackState
+  private let playback: any AudioPlaybackState
   private let chunkSize: Int
   private let channels: Int
 
@@ -67,7 +67,7 @@ final class RenderEngine: Sendable {
   private let paused = Atomic<Bool>(false)
 
   init(
-    pipeline: Pipeline, ring: SampleRing, playback: PlaybackState,
+    pipeline: Pipeline, ring: SampleRing, playback: any AudioPlaybackState,
     silence: SilenceDetector
   ) {
     let chunkSize = pipeline.framesPerChunk

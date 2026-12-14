@@ -4,6 +4,7 @@
 
 import CoreAudio
 import Dispatch
+import DSPBackend
 import Synchronization
 
 /// Watches one device's nominal sample rate and "is alive" state.
@@ -12,7 +13,7 @@ import Synchronization
 /// store into atomics, and invoke `onEvent` when a rate change or disconnect
 /// occurs.
 @safe
-public final class DeviceWatcher {
+public final class DeviceWatcher: AudioDeviceWatcher {
   /// What the listeners have observed. Shared with the listener blocks.
   private final class Observed: Sendable {
     /// Latest observed rate as a bit pattern; `0` = no change seen.
@@ -82,7 +83,7 @@ public final class DeviceWatcher {
 /// plugged in, removed, or an aggregate is created). The handler runs on a
 /// private serial queue; hop to your own isolation from there.
 @safe
-public final class DeviceListWatcher: Sendable {
+public final class DeviceListWatcher: AudioDeviceListWatcher {
   private static let queue = DispatchQueue(label: "dsp.device-list-watcher")
   private let listener: PropertyListener?
 

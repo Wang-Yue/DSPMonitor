@@ -2,6 +2,7 @@
 
 import DSPBackend
 import DSPConfig
+import DSPCoreAudio
 import DSPLib
 import DSPLogging
 import Foundation
