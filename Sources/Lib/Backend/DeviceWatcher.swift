@@ -8,8 +8,9 @@ import Synchronization
 
 /// Watches one device's nominal sample rate and "is alive" state.
 ///
-/// The listener blocks run on a private serial queue (never the IO thread)
-/// and only store into atomics, which the engine polls.
+/// The listener blocks run on a private serial queue (never the IO thread),
+/// store into atomics, and invoke `onEvent` when a rate change or disconnect
+/// occurs.
 @safe
 public final class DeviceWatcher {
   /// What the listeners have observed. Shared with the listener blocks.
@@ -26,7 +27,11 @@ public final class DeviceWatcher {
   private let observed = Observed()
   private var listeners: [PropertyListener] = []
 
-  init(device: AudioDeviceID, expectedRate: Double) {
+  init(
+    device: AudioDeviceID,
+    expectedRate: Double,
+    onEvent: (@Sendable () -> Void)? = nil
+  ) {
     self.device = device
     self.expectedRate = expectedRate
     let observed = self.observed
@@ -36,11 +41,18 @@ public final class DeviceWatcher {
       add(rateAddress) {
         if let rate = CoreAudioDevice.nominalSampleRate(device), rate > 0 {
           observed.rateBits.store(rate.bitPattern, ordering: .releasing)
+          if abs(rate - expectedRate) >= 0.5 {
+            onEvent?()
+          }
         }
       }
     }
     add(CoreAudioDevice.address(kAudioDevicePropertyDeviceIsAlive)) {
-      observed.alive.store(CoreAudioDevice.isAlive(device), ordering: .releasing)
+      let alive = CoreAudioDevice.isAlive(device)
+      observed.alive.store(alive, ordering: .releasing)
+      if !alive {
+        onEvent?()
+      }
     }
   }
 

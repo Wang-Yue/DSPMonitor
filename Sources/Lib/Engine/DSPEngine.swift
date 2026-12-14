@@ -1,9 +1,10 @@
 // The control side of the engine.
 //
 // All lifecycle decisions happen here, on the actor: starting and stopping
-// sessions, hot-reloading pipelines, and a ~100 ms monitor that turns the
-// atomics published by the IO threads (device watchers, render heartbeat,
-// faults, counters) into state changes and log lines.
+// sessions, hot-reloading pipelines, reacting to push-based device watcher
+// events, and a ~500 ms housekeeping timer that turns the atomics published by
+// the IO threads (render heartbeat, faults, counters) into state changes and
+// log lines.
 
 import DSPAudio
 import DSPBackend
@@ -16,9 +17,12 @@ public actor SwiftDSPEngine {
   private let logger = Logger(label: "dsp.engine")
   /// Shared by every session, so volume and mute survive restarts.
   private let processingParams = ProcessingParameters()
+  private static let monitorInterval: Duration = .milliseconds(500)
+  private static let monitorLeeway: Duration = .milliseconds(50)
+
   private var session: EngineSession?
   private var lastStopReason: ProcessingStopReason?
-  private var monitor: Task<Void, Never>?
+  private var monitorTask: Task<Void, Never>?
   /// One per side, so each keeps its FFT setup and binning plan.
   private let captureAnalyzer = SpectrumAnalyzer()
   private let playbackAnalyzer = SpectrumAnalyzer()
@@ -72,7 +76,12 @@ public actor SwiftDSPEngine {
 
     end(.none)
     do {
-      session = try EngineSession(config: parsed, processingParams: processingParams)
+      session = try EngineSession(
+        config: parsed,
+        processingParams: processingParams,
+        onDeviceEvent: { [weak self] in
+          Task { await self?.poll() }
+        })
     } catch {
       throw AudioBackendError.commandSend(message: "\(error)")
     }
@@ -172,8 +181,8 @@ public actor SwiftDSPEngine {
 
   /// Tear down the running session (if any) and remember why.
   private func end(_ reason: ProcessingStopReason) {
-    monitor?.cancel()
-    monitor = nil
+    monitorTask?.cancel()
+    monitorTask = nil
     guard let session else { return }
     logger.info("Stopping engine: \(reason)")
     session.stop()
@@ -185,11 +194,16 @@ public actor SwiftDSPEngine {
   }
 
   private func startMonitor() {
-    monitor?.cancel()
-    monitor = Task { [weak self] in
+    monitorTask?.cancel()
+    monitorTask = Task.detached(priority: .utility) { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(100))
-        guard let self, !Task.isCancelled else { return }
+        do {
+          try await Task.sleep(
+            for: Self.monitorInterval, tolerance: Self.monitorLeeway, clock: .continuous)
+        } catch {
+          return
+        }
+        guard let self else { return }
         await self.poll()
       }
     }
@@ -234,7 +248,7 @@ public actor SwiftDSPEngine {
         stalled = false
         logger.info("Capture recovered from stall")
       }
-    } else if !stalled, now - lastProgress > Self.stallTimeout {
+    } else if !stalled, now - lastProgress >= Self.stallTimeout {
       stalled = true
       logger.warning("Capture device stalled — no data for \(Self.stallTimeout)")
     }

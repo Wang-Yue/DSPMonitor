@@ -48,6 +48,7 @@ public final class CaptureStream {
   ///   channels, numbered from 0.
   public init(
     deviceName: String?, channels: Int, sampleRate: Int, chunkSize: Int,
+    onDeviceEvent: (@Sendable () -> Void)? = nil,
     onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
   ) throws(BackendError) {
     guard let target = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
@@ -69,7 +70,8 @@ public final class CaptureStream {
     let offset = tap.channelOffset
     self.ioProc = try IOProc(device: aggregate, channelOffset: offset, input: onInput)
     self.tap = tap
-    self.watcher = DeviceWatcher(device: target, expectedRate: Double(sampleRate))
+    self.watcher = DeviceWatcher(
+      device: target, expectedRate: Double(sampleRate), onEvent: onDeviceEvent)
   }
 
   deinit { stop() }
@@ -140,7 +142,10 @@ public final class PlaybackStream {
   public let state = PlaybackState()
   private let ioProc: IOProc
 
-  public init(deviceName: String?, channels: Int, sampleRate: Int, chunkSize: Int)
+  public init(
+    deviceName: String?, channels: Int, sampleRate: Int, chunkSize: Int,
+    onDeviceEvent: (@Sendable () -> Void)? = nil
+  )
     throws(BackendError)
   {
     guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
@@ -154,7 +159,8 @@ public final class PlaybackStream {
     self.ioProc = try IOProc(device: device) { output in
       state.render(output, from: ring)
     }
-    self.watcher = DeviceWatcher(device: device, expectedRate: Double(sampleRate))
+    self.watcher = DeviceWatcher(
+      device: device, expectedRate: Double(sampleRate), onEvent: onDeviceEvent)
   }
 
   deinit { stop() }

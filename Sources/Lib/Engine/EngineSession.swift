@@ -20,7 +20,11 @@ final class EngineSession {
 
   /// Open both devices and start audio. Playback starts first so the
   /// capture side never feeds a stopped consumer.
-  init(config: DSPConfiguration, processingParams: ProcessingParameters) throws {
+  init(
+    config: DSPConfiguration,
+    processingParams: ProcessingParameters,
+    onDeviceEvent: (@Sendable () -> Void)? = nil
+  ) throws {
     let devices = config.devices
     var registry = FilterSlotRegistry()
     let pipeline = try Pipeline(
@@ -29,7 +33,8 @@ final class EngineSession {
 
     let playback = try PlaybackStream(
       deviceName: devices.playback.device, channels: devices.playback.channels,
-      sampleRate: devices.samplerate, chunkSize: devices.chunksize)
+      sampleRate: devices.samplerate, chunkSize: devices.chunksize,
+      onDeviceEvent: onDeviceEvent)
     let render = RenderEngine(
       pipeline: pipeline, ring: playback.ring, playback: playback.state,
       silence: SilenceDetector(
@@ -39,6 +44,7 @@ final class EngineSession {
     let capture = try CaptureStream(
       deviceName: devices.capture.device, channels: devices.capture.channels,
       sampleRate: devices.samplerate, chunkSize: devices.chunksize,
+      onDeviceEvent: onDeviceEvent,
       onInput: { input in render.render(input) })
 
     self.config = config
