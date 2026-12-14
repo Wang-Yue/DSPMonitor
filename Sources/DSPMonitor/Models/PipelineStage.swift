@@ -24,6 +24,9 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
   case dcProtection = "DC Protection"
   case gain = "Gain"
   case volume = "Volume"
+  case delay = "Delay"
+  case biquadCombo = "Biquad Combo"
+  case graphicEQ = "Graphic EQ"
   case mixer = "Matrix Mixer"
 
   var id: String { rawValue }
@@ -43,13 +46,18 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
     case .dcProtection: return "dcp"
     case .gain: return "gain"
     case .volume: return "volume"
+    case .delay: return "delay"
+    case .biquadCombo: return "combo"
+    case .graphicEQ: return "geq"
     case .mixer: return "mixer"
     }
   }
 
   var category: StageCategory {
     switch self {
-    case .eq, .loudness, .emphasis, .dcProtection, .gain, .volume, .phaseInvert: return .filters
+    case .eq, .graphicEQ, .biquadCombo, .loudness, .emphasis, .dcProtection, .gain, .volume,
+      .delay, .phaseInvert:
+      return .filters
     case .mixer: return .mixer
     case .balance, .width, .msProc, .crossfeed, .splitWidth: return .stereo
     }
@@ -72,6 +80,9 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
     case .dcProtection: return "bolt.shield"
     case .gain: return "plus.minus"
     case .volume: return "speaker.wave.2"
+    case .delay: return "clock"
+    case .biquadCombo: return "arrow.up.and.down.and.arrow.left.and.right"
+    case .graphicEQ: return "slider.vertical.3"
     case .mixer: return "grid"
     }
   }
@@ -109,6 +120,39 @@ enum EmphasisMode: String, CaseIterable, Identifiable, Codable {
     case .preEmphasis: "Highshelf at 5200 Hz, +9.5 dB, Q 0.5 (boost highs)"
     }
   }
+}
+
+extension BiquadComboType {
+  /// The combo types the Biquad Combo stage offers. The graphic equalizer
+  /// has a stage of its own.
+  static let stageChoices: [BiquadComboType] = [
+    .butterworthLowpass, .butterworthHighpass, .linkwitzRileyLowpass, .linkwitzRileyHighpass,
+    .tilt, .fivePointPeq,
+  ]
+
+  var displayName: String {
+    switch self {
+    case .butterworthLowpass: "Butterworth Lowpass"
+    case .butterworthHighpass: "Butterworth Highpass"
+    case .linkwitzRileyLowpass: "Linkwitz-Riley Lowpass"
+    case .linkwitzRileyHighpass: "Linkwitz-Riley Highpass"
+    case .tilt: "Tilt"
+    case .fivePointPeq: "Five-Point PEQ"
+    case .nPointPeq: "N-Point PEQ"
+    case .graphicEqualizer: "Graphic Equalizer"
+    }
+  }
+
+  var isCrossover: Bool {
+    switch self {
+    case .butterworthLowpass, .butterworthHighpass, .linkwitzRileyLowpass,
+      .linkwitzRileyHighpass:
+      true
+    default: false
+    }
+  }
+
+  var isLinkwitzRiley: Bool { self == .linkwitzRileyLowpass || self == .linkwitzRileyHighpass }
 }
 
 @Observable
@@ -151,6 +195,25 @@ final class PipelineStage: Identifiable, Hashable {
   var volumeFader: Fader = .aux1
   var volumeRampTime: Double = VolumeParameters.defaultRampTime
   var volumeLimit: Double = 10.0
+
+  var delayValue: Double = 0.0
+  var delayUnit: DelayUnit = .ms
+  var delaySubsample: Bool = false
+
+  var comboType: BiquadComboType = .butterworthLowpass
+  var comboFreq: Double = 1000.0
+  var comboOrder: Int = 2
+  /// Tilt gain.
+  var comboGain: Double = 0.0
+  /// Five-point PEQ bands: low shelf, three peaks, high shelf.
+  var peqBands: [PeqBand] = PipelineStage.defaultPeqBands
+
+  var graphicEQFreqMin: Double = BiquadComboParameters.defaultFreqMin
+  var graphicEQFreqMax: Double = BiquadComboParameters.defaultFreqMax
+  var graphicEQBandCount: Int = 31 {
+    didSet { graphicEQGains = Self.resized(graphicEQGains, to: graphicEQBandCount) }
+  }
+  var graphicEQGains: [Double] = Array(repeating: 0.0, count: 31)
 
   /// Matrix mixer output width. The input width is whatever reaches the stage.
   var mixerChannelsOut: Int = 2
@@ -198,6 +261,16 @@ final class PipelineStage: Identifiable, Hashable {
     }
   }
 
+  /// One-line summary of a Biquad Combo stage.
+  var comboDescription: String {
+    switch comboType {
+    case _ where comboType.isCrossover:
+      return "\(comboType.displayName) \(Int(comboFreq)) Hz, order \(comboOrder)"
+    case .tilt: return "Tilt (\(comboGain.fixed(1, sign: true)) dB)"
+    default: return comboType.displayName
+    }
+  }
+
   /// The stereo pair to process given `channels` incoming channels, or
   /// nil when the pair does not fit.
   func stereoPair(channels count: Int) -> (left: Int, right: Int)? {
@@ -210,6 +283,34 @@ final class PipelineStage: Identifiable, Hashable {
   /// The processed channel set restricted to `channels` incoming channels.
   func targetChannels(channels count: Int) -> [Int] {
     channels.filter { $0 < count }.sorted()
+  }
+
+  static let defaultPeqBands = [
+    PeqBand(freq: 80, q: 0.707, gain: 0), PeqBand(freq: 200, q: 0.707, gain: 0),
+    PeqBand(freq: 1000, q: 0.707, gain: 0), PeqBand(freq: 4000, q: 0.707, gain: 0),
+    PeqBand(freq: 12000, q: 0.707, gain: 0),
+  ]
+
+  /// `gains` padded with 0 dB bands or truncated to `count`.
+  static func resized(_ gains: [Double], to count: Int) -> [Double] {
+    let count = max(0, count)
+    return Array(gains.prefix(count)) + Array(repeating: 0.0, count: max(0, count - gains.count))
+  }
+
+  /// Centre frequency of graphic equalizer band `index`, as the engine
+  /// places it.
+  func graphicEQBandFrequency(_ index: Int) -> Double {
+    BiquadComboParameters.graphicEqBandCenter(
+      index: index, count: graphicEQBandCount, freqMin: graphicEQFreqMin,
+      freqMax: graphicEQFreqMax)
+  }
+
+  subscript(graphicEQGain index: Int) -> Double {
+    get { graphicEQGains.indices.contains(index) ? graphicEQGains[index] : 0.0 }
+    set {
+      guard graphicEQGains.indices.contains(index) else { return }
+      graphicEQGains[index] = newValue
+    }
   }
 
   static func passthroughMapping(channels: Int) -> [MixerMapping] {

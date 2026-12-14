@@ -387,6 +387,19 @@ public struct BiquadComboParameters: Codable, Equatable, Sendable {
   public static let defaultFreqMin = 20.0
   public static let defaultFreqMax = 20000.0
 
+  /// Width in octaves of each of `count` graphic equalizer bands.
+  public static func graphicEqBandwidth(count: Int, freqMin: Double, freqMax: Double) -> Double {
+    (log2(freqMax) - log2(freqMin)) / Double(max(1, count))
+  }
+
+  /// Centre frequency of graphic equalizer band `index` of `count`.
+  public static func graphicEqBandCenter(
+    index: Int, count: Int, freqMin: Double, freqMax: Double
+  ) -> Double {
+    let octaves = graphicEqBandwidth(count: count, freqMin: freqMin, freqMax: freqMax)
+    return pow(2.0, log2(freqMin) + (Double(index) + 0.5) * octaves)
+  }
+
   public init(
     type: BiquadComboType,
     freq: Double? = nil,

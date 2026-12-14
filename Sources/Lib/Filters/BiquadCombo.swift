@@ -93,12 +93,13 @@ extension BiquadComboParameters {
     case .graphicEqualizer:
       let gains = gains ?? []
       guard !gains.isEmpty else { return [] }
-      let logMin = log2(freqMin ?? Self.defaultFreqMin)
-      let logMax = log2(freqMax ?? Self.defaultFreqMax)
-      let octaves = (logMax - logMin) / Double(gains.count)
+      let low = freqMin ?? Self.defaultFreqMin
+      let high = freqMax ?? Self.defaultFreqMax
+      let octaves = Self.graphicEqBandwidth(count: gains.count, freqMin: low, freqMax: high)
       return gains.enumerated().compactMap { k, gain in
         guard abs(gain) > 0.001 else { return nil }
-        let freq = pow(2.0, logMin + (Double(k) + 0.5) * octaves)
+        let freq = Self.graphicEqBandCenter(
+          index: k, count: gains.count, freqMin: low, freqMax: high)
         return ComboSection(
           position: k,
           parameters: BiquadParameters(

@@ -50,6 +50,17 @@ extension PipelineStage {
     var volumeFader: Int?
     var volumeRampTime: Double?
     var volumeLimit: Double?
+    var delayValue: Double?
+    var delayUnit: String?
+    var delaySubsample: Bool?
+    var comboType: String?
+    var comboFreq: Double?
+    var comboOrder: Int?
+    var comboGain: Double?
+    var peqBands: [PeqBand]?
+    var graphicEQFreqMin: Double?
+    var graphicEQFreqMax: Double?
+    var graphicEQGains: [Double]?
     var mixerChannelsOut: Int?
     var mixerMappings: [MixerMapping]?
 
@@ -74,6 +85,11 @@ extension PipelineStage {
       gainValue: gainValue, gainInverted: gainInverted, gainMuted: gainMuted,
       volumeFader: volumeFader.rawValue, volumeRampTime: volumeRampTime,
       volumeLimit: volumeLimit,
+      delayValue: delayValue, delayUnit: delayUnit.rawValue, delaySubsample: delaySubsample,
+      comboType: comboType.rawValue, comboFreq: comboFreq, comboOrder: comboOrder,
+      comboGain: comboGain, peqBands: peqBands,
+      graphicEQFreqMin: graphicEQFreqMin, graphicEQFreqMax: graphicEQFreqMax,
+      graphicEQGains: graphicEQGains,
       mixerChannelsOut: mixerChannelsOut, mixerMappings: mixerMappings)
   }
 
@@ -111,6 +127,20 @@ extension PipelineStage {
     if let v = s.volumeFader.flatMap(Fader.init(rawValue:)), v != .main { volumeFader = v }
     if let v = s.volumeRampTime { volumeRampTime = v }
     if let v = s.volumeLimit { volumeLimit = v }
+    if let v = s.delayValue { delayValue = v }
+    if let v = s.delayUnit.flatMap(DelayUnit.init(rawValue:)) { delayUnit = v }
+    if let v = s.delaySubsample { delaySubsample = v }
+    if let v = s.comboType.flatMap(BiquadComboType.init(rawValue:)) { comboType = v }
+    if let v = s.comboFreq { comboFreq = v }
+    if let v = s.comboOrder { comboOrder = v }
+    if let v = s.comboGain { comboGain = v }
+    if let v = s.peqBands, v.count == Self.defaultPeqBands.count { peqBands = v }
+    if let v = s.graphicEQFreqMin { graphicEQFreqMin = v }
+    if let v = s.graphicEQFreqMax { graphicEQFreqMax = v }
+    if let v = s.graphicEQGains, !v.isEmpty {
+      graphicEQBandCount = v.count
+      graphicEQGains = v
+    }
     if let v = s.mixerChannelsOut { mixerChannelsOut = max(1, v) }
     if let v = s.mixerMappings { mixerMappings = v }
   }

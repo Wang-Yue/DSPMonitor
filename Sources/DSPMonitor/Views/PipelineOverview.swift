@@ -641,6 +641,9 @@ extension PipelineStage {
     case "emphasis": return "\(emphasisMode.rawValue) Highshelf"
     case "dcp": return "DC Protection Highpass (7 Hz)"
     case "gain": return "Gain (\(gainValue.fixed(1, sign: true)) dB)"
+    case "delay": return "Delay (\(delayValue.fixed(2)) \(delayUnit.rawValue))"
+    case "combo": return comboDescription
+    case "geq": return "Graphic EQ (\(graphicEQBandCount) bands)"
     default:
       if let band = Int(part) { return "Biquad Band #\(band)" }
       return part.capitalized

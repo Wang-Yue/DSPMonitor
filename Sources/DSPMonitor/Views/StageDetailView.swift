@@ -64,6 +64,9 @@ private struct StageDetailContent: View {
           case .dcProtection: DCProtectionDescription()
           case .gain: GainOptions(stage: stage)
           case .volume: VolumeOptions(stage: stage)
+          case .delay: DelayOptions(stage: stage)
+          case .biquadCombo: BiquadComboOptions(stage: stage)
+          case .graphicEQ: GraphicEQOptions(stage: stage)
           case .mixer: MatrixMixerOptions(stage: stage)
           }
         }

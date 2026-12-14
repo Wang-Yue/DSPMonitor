@@ -71,6 +71,43 @@ extension PipelineStage {
           fader: volumeFader == .main ? .aux1 : volumeFader))
       filterStep(["\(prefix)_volume"])
 
+    case .delay:
+      out.filters["\(prefix)_delay"] = .delay(
+        DelayParameters(delay: max(0, delayValue), delayUnit: delayUnit, subsample: delaySubsample))
+      filterStep(["\(prefix)_delay"])
+
+    case .biquadCombo:
+      var combo = BiquadComboParameters(type: comboType)
+      switch comboType {
+      case .butterworthLowpass, .butterworthHighpass, .linkwitzRileyLowpass,
+        .linkwitzRileyHighpass:
+        combo.freq = comboFreq
+        combo.order = comboOrder
+      case .tilt:
+        combo.gain = comboGain
+      case .fivePointPeq:
+        let b = peqBands
+        guard b.count == 5 else { break }
+        (combo.fls, combo.qls, combo.gls) = (b[0].freq, b[0].q, b[0].gain)
+        (combo.fp1, combo.qp1, combo.gp1) = (b[1].freq, b[1].q, b[1].gain)
+        (combo.fp2, combo.qp2, combo.gp2) = (b[2].freq, b[2].q, b[2].gain)
+        (combo.fp3, combo.qp3, combo.gp3) = (b[3].freq, b[3].q, b[3].gain)
+        (combo.fhs, combo.qhs, combo.ghs) = (b[4].freq, b[4].q, b[4].gain)
+      case .nPointPeq:
+        combo.bands = peqBands
+      case .graphicEqualizer:
+        break
+      }
+      out.filters["\(prefix)_combo"] = .biquadCombo(combo)
+      filterStep(["\(prefix)_combo"])
+
+    case .graphicEQ:
+      out.filters["\(prefix)_geq"] = .biquadCombo(
+        BiquadComboParameters(
+          type: .graphicEqualizer, freqMin: graphicEQFreqMin, freqMax: graphicEQFreqMax,
+          gains: graphicEQGains))
+      filterStep(["\(prefix)_geq"])
+
     case .emphasis:
       let gain = emphasisMode == .preEmphasis ? 9.5 : -9.5
       out.filters["\(prefix)_emphasis"] = .biquad(

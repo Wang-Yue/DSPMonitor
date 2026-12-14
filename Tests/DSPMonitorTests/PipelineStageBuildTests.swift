@@ -483,3 +483,156 @@ private func everyStage(presetID: UUID, left: Int = 0, right: Int = 1) -> [Pipel
     #expect(PipelineStage(snapshot: snapshot)?.volumeFader == .aux1)
   }
 }
+
+// MARK: - Delay, Biquad Combo and Graphic EQ stages
+
+@MainActor
+@Suite struct DelayAndComboStageTests {
+
+  @Test func delayStageBuildsADelay() throws {
+    let delay = stage(.delay) {
+      $0.delayValue = 2.5
+      $0.delayUnit = .mm
+      $0.delaySubsample = true
+      $0.channels = [1]
+    }
+    let config = config(store([delay]), channels: 2)
+    #expect(config.filters?["\(delay.namePrefix)_delay"]
+      == .delay(DelayParameters(delay: 2.5, delayUnit: .mm, subsample: true)))
+    #expect(config.pipeline?.first?.channels == [1])
+    _ = try run(config, freqs: [1000, 1000])
+  }
+
+  @Test func delayStageShiftsTheSignal() throws {
+    let delay = stage(.delay) {
+      $0.delayValue = 10
+      $0.delayUnit = .samples
+      $0.channels = [1]
+    }
+    let (input, output) = try run(config(store([delay]), channels: 2), freqs: [1000, 1000])
+    #expect(maxDifference(input, 0, output, 0) < 1e-9)
+    for t in 10..<frames { #expect(abs(output[1, t] - input[1, t - 10]) < 1e-9) }
+  }
+
+  @Test func comboStageSendsOnlyTheFieldsOfItsType() {
+    let combo = stage(.biquadCombo) {
+      $0.comboType = .linkwitzRileyHighpass
+      $0.comboFreq = 80
+      $0.comboOrder = 4
+      $0.comboGain = 5
+    }
+    let name = "\(combo.namePrefix)_combo"
+    let s = store([combo])
+    #expect(config(s, channels: 2).filters?[name]
+      == .biquadCombo(BiquadComboParameters(type: .linkwitzRileyHighpass, freq: 80, order: 4)))
+
+    combo.comboType = .tilt
+    #expect(config(s, channels: 2).filters?[name]
+      == .biquadCombo(BiquadComboParameters(type: .tilt, gain: 5)))
+
+    combo.comboType = .fivePointPeq
+    combo.peqBands[2].gain = -3
+    guard case .biquadCombo(let peq) = config(s, channels: 2).filters?[name] else {
+      Issue.record("no combo")
+      return
+    }
+    #expect(peq.fls == 80 && peq.fp2 == 1000 && peq.gp2 == -3 && peq.fhs == 12000)
+    #expect(peq.freq == nil && peq.gain == nil)
+  }
+
+  @Test(arguments: BiquadComboType.stageChoices)
+  func everyComboTypeBuildsAValidPipeline(type: BiquadComboType) throws {
+    let combo = stage(.biquadCombo) {
+      $0.comboType = type
+      $0.comboGain = 4
+      $0.peqBands[1].gain = 2
+    }
+    let (_, output) = try run(config(store([combo]), channels: 2), freqs: [1000, 1000])
+    #expect(output.channels == 2)
+  }
+
+  @Test func lowpassComboCutsHighFrequencies() throws {
+    let combo = stage(.biquadCombo) {
+      $0.comboType = .linkwitzRileyLowpass
+      $0.comboFreq = 500
+      $0.comboOrder = 4
+    }
+    let (input, output) = try run(config(store([combo]), channels: 2), freqs: [93.75, 8000])
+    #expect(abs(rms(output, 0) / rms(input, 0) - 1) < 0.01)
+    #expect(rms(output, 1) / rms(input, 1) < 0.001)
+  }
+
+  @Test func graphicEqBuildsItsBands() throws {
+    let geq = stage(.graphicEQ) {
+      $0.graphicEQBandCount = 10
+      $0.graphicEQGains[3] = 6
+    }
+    let config = config(store([geq]), channels: 2)
+    #expect(config.filters?["\(geq.namePrefix)_geq"]
+      == .biquadCombo(
+        BiquadComboParameters(
+          type: .graphicEqualizer, freqMin: 20, freqMax: 20000,
+          gains: [0, 0, 0, 6, 0, 0, 0, 0, 0, 0])))
+
+    // The band the slider is labelled with gets the boost.
+    let centre = geq.graphicEQBandFrequency(3)
+    let (input, output) = try run(config, freqs: [centre, 20], chunks: 16)
+    #expect(abs(20 * log10(rms(output, 0) / rms(input, 0)) - 6) < 0.1)
+    #expect(abs(20 * log10(rms(output, 1) / rms(input, 1))) < 0.1)
+  }
+
+  @Test func graphicEqBandCountResizesTheGains() {
+    let geq = stage(.graphicEQ) { $0.graphicEQGains[0] = 3 }
+    geq.graphicEQBandCount = 4
+    #expect(geq.graphicEQGains == [3, 0, 0, 0])
+    geq.graphicEQBandCount = 6
+    #expect(geq.graphicEQGains == [3, 0, 0, 0, 0, 0])
+    #expect(geq[graphicEQGain: 9] == 0)
+    geq[graphicEQGain: 9] = 5
+    #expect(geq.graphicEQGains.count == 6)
+  }
+
+  @Test func movingABandIsAParameterChange() {
+    let geq = stage(.graphicEQ)
+    let delay = stage(.delay)
+    let s = store([geq, delay])
+    let before = config(s, channels: 2)
+    geq.graphicEQGains[5] = 2
+    delay.delayValue = 3
+    #expect(ConfigChange.between(before, config(s, channels: 2)) == .filterParameters)
+  }
+
+  @Test func settingsPersist() throws {
+    let delay = stage(.delay) {
+      $0.delayValue = 1.5
+      $0.delayUnit = .us
+      $0.delaySubsample = true
+    }
+    let combo = stage(.biquadCombo) {
+      $0.comboType = .fivePointPeq
+      $0.comboFreq = 120
+      $0.comboOrder = 6
+      $0.comboGain = -2
+      $0.peqBands[4].q = 1.2
+    }
+    let geq = stage(.graphicEQ) {
+      $0.graphicEQFreqMin = 30
+      $0.graphicEQFreqMax = 16000
+      $0.graphicEQBandCount = 5
+      $0.graphicEQGains[2] = -4
+    }
+    let data = try JSONEncoder().encode([delay, combo, geq].map { $0.toSnapshot() })
+    let restored = PipelineStore.stages(
+      from: try JSONDecoder().decode([PipelineStage.Snapshot].self, from: data))
+    #expect(restored.map(\.type) == [.delay, .biquadCombo, .graphicEQ])
+    #expect(restored[0].delayValue == 1.5 && restored[0].delayUnit == .us)
+    #expect(restored[0].delaySubsample)
+    #expect(restored[1].comboType == .fivePointPeq && restored[1].comboFreq == 120)
+    #expect(restored[1].comboOrder == 6 && restored[1].comboGain == -2)
+    #expect(restored[1].peqBands == combo.peqBands)
+    #expect(restored[2].graphicEQFreqMin == 30 && restored[2].graphicEQFreqMax == 16000)
+    #expect(restored[2].graphicEQBandCount == 5)
+    #expect(restored[2].graphicEQGains == [0, 0, -4, 0, 0])
+  }
+}
+
