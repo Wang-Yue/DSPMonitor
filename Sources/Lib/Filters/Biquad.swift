@@ -395,4 +395,16 @@ public struct BiquadCoefficients: Sendable, Equatable {
     return (denMagSq > 0) ? 10.0 * log10(numMagSq / denMagSq) : 0
   }
 
+  /// Phase response in radians at `f` Hz, `atan2(Im H, Re H)` in `(−π, π]`.
+  public func phaseRad(atFreqHz f: Double, sampleRate: Int) -> Double {
+    guard sampleRate > 0 else { return 0 }
+    let w = 2.0 * .pi * f / Double(sampleRate)
+    let numRe = b0 + b1 * cos(w) + b2 * cos(2.0 * w)
+    let numIm = -b1 * sin(w) - b2 * sin(2.0 * w)
+    let denRe = 1.0 + a1 * cos(w) + a2 * cos(2.0 * w)
+    let denIm = -a1 * sin(w) - a2 * sin(2.0 * w)
+    // arg(num / den) = arg(num · conj(den)).
+    return atan2(numIm * denRe - numRe * denIm, numRe * denRe + numIm * denIm)
+  }
+
 }

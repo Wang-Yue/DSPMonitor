@@ -68,6 +68,15 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 - **Volume Faders**: A main volume plus four aux faders. A Volume stage applies an aux fader to the channels you choose, for example to trim a subwoofer or a pair of rear speakers, with smooth ramps and a level limit. Loudness compensation can follow any fader.
 - **Live Editing**: Moving a slider updates the running chain without a restart, and filters keep their state, so there are no clicks or dropouts.
 
+### Correct Your Room
+- **Sweep Measurement**: Play a logarithmic sine sweep through your speakers and record it with a microphone, on any input and output device and channel. A REW-style `.frd`/`.txt` calibration file corrects for the mic.
+- **Multi-Position Averaging**: Measure several listening positions and average them into one response.
+- **Plots**: Magnitude, phase, impulse response, group delay and a waterfall (cumulative spectral decay) to see room resonances ring.
+- **Target Curves**: Flat, B&K or Harman, shown with the measurement and the predicted result on the EQ graph.
+- **Auto PEQ**: Fit peaking filters that bring the measurement to the target, and save them as an EQ preset.
+- **FIR Correction**: Design a correction filter for every standard rate from 32 kHz up and save it as a convolution preset.
+- **Subwoofer Assist**: Compare mains-only and sub-only measurements to suggest the sub delay and a crossover.
+
 ### See What You Hear
 - **Meters and Scopes**: Peak/RMS level meters, a VU meter, a spectrum analyser, a spectroscope and a vector scope.
 - **Signal Chain Overview**: The dashboard shows the stages in order, and a detailed graph of every channel, filter and mixer.
@@ -285,7 +294,7 @@ buffers records and publishes them to the console view in batches at 10 Hz.
 | `DSPBackend` | `Sources/Lib/Backend` | CoreAudio: device queries, process tap, IOProcs, streams, watchers |
 | `DSPEngine` | `Sources/Lib/Engine` | `RenderEngine` (real-time core), `EngineSession`, the `SwiftDSPEngine` actor |
 | `DSPLib` | `Sources/DSPLib` | The `DSPEngine` actor facade the app uses |
-| `DSPMonitor` | `Sources/DSPMonitor` | The SwiftUI app |
+| `DSPMonitor` | `Sources/DSPMonitor` | The SwiftUI app; `RoomCorrection/` holds measurement, analysis and filter design |
 
 ## Acknowledgments
 

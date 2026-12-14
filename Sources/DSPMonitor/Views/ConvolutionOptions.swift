@@ -12,7 +12,7 @@ struct ConvolutionOptions: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       if pipeline.convPresets.isEmpty {
-        Text("No convolution presets yet. Use Import IR File(s)… in the sidebar to create one.")
+        Text("No convolution presets yet. Use Import IR File(s)… or Room Correction → Generate FIR in the sidebar to create one.")
           .font(.callout)
           .foregroundStyle(.secondary)
           .padding(.horizontal, 4)

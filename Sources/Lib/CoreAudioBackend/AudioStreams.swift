@@ -13,11 +13,31 @@ import Synchronization
 
 private let logger = Logger(label: "dsp.backend")
 
-/// Lists devices with output streams (both the tap source and the playback
-/// sink are output devices).
+/// Device queries for the app: the tap source and the playback sink are
+/// output devices; measurement also needs input devices.
 public enum AudioDevices {
   public static func outputDeviceNames() -> [String] {
     CoreAudioDevice.devices(scope: .output).map(\.name)
+  }
+
+  /// Names of the devices with at least one stream in the given direction.
+  public static func deviceNames(input: Bool) -> [String] {
+    CoreAudioDevice.devices(scope: input ? .input : .output).map(\.name)
+  }
+
+  /// The named device, or the system default for that direction when
+  /// `name` is `nil` or empty.
+  public static func deviceID(named name: String?, input: Bool) -> AudioDeviceID? {
+    CoreAudioDevice.deviceID(forName: name, scope: input ? .input : .output)
+  }
+
+  /// Total channel count of the device's streams in the given direction.
+  public static func channelCount(of device: AudioDeviceID, input: Bool) -> Int {
+    CoreAudioDevice.channelCount(of: device, scope: input ? .input : .output)
+  }
+
+  public static func nominalSampleRate(of device: AudioDeviceID) -> Double? {
+    CoreAudioDevice.nominalSampleRate(device)
   }
 }
 

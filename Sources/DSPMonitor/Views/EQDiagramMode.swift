@@ -46,10 +46,25 @@ extension View {
   }
 }
 
+/// Curves drawn behind the EQ: a measured response (dB on its own
+/// frequency grid), a target curve, and optionally the measurement with
+/// the EQ applied.
+struct EQReferenceOverlay {
+  var measuredMagnitudeDB: [Double] = []
+  var frequencies: [Double] = []
+  var target: TargetCurve? = nil
+  var showCorrected: Bool = false
+
+  var hasMeasurement: Bool {
+    !measuredMagnitudeDB.isEmpty && measuredMagnitudeDB.count == frequencies.count
+  }
+}
+
 struct EQDiagramMode: View {
   @Bindable var preset: EQPreset
   @Binding var selectedBandID: UUID?
   let sampleRate: Int
+  var overlay: EQReferenceOverlay? = nil
 
   var body: some View {
     VStack(spacing: 0) {
@@ -68,7 +83,8 @@ struct EQDiagramMode: View {
       EQFrequencyResponseView(
         preset: preset,
         selectedBandID: $selectedBandID,
-        sampleRate: sampleRate
+        sampleRate: sampleRate,
+        overlay: overlay
       )
       .frame(minHeight: 300)
       .padding()
@@ -87,6 +103,7 @@ struct EQFrequencyResponseView: View {
   @Environment(DSPEngineController.self) var dsp
   @Binding var selectedBandID: UUID?
   let sampleRate: Int
+  var overlay: EQReferenceOverlay? = nil
   static let bandColors: [Color] = [
     .red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .mint, .teal, .indigo, .brown,
   ]
@@ -115,12 +132,26 @@ struct EQFrequencyResponseView: View {
   }
 
   var body: some View {
-    GeometryReader { geo in
+    let normDB = overlayReferenceDB
+    return GeometryReader { geo in
       let w = geo.size.width
       let h = geo.size.height
       ZStack {
         RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor))
         drawGrid(w: w, h: h)
+
+        if let target = overlay?.target {
+          targetPath(target, w: w, h: h)
+            .stroke(Color.secondary, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+        }
+        if let ovl = overlay, ovl.hasMeasurement {
+          measuredPath(ovl, normDB: normDB, applyEQ: false, w: w, h: h)
+            .stroke(Color.blue, lineWidth: 1.4)
+          if ovl.showCorrected {
+            measuredPath(ovl, normDB: normDB, applyEQ: true, w: w, h: h)
+              .stroke(Color.orange, lineWidth: 1.8)
+          }
+        }
 
         ForEach(preset.bands) { band in
           let color = colorFor(band)
@@ -137,6 +168,55 @@ struct EQFrequencyResponseView: View {
       }
       .onScrollGesture { delta in
         adjustSelectedBandQ(delta: delta)
+      }
+    }
+  }
+
+  /// The measurement's median level over 200 Hz–5 kHz, so the measured
+  /// curve sits around 0 dB on the EQ's scale.
+  private var overlayReferenceDB: Double {
+    guard let ovl = overlay, ovl.hasMeasurement else { return 0 }
+    var inBand = zip(ovl.frequencies, ovl.measuredMagnitudeDB)
+      .filter { f, m in f >= 200 && f <= 5000 && m.isFinite && m > -200 }
+      .map(\.1)
+    guard !inBand.isEmpty else { return 0 }
+    inBand.sort()
+    return inBand[inBand.count / 2]
+  }
+
+  private func clampForPlot(_ db: Double) -> Double {
+    db.isFinite ? max(minDB - 6, min(maxDB + 6, db)) : 0
+  }
+
+  private func targetPath(_ target: TargetCurve, w: Double, h: Double) -> Path {
+    Path { path in
+      let n = 256
+      for i in 0...n {
+        let x = w * Double(i) / Double(n)
+        let y = dbToY(clampForPlot(target.evaluate(atFreqHz: xToFreq(x, width: w))), height: h)
+        if i == 0 {
+          path.move(to: CGPoint(x: x, y: y))
+        } else {
+          path.addLine(to: CGPoint(x: x, y: y))
+        }
+      }
+    }
+  }
+
+  private func measuredPath(
+    _ ovl: EQReferenceOverlay, normDB: Double, applyEQ: Bool, w: Double, h: Double
+  ) -> Path {
+    Path { path in
+      for i in 0..<ovl.frequencies.count {
+        let f = ovl.frequencies[i]
+        var dB = ovl.measuredMagnitudeDB[i] - normDB
+        if applyEQ { dB += preset.combinedResponse(atFreq: f, sampleRate: sampleRate) }
+        let point = CGPoint(x: freqToX(f, width: w), y: dbToY(clampForPlot(dB), height: h))
+        if i == 0 {
+          path.move(to: point)
+        } else {
+          path.addLine(to: point)
+        }
       }
     }
   }
