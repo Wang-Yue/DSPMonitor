@@ -5,6 +5,7 @@ import Testing
 
 @testable import DSPAudio
 @testable import DSPConfig
+import DSPFilters
 @testable import DSPMonitor
 @testable import DSPPipeline
 
@@ -29,11 +30,29 @@ private func config(_ store: PipelineStore, channels: Int) -> DSPConfiguration {
 }
 
 @MainActor
-private func store(_ stages: [PipelineStage], presets: [EQPreset] = []) -> PipelineStore {
+private func store(
+  _ stages: [PipelineStage], presets: [EQPreset] = [], convPresets: [ConvolutionPreset] = []
+) -> PipelineStore {
   let store = PipelineStore()
   store.stages = stages
   store.eqPresets = presets
+  store.convPresets = convPresets
   return store
+}
+
+/// Writes `taps` as an `F64_LE` file and returns its path.
+private func writeIR(_ taps: [Double], name: String) throws -> String {
+  let url = FileManager.default.temporaryDirectory
+    .appendingPathComponent("stage-ir-\(name)-\(UUID().uuidString).f64")
+  try Data(ConvolutionImportService.float64LittleEndian(taps)).write(to: url)
+  return url.path
+}
+
+/// A preset whose impulse response scales by `gain` at every rate.
+private func convPreset(gain: Double = 0.5) throws -> ConvolutionPreset {
+  let path = try writeIR([gain], name: "gain")
+  return ConvolutionPreset(
+    name: "Gain", irPaths: [44100: path, 48000: path], taps: 1, kindLabel: "Imported")
 }
 
 private func stage(_ type: StageType, configure: (PipelineStage) -> Void = { _ in })
@@ -94,9 +113,12 @@ private func preset() -> EQPreset {
 }
 
 /// One of every stage type, configured so each one is active.
-private func everyStage(presetID: UUID, left: Int = 0, right: Int = 1) -> [PipelineStage] {
+private func everyStage(
+  presetID: UUID, convID: UUID? = nil, left: Int = 0, right: Int = 1
+) -> [PipelineStage] {
   StageType.allCases.map { type in
     stage(type) { s in
+      s.convPresetID = convID
       s.leftChannel = left
       s.rightChannel = right
       s.balancePosition = 0.3
@@ -115,17 +137,20 @@ private func everyStage(presetID: UUID, left: Int = 0, right: Int = 1) -> [Pipel
   @Test(arguments: [1, 2, 6])
   func everyStageBuildsAValidPipeline(channels: Int) throws {
     let eq = preset()
-    let stages = everyStage(presetID: eq.id, left: channels > 2 ? 2 : 0, right: channels > 2 ? 3 : 1)
-    let config = config(store(stages, presets: [eq]), channels: channels)
+    let conv = try convPreset()
+    let stages = everyStage(
+      presetID: eq.id, convID: conv.id, left: channels > 2 ? 2 : 0, right: channels > 2 ? 3 : 1)
+    let config = config(store(stages, presets: [eq], convPresets: [conv]), channels: channels)
     let (_, output) = try run(config, freqs: Array(repeating: 1000, count: channels))
     #expect(output.channels == channels)
   }
 
   @Test func eachStageAloneBuildsAValidPipeline() throws {
     let eq = preset()
+    let conv = try convPreset()
     for type in StageType.allCases {
-      let s = everyStage(presetID: eq.id).first { $0.type == type }!
-      let config = config(store([s], presets: [eq]), channels: 2)
+      let s = everyStage(presetID: eq.id, convID: conv.id).first { $0.type == type }!
+      let config = config(store([s], presets: [eq], convPresets: [conv]), channels: 2)
       #expect(config.pipeline?.isEmpty == false, "\(type) produced no steps")
       _ = try run(config, freqs: [1000, 1500])
     }
@@ -137,6 +162,7 @@ private func everyStage(presetID: UUID, left: Int = 0, right: Int = 1) -> [Pipel
       stage(.balance),  // centred
       stage(.width),  // 100 %
       stage(.eq),  // no preset
+      stage(.convolution),  // no preset
     ]
     let config = config(store(stages), channels: 2)
     #expect(config.pipeline == nil)
@@ -636,3 +662,105 @@ private func everyStage(presetID: UUID, left: Int = 0, right: Int = 1) -> [Pipel
   }
 }
 
+// MARK: - Convolution
+
+@MainActor
+@Suite struct ConvolutionStageTests {
+
+  @Test func buildsARawFilterForTheLiveRate() throws {
+    let low = try writeIR([1], name: "44k")
+    let high = try writeIR([1], name: "96k")
+    let preset = ConvolutionPreset(
+      name: "Room", irPaths: [44100: low, 96000: high], taps: 1, kindLabel: "Imported")
+    let conv = stage(.convolution) { $0.convPresetID = preset.id }
+
+    let built = conv.build(
+      channels: 2, eqPresets: [], convPresets: [preset], sampleRate: 88200)
+    let filter = try #require(built.filters.values.first)
+    guard case .conv(let p) = filter else {
+      Issue.record("expected a convolution filter, got \(filter)")
+      return
+    }
+    #expect(p.type == .raw && p.format == "F64_LE")
+    #expect(p.filename == high)
+    #expect(built.steps.count == 1)
+
+    let exact = conv.build(channels: 2, eqPresets: [], convPresets: [preset], sampleRate: 44100)
+    guard case .conv(let q) = exact.filters.values.first else {
+      Issue.record("expected a convolution filter")
+      return
+    }
+    #expect(q.filename == low)
+  }
+
+  @Test func missingPresetPassesThrough() {
+    let conv = stage(.convolution) { $0.convPresetID = UUID() }
+    #expect(conv.isActive)
+    let built = conv.build(channels: 2, eqPresets: [], convPresets: [])
+    #expect(built.steps.isEmpty && built.filters.isEmpty)
+    #expect(!stage(.convolution).isActive)
+  }
+
+  @Test func appliesTheImpulseResponse() throws {
+    let preset = try convPreset(gain: 0.5)
+    let conv = stage(.convolution) { $0.convPresetID = preset.id }
+    let (input, output) = try run(
+      config(store([conv], convPresets: [preset]), channels: 2), freqs: [1000, 250])
+    #expect(maxDifference(output, 0, input, 0) > 0.1)
+    for ch in 0..<2 {
+      for t in 0..<frames { #expect(abs(output[ch, t] - 0.5 * input[ch, t]) < 1e-6) }
+    }
+  }
+
+  @Test func deletingAPresetDetachesItsStages() throws {
+    let preset = try convPreset()
+    let conv = stage(.convolution) { $0.convPresetID = preset.id }
+    let store = store([conv], convPresets: [preset])
+    store.deleteConvPreset(at: 0)
+    #expect(store.convPresets.isEmpty)
+    #expect(conv.convPresetID == nil)
+  }
+
+  @Test func presetIDPersists() throws {
+    let id = UUID()
+    let conv = stage(.convolution) { $0.convPresetID = id }
+    let data = try JSONEncoder().encode([conv.toSnapshot()])
+    let restored = PipelineStore.stages(
+      from: try JSONDecoder().decode([PipelineStage.Snapshot].self, from: data))
+    #expect(restored.first?.type == .convolution)
+    #expect(restored.first?.convPresetID == id)
+  }
+
+  @Test func presetsRoundTripThroughJSON() throws {
+    let preset = ConvolutionPreset(
+      name: "Room", irPaths: [48000: "/a.f64", 96000: "/b.f64"], taps: 512,
+      kindLabel: "Imported")
+    let data = try JSONEncoder().encode([preset])
+    let restored = try JSONDecoder().decode([ConvolutionPreset].self, from: data)
+    #expect(restored == [preset])
+  }
+
+  @Test func importFormatsMapToEngineParameters() {
+    let url = URL(fileURLWithPath: "/tmp/ir")
+    func params(_ format: String) -> ConvParameters {
+      ConvolutionImportService.parameters(
+        for: .init(fileURL: url, sampleRate: 48000, format: format, channel: 1))
+    }
+    #expect(params("WAV").type == .wav && params("WAV").channel == 1)
+    #expect(params("FLOAT64").format == "F64_LE")
+    #expect(params("FLOAT32").format == "F32_LE")
+    #expect(params("S16_LE").format == "S16_LE")
+    #expect(params("TEXT").format == "TEXT")
+    for format in ConvolutionImportService.formats {
+      #expect((try? params(format).validate()) != nil, "\(format)")
+    }
+  }
+
+  @Test func float64FilesReadBackExactly() throws {
+    let taps = [1.0, -0.5, 0.25, .leastNonzeroMagnitude, -1e300, 0]
+    let path = try writeIR(taps, name: "exact")
+    let read = try ImpulseResponse.coefficients(
+      ConvParameters(type: .raw, filename: path, format: "F64_LE"))
+    #expect(read == taps)
+  }
+}

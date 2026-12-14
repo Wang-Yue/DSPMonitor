@@ -52,6 +52,7 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 - **AutoEq & CSV Support**: Import presets from AutoEq or EqualizerAPO to easily apply headphone or room corrections.
 - **13 Filter Types**: Support for peaking, shelving, notch, and pass filters.
 - **Graphic EQ**: 2 to 64 bands spread evenly in octaves over a frequency range you choose, each ±40 dB.
+- **Convolution**: Import impulse responses (WAV, raw 64/32-bit float, 16/32-bit integer or text), one file per sample rate, and apply them as a pipeline stage. The stage uses the file matching the device rate, or the closest one.
 
 ### Restore and Protect
 - **Loudness Compensation**: Automatically boost bass and treble at lower volumes to match human hearing curves (Fletcher-Munson).
@@ -225,8 +226,10 @@ The design enforces this as follows:
 
 The app models the chain as an ordered list of `PipelineStage` values. Each
 stage builds its own filters, mixers and steps for the channel count it
-receives (`PipelineStage.build(channels:eqPresets:)`), and `PipelineStore`
-joins them. If the final channel count differs from the playback device, an
+receives (`PipelineStage.build(channels:eqPresets:convPresets:sampleRate:)`),
+and `PipelineStore` joins them. Imported impulse responses are stored as
+`F64_LE` files under `~/Library/Application Support/DSPMonitor/IRs/`, and a
+convolution stage reads the one for the live sample rate. If the final channel count differs from the playback device, an
 `output_fit` mixer passes the matching channels through and silences the
 rest. Stereo stages that need cross-channel maths (balance, width, mid/side,
 crossfeed, split width) are built from mixers plus filters, and leave other

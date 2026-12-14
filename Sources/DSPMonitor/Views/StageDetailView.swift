@@ -67,6 +67,7 @@ private struct StageDetailContent: View {
           case .delay: DelayOptions(stage: stage)
           case .biquadCombo: BiquadComboOptions(stage: stage)
           case .graphicEQ: GraphicEQOptions(stage: stage)
+          case .convolution: ConvolutionOptions(stage: stage)
           case .mixer: MatrixMixerOptions(stage: stage)
           }
         }

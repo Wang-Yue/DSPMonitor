@@ -190,13 +190,16 @@ struct DSPDetailedSignalGraphCard: View {
     // that fits the chain to the device when the channel counts differ.
     var parts: [(stage: PipelineStage?, build: StageBuild)] = []
     var running = captureChannels
+    let rate = devices.playbackConfig.sampleRate
     for stage in pipeline.stages {
-      let part = stage.build(channels: running, eqPresets: pipeline.eqPresets)
+      let part = stage.build(
+        channels: running, eqPresets: pipeline.eqPresets, convPresets: pipeline.convPresets,
+        sampleRate: rate)
       guard !part.steps.isEmpty else { continue }
       parts.append((stage, part))
       running = part.channelsOut
     }
-    let fullBuild = pipeline.build(channels: playbackChannels)
+    let fullBuild = pipeline.build(channels: playbackChannels, sampleRate: rate)
     if let fit = fullBuild.steps.last, fit.name == "output_fit",
       let fitMixer = fullBuild.mixers["output_fit"]
     {

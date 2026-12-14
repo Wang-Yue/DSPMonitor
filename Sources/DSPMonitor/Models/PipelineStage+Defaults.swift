@@ -38,6 +38,7 @@ extension PipelineStage {
     var splitWidthCrossover: Double?
     var splitWidthAmount: Double?
     var eqPresetID: String?
+    var convPresetID: String?
     var emphasisMode: String?
     var loudnessReference: Double?
     var loudnessHighBoost: Double?
@@ -78,7 +79,8 @@ extension PipelineStage {
       balancePosition: balancePosition, widthAmount: widthAmount,
       crossfeedLevel: crossfeedLevel.rawValue, cxCustomEnabled: cxCustomEnabled, cxFc: cxFc,
       cxDb: cxDb, splitWidthCrossover: splitWidthCrossover, splitWidthAmount: splitWidthAmount,
-      eqPresetID: eqPresetID?.uuidString, emphasisMode: emphasisMode.rawValue,
+      eqPresetID: eqPresetID?.uuidString, convPresetID: convPresetID?.uuidString,
+      emphasisMode: emphasisMode.rawValue,
       loudnessReference: loudnessReference, loudnessHighBoost: loudnessHighBoost,
       loudnessLowBoost: loudnessLowBoost, loudnessAttenuateMid: loudnessAttenuateMid,
       loudnessFader: loudnessFader.rawValue,
@@ -115,6 +117,7 @@ extension PipelineStage {
     if let v = s.splitWidthCrossover { splitWidthCrossover = v }
     if let v = s.splitWidthAmount { splitWidthAmount = v }
     eqPresetID = s.eqPresetID.flatMap(UUID.init(uuidString:))
+    convPresetID = s.convPresetID.flatMap(UUID.init(uuidString:))
     if let v = s.emphasisMode.flatMap(EmphasisMode.init(rawValue:)) { emphasisMode = v }
     if let v = s.loudnessReference { loudnessReference = v }
     if let v = s.loudnessHighBoost { loudnessHighBoost = v }

@@ -127,7 +127,9 @@ struct PipelineOverviewCard: View {
     var map: [UUID: (incoming: Int, build: StageBuild)] = [:]
     var channels = captureChannels
     for stage in pipeline.stages {
-      let build = stage.build(channels: channels, eqPresets: pipeline.eqPresets)
+      let build = stage.build(
+        channels: channels, eqPresets: pipeline.eqPresets, convPresets: pipeline.convPresets,
+        sampleRate: sampleRate)
       map[stage.id] = (channels, build)
       channels = build.channelsOut
     }
@@ -644,6 +646,7 @@ extension PipelineStage {
     case "delay": return "Delay (\(delayValue.fixed(2)) \(delayUnit.rawValue))"
     case "combo": return comboDescription
     case "geq": return "Graphic EQ (\(graphicEQBandCount) bands)"
+    case "conv": return "Convolution IR Engine"
     default:
       if let band = Int(part) { return "Biquad Band #\(band)" }
       return part.capitalized

@@ -113,7 +113,8 @@ final class DSPEngineController {
       devicesConfig.silenceTimeout = Double(settings.silenceTimeout)
     }
 
-    let built = pipeline.build(channels: devices.playbackConfig.channels)
+    let built = pipeline.build(
+      channels: devices.playbackConfig.channels, sampleRate: devices.playbackConfig.sampleRate)
     let filters = built.filters
     let mixers = built.mixers
     let pipelineSteps = built.steps

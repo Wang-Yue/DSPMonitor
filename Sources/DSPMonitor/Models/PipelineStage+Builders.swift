@@ -16,7 +16,11 @@ extension PipelineStage {
 
   /// Builds the stage for `channels` incoming channels. An inactive stage,
   /// or one whose channels do not fit, passes the signal through untouched.
-  func build(channels: Int, eqPresets: [EQPreset]) -> StageBuild {
+  /// A convolution uses its preset's impulse response for `sampleRate`.
+  func build(
+    channels: Int, eqPresets: [EQPreset], convPresets: [ConvolutionPreset] = [],
+    sampleRate: Int = 48000
+  ) -> StageBuild {
     var out = StageBuild(channelsOut: channels)
     guard isActive, channels > 0 else { return out }
     let prefix = namePrefix
@@ -55,6 +59,14 @@ extension PipelineStage {
         names.append(name)
       }
       filterStep(names)
+
+    case .convolution:
+      guard let preset = convPresets.first(where: { $0.id == convPresetID }),
+        let path = preset.irPath(forSampleRate: sampleRate)
+      else { break }
+      out.filters["\(prefix)_conv"] = .conv(
+        ConvParameters(type: .raw, filename: path, format: "F64_LE"))
+      filterStep(["\(prefix)_conv"])
 
     case .loudness:
       out.filters["\(prefix)_loudness"] = .loudness(

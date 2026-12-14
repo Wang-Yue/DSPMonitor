@@ -11,6 +11,7 @@ final class PipelineStore {
 
   var stages: [PipelineStage] = PipelineStage.defaultStages()
   var eqPresets: [EQPreset] = []
+  var convPresets: [ConvolutionPreset] = []
 
   /// Fired after any change that requires a DSP config rebuild.
   var onChanged: (() -> Void)?
@@ -45,7 +46,8 @@ final class PipelineStore {
   func channelCount(beforeStageAtIndex index: Int, captureChannels channels: Int) -> Int {
     var count = channels
     for stage in stages.prefix(index) {
-      count = stage.build(channels: count, eqPresets: eqPresets).channelsOut
+      count = stage.build(channels: count, eqPresets: eqPresets, convPresets: convPresets)
+        .channelsOut
     }
     return count
   }
@@ -58,10 +60,12 @@ final class PipelineStore {
   /// Builds every stage in order. When the stages leave a channel count
   /// other than the device's, a final mixer passes the channels that
   /// exist through and silences the rest, so the device still plays.
-  func build(channels: Int) -> StageBuild {
+  func build(channels: Int, sampleRate: Int = 48000) -> StageBuild {
     var result = StageBuild(channelsOut: channels)
     for stage in stages {
-      let part = stage.build(channels: result.channelsOut, eqPresets: eqPresets)
+      let part = stage.build(
+        channels: result.channelsOut, eqPresets: eqPresets, convPresets: convPresets,
+        sampleRate: sampleRate)
       result.filters.merge(part.filters) { $1 }
       result.mixers.merge(part.mixers) { $1 }
       result.steps.append(contentsOf: part.steps)
@@ -143,6 +147,47 @@ final class PipelineStore {
     }
     eqPresets.remove(at: index)
     saveEQPresets()
+    onChanged?()
+  }
+
+  // MARK: - Convolution Preset Persistence
+
+  func saveConvPresets() {
+    if let data = try? JSONEncoder().encode(convPresets) {
+      defaults.set(data, forKey: "convPresets")
+    }
+  }
+
+  func loadConvPresets() -> [ConvolutionPreset] {
+    guard let data = defaults.data(forKey: "convPresets"),
+      let presets = try? JSONDecoder().decode([ConvolutionPreset].self, from: data)
+    else { return [] }
+    return presets
+  }
+
+  func addConvolutionPreset(_ preset: ConvolutionPreset) {
+    convPresets.append(preset)
+    saveConvPresets()
+  }
+
+  /// Removes the preset, and its files if they were imported into the
+  /// app's IR folder.
+  func deleteConvPreset(at index: Int) {
+    guard convPresets.indices.contains(index) else { return }
+    let toDelete = convPresets[index]
+    for stage in stages where stage.convPresetID == toDelete.id {
+      stage.convPresetID = nil
+    }
+    for path in toDelete.irPaths.values where path.contains("/DSPMonitor/IRs/") {
+      try? FileManager.default.removeItem(atPath: path)
+    }
+    convPresets.remove(at: index)
+    saveConvPresets()
+    onChanged?()
+  }
+
+  func updateConvPreset() {
+    saveConvPresets()
     onChanged?()
   }
 

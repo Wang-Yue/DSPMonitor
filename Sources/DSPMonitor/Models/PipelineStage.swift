@@ -27,6 +27,7 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
   case delay = "Delay"
   case biquadCombo = "Biquad Combo"
   case graphicEQ = "Graphic EQ"
+  case convolution = "Convolution"
   case mixer = "Matrix Mixer"
 
   var id: String { rawValue }
@@ -49,13 +50,14 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
     case .delay: return "delay"
     case .biquadCombo: return "combo"
     case .graphicEQ: return "geq"
+    case .convolution: return "conv"
     case .mixer: return "mixer"
     }
   }
 
   var category: StageCategory {
     switch self {
-    case .eq, .graphicEQ, .biquadCombo, .loudness, .emphasis, .dcProtection, .gain, .volume,
+    case .eq, .graphicEQ, .convolution, .biquadCombo, .loudness, .emphasis, .dcProtection, .gain, .volume,
       .delay, .phaseInvert:
       return .filters
     case .mixer: return .mixer
@@ -83,6 +85,7 @@ enum StageType: String, CaseIterable, Codable, Identifiable {
     case .delay: return "clock"
     case .biquadCombo: return "arrow.up.and.down.and.arrow.left.and.right"
     case .graphicEQ: return "slider.vertical.3"
+    case .convolution: return "waveform.badge.magnifyingglass"
     case .mixer: return "grid"
     }
   }
@@ -178,6 +181,7 @@ final class PipelineStage: Identifiable, Hashable {
   var splitWidthAmount: Double = 1.5
 
   var eqPresetID: UUID?
+  var convPresetID: UUID?
   var emphasisMode: EmphasisMode = .deEmphasis
   var loudnessReference: Double = -25.0
   var loudnessHighBoost: Double = 7.0
@@ -257,6 +261,7 @@ final class PipelineStage: Identifiable, Hashable {
     case .crossfeed: return crossfeedLevel != .off
     case .emphasis: return emphasisMode != .off
     case .eq: return eqPresetID != nil
+    case .convolution: return convPresetID != nil
     default: return true
     }
   }
