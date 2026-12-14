@@ -195,6 +195,19 @@ private enum AllocationCounter {
     }
   }
 
+  @Test func Delay_AllocationFree() throws {
+    // Subsample delay: the ring buffer and the all-pass both run.
+    var filter = try FilterFactory.create(
+      config: .delay(DelayParameters(delay: 1.234, delayUnit: .ms, subsample: true)),
+      sampleRate: 44100)
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
+
+    assertAllocationFree(label: "Delay") { _ in
+      var span = wave.mutableSpan
+      filter.process(&span)
+    }
+  }
+
   @Test func Loudness_AllocationFree() {
     var fp = LoudnessParameters()
     fp.referenceLevel = -25.0

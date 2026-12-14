@@ -7,6 +7,8 @@ public enum FilterType: String, Codable, Equatable, Sendable {
   case volume = "Volume"
   case loudness = "Loudness"
   case biquad = "Biquad"
+  case delay = "Delay"
+  case biquadCombo = "BiquadCombo"
 }
 
 public enum GainScale: String, Codable, Equatable, Sendable {
@@ -231,11 +233,207 @@ public struct BiquadParameters: Codable, Equatable, Sendable {
   }
 }
 
+// MARK: - Delay
+
+public enum DelayUnit: String, Codable, Equatable, Sendable, CaseIterable {
+  case ms
+  case us
+  case s
+  case samples
+  /// Distance in millimetres, converted at the speed of sound in air.
+  case mm
+
+  /// Speed of sound in air, m/s.
+  public static let speedOfSound = 343.0
+
+  public func toSamples(delay: Double, sampleRate: Double) -> Double {
+    switch self {
+    case .ms: delay / 1000.0 * sampleRate
+    case .us: delay / 1_000_000.0 * sampleRate
+    case .s: delay * sampleRate
+    case .samples: delay
+    case .mm: delay / 1000.0 * sampleRate / Self.speedOfSound
+    }
+  }
+}
+
+public struct DelayParameters: Codable, Equatable, Sendable {
+  /// Longest supported delay line.
+  public static let maxSamples = 100_000_000.0
+
+  public var delay: Double
+  public var delayUnit: DelayUnit?
+  /// Delay by a fraction of a sample too (with an all-pass section),
+  /// instead of rounding to whole samples.
+  public var subsample: Bool?
+
+  enum CodingKeys: String, CodingKey {
+    case delay
+    case delayUnit = "delay_unit"
+    case subsample
+  }
+
+  public init(delay: Double, delayUnit: DelayUnit? = .ms, subsample: Bool? = nil) {
+    self.delay = delay
+    self.delayUnit = delayUnit
+    self.subsample = subsample
+  }
+
+  public var resolvedUnit: DelayUnit { delayUnit ?? .ms }
+
+  public func samples(sampleRate: Int) -> Double {
+    resolvedUnit.toSamples(delay: delay, sampleRate: Double(sampleRate))
+  }
+
+  public func validate() throws {
+    guard delay.isFinite else {
+      throw ConfigError.invalidFilter("Delay must be a finite number")
+    }
+    guard delay >= 0 else {
+      throw ConfigError.invalidFilter("Delay cannot be negative")
+    }
+    // Samples don't depend on the rate, so they can be capped here; the
+    // other units are capped in `validate(sampleRate:)`.
+    if resolvedUnit == .samples, delay > Self.maxSamples {
+      throw ConfigError.invalidFilter("Delay exceeds the maximum of 100,000,000 samples")
+    }
+  }
+
+  public func validate(sampleRate: Int) throws {
+    try validate()
+    guard sampleRate > 0 else {
+      throw ConfigError.invalidFilter("Delay needs a positive sample rate")
+    }
+    if samples(sampleRate: sampleRate) > Self.maxSamples {
+      throw ConfigError.invalidFilter("Delay exceeds the maximum of 100,000,000 samples")
+    }
+  }
+}
+
+// MARK: - Biquad combo
+
+public enum BiquadComboType: String, Codable, Equatable, Sendable, CaseIterable {
+  case butterworthHighpass = "ButterworthHighpass"
+  case butterworthLowpass = "ButterworthLowpass"
+  case linkwitzRileyHighpass = "LinkwitzRileyHighpass"
+  case linkwitzRileyLowpass = "LinkwitzRileyLowpass"
+  case tilt = "Tilt"
+  case fivePointPeq = "FivePointPeq"
+  case nPointPeq = "NPointPeq"
+  case graphicEqualizer = "GraphicEqualizer"
+}
+
+/// One band of an N-point PEQ.
+public struct PeqBand: Codable, Equatable, Sendable {
+  public var freq: Double
+  public var q: Double
+  public var gain: Double
+
+  public init(freq: Double, q: Double, gain: Double) {
+    self.freq = freq
+    self.q = q
+    self.gain = gain
+  }
+}
+
+/// A filter made of several biquads: crossover slopes, a tilt, a
+/// five-point or N-point PEQ, or a graphic equalizer. Which fields apply depends on
+/// `type`.
+public struct BiquadComboParameters: Codable, Equatable, Sendable {
+  public var type: BiquadComboType
+  /// Crossover frequency.
+  public var freq: Double?
+  /// Crossover order (even for Linkwitz-Riley).
+  public var order: Int?
+  /// Tilt gain: the treble shelf gets +gain/2 and the bass shelf -gain/2.
+  public var gain: Double?
+  // Five-point PEQ: low shelf, three peaks, high shelf.
+  public var fls: Double?
+  public var qls: Double?
+  public var gls: Double?
+  public var fp1: Double?
+  public var qp1: Double?
+  public var gp1: Double?
+  public var fp2: Double?
+  public var qp2: Double?
+  public var gp2: Double?
+  public var fp3: Double?
+  public var qp3: Double?
+  public var gp3: Double?
+  public var fhs: Double?
+  public var qhs: Double?
+  public var ghs: Double?
+  // Graphic equalizer: `gains` bands spaced evenly in octaves.
+  public var freqMin: Double?
+  public var freqMax: Double?
+  public var gains: [Double]?
+  /// N-point PEQ: a low shelf, peaks, and a high shelf, in rising
+  /// frequency.
+  public var bands: [PeqBand]?
+
+  enum CodingKeys: String, CodingKey {
+    case type
+    case freq, order, gain
+    case fls, qls, gls
+    case fp1, qp1, gp1
+    case fp2, qp2, gp2
+    case fp3, qp3, gp3
+    case fhs, qhs, ghs
+    case freqMin = "freq_min"
+    case freqMax = "freq_max"
+    case gains, bands
+  }
+
+  public static let defaultFreqMin = 20.0
+  public static let defaultFreqMax = 20000.0
+
+  public init(
+    type: BiquadComboType,
+    freq: Double? = nil,
+    order: Int? = nil,
+    gain: Double? = nil,
+    fls: Double? = nil, qls: Double? = nil, gls: Double? = nil,
+    fp1: Double? = nil, qp1: Double? = nil, gp1: Double? = nil,
+    fp2: Double? = nil, qp2: Double? = nil, gp2: Double? = nil,
+    fp3: Double? = nil, qp3: Double? = nil, gp3: Double? = nil,
+    fhs: Double? = nil, qhs: Double? = nil, ghs: Double? = nil,
+    freqMin: Double? = nil, freqMax: Double? = nil,
+    gains: [Double]? = nil,
+    bands: [PeqBand]? = nil
+  ) {
+    self.type = type
+    self.freq = freq
+    self.order = order
+    self.gain = gain
+    self.fls = fls
+    self.qls = qls
+    self.gls = gls
+    self.fp1 = fp1
+    self.qp1 = qp1
+    self.gp1 = gp1
+    self.fp2 = fp2
+    self.qp2 = qp2
+    self.gp2 = gp2
+    self.fp3 = fp3
+    self.qp3 = qp3
+    self.gp3 = gp3
+    self.fhs = fhs
+    self.qhs = qhs
+    self.ghs = ghs
+    self.freqMin = freqMin
+    self.freqMax = freqMax
+    self.gains = gains
+    self.bands = bands
+  }
+}
+
 public enum FilterConfig: Codable, Equatable, Sendable {
   case gain(GainParameters)
   case volume(VolumeParameters)
   case loudness(LoudnessParameters)
   case biquad(BiquadParameters)
+  case delay(DelayParameters)
+  case biquadCombo(BiquadComboParameters)
 
   public var type: FilterType {
     switch self {
@@ -243,6 +441,8 @@ public enum FilterConfig: Codable, Equatable, Sendable {
     case .volume: return .volume
     case .loudness: return .loudness
     case .biquad: return .biquad
+    case .delay: return .delay
+    case .biquadCombo: return .biquadCombo
     }
   }
 
@@ -258,6 +458,11 @@ public enum FilterConfig: Codable, Equatable, Sendable {
 
     case .volume(let params):
       try params.validate()
+    case .delay(let params):
+      try params.validate()
+    case .biquadCombo:
+      // Needs the sample rate; validated where the sections are built.
+      break
     }
   }
 
@@ -283,6 +488,12 @@ public enum FilterConfig: Codable, Equatable, Sendable {
     case .biquad:
       let p = try container.decode(BiquadParameters.self, forKey: .parameters)
       self = .biquad(p)
+    case .delay:
+      let p = try container.decode(DelayParameters.self, forKey: .parameters)
+      self = .delay(p)
+    case .biquadCombo:
+      let p = try container.decode(BiquadComboParameters.self, forKey: .parameters)
+      self = .biquadCombo(p)
 
     }
   }
@@ -299,6 +510,10 @@ public enum FilterConfig: Codable, Equatable, Sendable {
     case .loudness(let p):
       try container.encode(p, forKey: .parameters)
     case .biquad(let p):
+      try container.encode(p, forKey: .parameters)
+    case .delay(let p):
+      try container.encode(p, forKey: .parameters)
+    case .biquadCombo(let p):
       try container.encode(p, forKey: .parameters)
 
     }

@@ -44,6 +44,8 @@ struct FilterSlotKey: Hashable, Sendable {
   var channel: Int
   var occurrence: Int
   var kind: AnyFilter.StateKind
+  /// Section of a combo (0 for other filters).
+  var position: Int = 0
 }
 
 /// Hands out integer IDs for `FilterSlotKey`s. One registry lives as long
@@ -161,17 +163,20 @@ public struct Pipeline: Sendable {
           var chain: [AnyFilter] = []
           var ids: [Int?] = []
           for (name, filterConfig) in zip(names, configs) {
-            var filter = try FilterFactory.create(config: filterConfig, sampleRate: rate)
-            filter.attach(processingParams)
-            if let kind = filter.stateKind {
-              var key = FilterSlotKey(name: name, channel: channel, occurrence: 0, kind: kind)
-              key.occurrence = occurrences[key, default: 0]
-              occurrences[key] = key.occurrence + 1
-              ids.append(registry.id(for: key))
-            } else {
-              ids.append(nil)
+            for part in try FilterFactory.parts(config: filterConfig, sampleRate: rate) {
+              var filter = part.filter
+              filter.attach(processingParams)
+              if let kind = filter.stateKind {
+                var key = FilterSlotKey(
+                  name: name, channel: channel, occurrence: 0, kind: kind, position: part.position)
+                key.occurrence = occurrences[key, default: 0]
+                occurrences[key] = key.occurrence + 1
+                ids.append(registry.id(for: key))
+              } else {
+                ids.append(nil)
+              }
+              chain.append(filter)
             }
-            chain.append(filter)
           }
           if let index = chainOfChannel[channel] {
             chains[index] += chain

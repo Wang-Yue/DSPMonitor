@@ -95,12 +95,16 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
    - **Filter steps** run a chain of filters on one channel.
    - **Mixer steps** route and sum channels into the next working buffer.
 
-   Filters are `gain`, `loudness`, or a `biquads` cascade (13 biquad types,
-   using the Audio EQ Cookbook formulas, in transposed direct form II with
+   Filters are `gain`, `volume`, `loudness`, `delay`, or a `biquads` cascade
+   (13 biquad types, using the Audio EQ Cookbook formulas, in transposed direct form II with
    FMA). Adjacent biquads on the same channel, including ones from different
    pipeline steps, are merged into cascades of up to four sections. Each
    cascade runs in a single pass over the samples, with its state held in
-   registers.
+   registers. A `BiquadCombo` (Butterworth and Linkwitz-Riley crossovers of
+   any order, tilt, five-point and N-point PEQ, graphic EQ) expands into
+   plain biquad sections when the pipeline is built. A `delay` is a ring
+   buffer in ms, µs, s, samples or mm, with an optional Thiran all-pass for
+   the fraction of a sample.
 4. **Hand-off.** The processed chunk is written to a `SampleRing`, a
    lock-free single-producer/single-consumer FIFO whose capacity is eight
    chunks. Frames that don't fit are dropped and counted.
@@ -186,8 +190,10 @@ The design enforces this as follows:
   `devices`. Only `devices` restarts the session; everything else becomes a
   pipeline swap.
 - **State carry-over.** `FilterSlotRegistry` gives every filter instance a
-  stable ID derived from its name and position. At the moment of the swap,
-  the IO thread runs `Pipeline.adoptState`, a single merge pass over the
+  stable ID derived from its name and position (each section of a combo
+  has its own, so a graphic EQ band keeps its state while another band is
+  set to 0 dB). A delay keeps its buffer when its length is unchanged. At
+  the moment of the swap, the IO thread runs `Pipeline.adoptState`, a single merge pass over the
   sorted slot lists, which copies the running state of every instance that
   exists in both pipelines. A slider move therefore only changes
   coefficients. Each UI stage derives its filter and

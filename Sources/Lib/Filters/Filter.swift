@@ -21,6 +21,7 @@ public enum AnyFilter: Filter {
   case volume(VolumeFilter)
   /// One or more biquads in series; see `merged(_:)`.
   case biquads(BiquadCascade)
+  case delay(DelayFilter)
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
     // Move the payload out instead of copying it: a copy would retain any
@@ -38,6 +39,9 @@ public enum AnyFilter: Filter {
     case .biquads(var cascade):
       cascade.process(&samples)
       self = .biquads(cascade)
+    case .delay(var filter):
+      filter.process(&samples)
+      self = .delay(filter)
     }
   }
 
@@ -85,6 +89,7 @@ public enum AnyFilter: Filter {
     case .loudness: .loudness
     case .volume: .volume
     case .biquads: .biquad
+    case .delay: .delay
     }
   }
 
@@ -92,6 +97,7 @@ public enum AnyFilter: Filter {
     case biquad
     case loudness
     case volume
+    case delay
   }
 
   /// Continue from the state of `source` (a filter of the same kind) after
@@ -118,6 +124,9 @@ public enum AnyFilter: Filter {
         }
       }
       self = .biquads(cascade)
+    case .delay(var filter):
+      if case .delay(let old) = source { filter.takeState(from: old) }
+      self = .delay(filter)
     }
   }
 
@@ -136,7 +145,7 @@ public enum AnyFilter: Filter {
     case .volume(var filter):
       filter.attach(parameters)
       self = .volume(filter)
-    case .gain, .biquads:
+    case .gain, .biquads, .delay:
       break
     }
   }
@@ -147,6 +156,34 @@ public enum AnyFilter: Filter {
 /// The Main fader is applied by the master volume built into `Pipeline`;
 /// `.volume` filters follow the aux faders.
 public enum FilterFactory {
+  /// One runtime filter of a configured filter, with its position in the
+  /// filter's layout (always 0, except for the sections of a combo).
+  public struct Part: Sendable {
+    public var position: Int
+    public var filter: AnyFilter
+  }
+
+  /// The runtime filters of `config`, in processing order. Most configs
+  /// give one; a biquad combo gives one per section (none at all for, say,
+  /// a flat graphic EQ).
+  public static func parts(config: FilterConfig, sampleRate: Int) throws -> [Part] {
+    guard case .biquadCombo(let p) = config else {
+      return [Part(position: 0, filter: try create(config: config, sampleRate: sampleRate))]
+    }
+    try p.validate(sampleRate: sampleRate)
+    return try p.sections(sampleRate: sampleRate).map { section in
+      Part(
+        position: section.position,
+        filter: .biquads(
+          BiquadCascade(
+            BiquadFilter(
+              coefficients: try BiquadFilter.computeCoefficients(
+                section.parameters, sampleRate: sampleRate)))))
+    }
+  }
+
+  /// The runtime filter of `config`. A biquad combo can have any number
+  /// of sections, so it is built with `parts` instead.
   public static func create(config: FilterConfig, sampleRate: Int) throws -> AnyFilter {
     try config.validate()
     switch config {
@@ -160,6 +197,10 @@ public enum FilterFactory {
       try p.validate(sampleRate: sampleRate)
       let coefficients = try BiquadFilter.computeCoefficients(p, sampleRate: sampleRate)
       return .biquads(BiquadCascade(BiquadFilter(coefficients: coefficients)))
+    case .delay(let p):
+      return .delay(try DelayFilter(parameters: p, sampleRate: sampleRate))
+    case .biquadCombo:
+      throw ConfigError.invalidFilter("A biquad combo has several sections; build it with parts")
     }
   }
 }

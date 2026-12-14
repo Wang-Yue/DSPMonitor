@@ -55,8 +55,7 @@ extension BiquadParameters {
   }
 }
 
-/// Second-order IIR section, transposed direct form II (the same form the
-/// CamillaDSP reference uses). Coefficients can be replaced in place without
+/// Second-order IIR section, transposed direct form II. Coefficients can be replaced in place without
 /// resetting the delay line, so parameter changes don't click.
 public struct BiquadFilter: Filter {
   private var c: BiquadCoefficients
@@ -226,7 +225,7 @@ public struct BiquadCascade: Filter {
   }
 }
 
-public struct BiquadCoefficients: Sendable {
+public struct BiquadCoefficients: Sendable, Equatable {
   public var b0: Double
   public var b1: Double
   public var b2: Double
