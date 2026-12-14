@@ -75,6 +75,7 @@ test:
 ## bench: Run filter benchmarks in release mode
 bench:
 	@echo "⏱️  Running Filter benchmarks in release mode..."
+	cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml
 	$(SWIFT) test -c release --filter FilterBenchmarkTests
 
 ## clean: Remove all build artifacts

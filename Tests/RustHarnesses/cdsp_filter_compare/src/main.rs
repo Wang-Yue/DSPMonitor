@@ -401,9 +401,15 @@ fn main() {
                     let multi = args.get(3).map(|s| s == "multi").unwrap_or(false);
                     let chunk_size: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1024);
                     let iters: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(10);
+                    let conv_lengths = args
+                        .get(6)
+                        .and_then(|s| s.parse().ok())
+                        .map(|taps| vec![taps, taps])
+                        .unwrap_or_else(|| vec![32768, 65536]);
                     let samplerate = 48000;
 
-                    let mut pipeline = build_camilladsp_pipeline(chunk_size, multi, &[32768, 65536]);
+                    let mut pipeline =
+                        build_camilladsp_pipeline(chunk_size, multi, &conv_lengths);
 
                     for _ in 0..20 {
                         let chunk = make_camilla_chunk(4, chunk_size, samplerate);
