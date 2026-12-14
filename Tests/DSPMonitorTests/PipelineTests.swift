@@ -553,9 +553,9 @@ import Testing
     func shape(_ chain: [AnyFilter]) -> [Int] {
       chain.map { if case .biquads(let c) = $0 { c.count } else { 0 } }
     }
-    // Channel 0: lp hp pk1 pk2 ls -> 4 + 1; channel 1: lp hp pk1 -> 3;
+    // Channel 0: lp hp pk1 pk2 ls -> 5; channel 1: lp hp pk1 -> 3;
     // after the mixer, a separate chain for channel 0.
-    #expect(pipeline.chains.map(shape) == [[4, 1], [3], [1]])
+    #expect(pipeline.chains.map(shape) == [[5], [3], [1]])
 
     // Reference: every biquad on its own, in config order.
     func make(_ name: String) -> BiquadFilter {

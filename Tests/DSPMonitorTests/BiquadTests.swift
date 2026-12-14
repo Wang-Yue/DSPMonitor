@@ -441,6 +441,8 @@ func isCloseRelative(_ left: Double, _ right: Double, _ maxdiff: Double) -> Bool
       BiquadParameters(type: .lowshelf, freq: 120, gain: -4, slope: 12),
       BiquadParameters(type: .highshelf, freq: 6000, gain: 3, slope: 6),
       BiquadParameters(type: .peaking, freq: 250, gain: -9, q: 4),
+      BiquadParameters(type: .highpass, freq: 60, q: 0.707),
+      BiquadParameters(type: .peaking, freq: 3800, gain: 2, q: 1.4),
     ]
     return params.map { BiquadCoefficients.compute(parameters: $0, sampleRate: 48000)! }
   }()
@@ -453,7 +455,7 @@ func isCloseRelative(_ left: Double, _ right: Double, _ maxdiff: Double) -> Bool
     }
   }
 
-  @Test(arguments: 1...4)
+  @Test(arguments: 1...8)
   func MatchesSequentialSectionsExactly(count: Int) {
     var cascade = BiquadCascade(BiquadFilter(coefficients: Self.sections[0]))
     for c in Self.sections[1..<count] {
@@ -495,7 +497,7 @@ func isCloseRelative(_ left: Double, _ right: Double, _ maxdiff: Double) -> Bool
       }
     }
 
-    #expect(shape(AnyFilter.merged(Array(repeating: biquad, count: 6))) == ["b4", "b2"])
+    #expect(shape(AnyFilter.merged(Array(repeating: biquad, count: 10))) == ["b8", "b2"])
     #expect(shape(AnyFilter.merged([biquad, biquad, gain, biquad])) == ["b2", "x", "b1"])
     #expect(shape(AnyFilter.merged([gain, gain])) == ["x", "x"])
     #expect(AnyFilter.merged([]).isEmpty)

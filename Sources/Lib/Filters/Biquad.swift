@@ -181,17 +181,15 @@ public struct BiquadFilter: Filter {
 ///
 /// One pass per biquad waits on each section's own sample-to-sample
 /// dependency. Running the sections together lets section k work on
-/// sample n while section k-1 already works on sample n+1, and keeps every
-/// section's state in registers. At 128 frames, four sections run ~2x
-/// faster than four separate passes (~3x at 512). The output is
+/// sample n while section k-1 already works on sample n+1. The output is
 /// bit-identical to running the sections one after another.
 ///
 /// Sections are stored inline (no heap), so copying a cascade never
 /// shares storage and mutating one never triggers copy-on-write.
 public struct BiquadCascade: Filter {
-  public static let capacity = 4
+  public static let capacity = 8
 
-  private var storage: InlineArray<4, BiquadFilter>
+  private var storage: InlineArray<8, BiquadFilter>
   public private(set) var count: Int
 
   public init(_ first: BiquadFilter) {
@@ -245,10 +243,45 @@ public struct BiquadCascade: Filter {
       var (a, b, c) = (storage[0], storage[1], storage[2])
       for i in samples.indices { samples[i] = c.tick(b.tick(a.tick(samples[i]))) }
       (storage[0], storage[1], storage[2]) = (a, b, c)
-    default:
+    case 4:
       var (a, b, c, d) = (storage[0], storage[1], storage[2], storage[3])
       for i in samples.indices { samples[i] = d.tick(c.tick(b.tick(a.tick(samples[i])))) }
       (storage[0], storage[1], storage[2], storage[3]) = (a, b, c, d)
+    case 5:
+      var (a, b, c, d, e) = (storage[0], storage[1], storage[2], storage[3], storage[4])
+      for i in samples.indices {
+        samples[i] = e.tick(d.tick(c.tick(b.tick(a.tick(samples[i])))))
+      }
+      (storage[0], storage[1], storage[2], storage[3], storage[4]) = (a, b, c, d, e)
+    case 6:
+      var (a, b, c, d, e, f) =
+        (storage[0], storage[1], storage[2], storage[3], storage[4], storage[5])
+      for i in samples.indices {
+        samples[i] = f.tick(e.tick(d.tick(c.tick(b.tick(a.tick(samples[i]))))))
+      }
+      (storage[0], storage[1], storage[2], storage[3], storage[4], storage[5]) =
+        (a, b, c, d, e, f)
+    case 7:
+      var (a, b, c, d, e, f, g) =
+        (storage[0], storage[1], storage[2], storage[3], storage[4], storage[5], storage[6])
+      for i in samples.indices {
+        samples[i] = g.tick(f.tick(e.tick(d.tick(c.tick(b.tick(a.tick(samples[i])))))))
+      }
+      (storage[0], storage[1], storage[2], storage[3], storage[4], storage[5], storage[6]) =
+        (a, b, c, d, e, f, g)
+    default:
+      var (a, b, c, d, e, f, g, h) =
+        (
+          storage[0], storage[1], storage[2], storage[3], storage[4], storage[5], storage[6],
+          storage[7]
+        )
+      for i in samples.indices {
+        samples[i] = h.tick(g.tick(f.tick(e.tick(d.tick(c.tick(b.tick(a.tick(samples[i]))))))))
+      }
+      (
+        storage[0], storage[1], storage[2], storage[3], storage[4], storage[5], storage[6],
+        storage[7]
+      ) = (a, b, c, d, e, f, g, h)
     }
   }
 }
