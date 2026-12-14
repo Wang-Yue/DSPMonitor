@@ -64,7 +64,7 @@ let package = Package(
     ),
     .target(
       name: "DSPFilters",
-      dependencies: ["DSPConfig", "DSPAudio"],
+      dependencies: ["DSPConfig", "DSPAudio", "DSPFFT"],
       path: "Sources/Lib/Filters",
       swiftSettings: libSettings
     ),

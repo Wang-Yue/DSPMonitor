@@ -9,6 +9,7 @@ public enum FilterType: String, Codable, Equatable, Sendable {
   case biquad = "Biquad"
   case delay = "Delay"
   case biquadCombo = "BiquadCombo"
+  case conv = "Conv"
 }
 
 public enum GainScale: String, Codable, Equatable, Sendable {
@@ -440,6 +441,137 @@ public struct BiquadComboParameters: Codable, Equatable, Sendable {
   }
 }
 
+// MARK: - Convolution
+
+/// Where a convolution filter's coefficients come from.
+public enum ConvType: String, Codable, Equatable, Hashable, Sendable {
+  /// Listed inline in `values`.
+  case values = "Values"
+  /// One channel of a WAV file.
+  case wav = "Wav"
+  /// A headerless file: binary samples in `format`, or text (one number
+  /// per line) with format `TEXT`.
+  case raw = "Raw"
+  /// A unit impulse of `length` taps (a pass-through, for testing).
+  case dummy = "Dummy"
+}
+
+/// Sample encodings of a raw coefficient file.
+public enum RawSampleFormat: String, CaseIterable, Sendable {
+  case text = "TEXT"
+  case s16 = "S16_LE"
+  case s24Packed = "S24_3_LE"
+  case s24RightJustified = "S24_4_RJ_LE"
+  case s24LeftJustified = "S24_4_LJ_LE"
+  case s32 = "S32_LE"
+  case f32 = "F32_LE"
+  case f64 = "F64_LE"
+
+  /// Bytes per sample (0 for text).
+  public var bytes: Int {
+    switch self {
+    case .text: 0
+    case .s16: 2
+    case .s24Packed: 3
+    case .s24RightJustified, .s24LeftJustified, .s32, .f32: 4
+    case .f64: 8
+    }
+  }
+}
+
+/// A `Conv` filter: FIR convolution with an impulse response.
+public struct ConvParameters: Codable, Equatable, Hashable, Sendable {
+  /// Longest supported impulse response, in taps.
+  public static let maxLength = 10_000_000
+
+  public var type: ConvType
+  /// Coefficients, for `values`.
+  public var values: [Double]?
+  /// Path of the coefficient file, for `wav` and `raw`.
+  public var filename: String?
+  /// Sample encoding of a raw file (a `RawSampleFormat` name; TEXT when
+  /// omitted).
+  public var format: String?
+  /// Channel to read from a WAV file (0 when omitted).
+  public var channel: Int?
+  /// Taps of a dummy filter.
+  public var length: Int?
+  /// Bytes (binary) or lines (text) to skip at the start of a raw file.
+  public var skipBytesLines: Int?
+  /// Bytes or lines to read from a raw file after the skip (all when 0 or
+  /// omitted).
+  public var readBytesLines: Int?
+
+  enum CodingKeys: String, CodingKey {
+    case type, values, filename, format, channel, length
+    case skipBytesLines = "skip_bytes_lines"
+    case readBytesLines = "read_bytes_lines"
+  }
+
+  public init(
+    type: ConvType,
+    values: [Double]? = nil,
+    filename: String? = nil,
+    format: String? = nil,
+    channel: Int? = nil,
+    length: Int? = nil,
+    skipBytesLines: Int? = nil,
+    readBytesLines: Int? = nil
+  ) {
+    self.type = type
+    self.values = values
+    self.filename = filename
+    self.format = format
+    self.channel = channel
+    self.length = length
+    self.skipBytesLines = skipBytesLines
+    self.readBytesLines = readBytesLines
+  }
+
+  /// The raw file's sample format, or `nil` for an unknown name.
+  public var rawFormat: RawSampleFormat? {
+    RawSampleFormat(rawValue: (format ?? RawSampleFormat.text.rawValue).uppercased())
+  }
+
+  /// Checks what can be checked without reading a file.
+  public func validate() throws {
+    switch type {
+    case .values:
+      guard let values, !values.isEmpty else {
+        throw ConfigError.invalidFilter("Conv 'values' must not be empty")
+      }
+      guard values.count <= Self.maxLength else {
+        throw ConfigError.invalidFilter("Conv 'values' has more than \(Self.maxLength) taps")
+      }
+      if let index = values.firstIndex(where: { !$0.isFinite }) {
+        throw ConfigError.invalidFilter("Conv coefficient \(index) is not a finite number")
+      }
+    case .wav, .raw:
+      guard let filename, !filename.isEmpty else {
+        throw ConfigError.invalidFilter("Conv filter needs a filename")
+      }
+      if type == .wav, let channel, channel < 0 {
+        throw ConfigError.invalidFilter("Conv 'channel' cannot be negative")
+      }
+      if type == .raw {
+        guard rawFormat != nil else {
+          throw ConfigError.invalidFilter(
+            "Unsupported raw sample format '\(format ?? "")' for '\(filename)'")
+        }
+        if (skipBytesLines ?? 0) < 0 || (readBytesLines ?? 0) < 0 {
+          throw ConfigError.invalidFilter(
+            "Conv 'skip_bytes_lines' and 'read_bytes_lines' cannot be negative")
+        }
+      }
+    case .dummy:
+      guard let length, length > 0, length <= Self.maxLength else {
+        throw ConfigError.invalidFilter(
+          "Conv dummy 'length' must be in [1, \(Self.maxLength)]")
+      }
+    }
+  }
+}
+
 public enum FilterConfig: Codable, Equatable, Sendable {
   case gain(GainParameters)
   case volume(VolumeParameters)
@@ -447,6 +579,7 @@ public enum FilterConfig: Codable, Equatable, Sendable {
   case biquad(BiquadParameters)
   case delay(DelayParameters)
   case biquadCombo(BiquadComboParameters)
+  case conv(ConvParameters)
 
   public var type: FilterType {
     switch self {
@@ -456,6 +589,7 @@ public enum FilterConfig: Codable, Equatable, Sendable {
     case .biquad: return .biquad
     case .delay: return .delay
     case .biquadCombo: return .biquadCombo
+    case .conv: return .conv
     }
   }
 
@@ -476,6 +610,8 @@ public enum FilterConfig: Codable, Equatable, Sendable {
     case .biquadCombo:
       // Needs the sample rate; validated where the sections are built.
       break
+    case .conv(let params):
+      try params.validate()
     }
   }
 
@@ -507,7 +643,9 @@ public enum FilterConfig: Codable, Equatable, Sendable {
     case .biquadCombo:
       let p = try container.decode(BiquadComboParameters.self, forKey: .parameters)
       self = .biquadCombo(p)
-
+    case .conv:
+      let p = try container.decode(ConvParameters.self, forKey: .parameters)
+      self = .conv(p)
     }
   }
 
@@ -528,7 +666,8 @@ public enum FilterConfig: Codable, Equatable, Sendable {
       try container.encode(p, forKey: .parameters)
     case .biquadCombo(let p):
       try container.encode(p, forKey: .parameters)
-
+    case .conv(let p):
+      try container.encode(p, forKey: .parameters)
     }
   }
 }

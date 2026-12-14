@@ -142,6 +142,7 @@ public struct Pipeline: Sendable {
     // two mixers can run as one chain, which lets biquads from different
     // steps merge into one cascade.
     var chainOfChannel: [Int: Int] = [:]
+    let kernels = ConvolutionKernelCache()
 
     for step in config.pipeline ?? [] {
       switch step.type {
@@ -163,7 +164,8 @@ public struct Pipeline: Sendable {
           var chain: [AnyFilter] = []
           var ids: [Int?] = []
           for (name, filterConfig) in zip(names, configs) {
-            for part in try FilterFactory.parts(config: filterConfig, sampleRate: rate) {
+            for part in try FilterFactory.parts(
+              config: filterConfig, sampleRate: rate, chunkSize: frames, kernels: kernels) {
               var filter = part.filter
               filter.attach(processingParams)
               if let kind = filter.stateKind {

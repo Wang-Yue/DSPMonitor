@@ -22,6 +22,7 @@ public enum AnyFilter: Filter {
   /// One or more biquads in series; see `merged(_:)`.
   case biquads(BiquadCascade)
   case delay(DelayFilter)
+  case convolution(ConvolutionFilter)
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
     // Move the payload out instead of copying it: a copy would retain any
@@ -42,6 +43,9 @@ public enum AnyFilter: Filter {
     case .delay(var filter):
       filter.process(&samples)
       self = .delay(filter)
+    case .convolution(var filter):
+      filter.process(&samples)
+      self = .convolution(filter)
     }
   }
 
@@ -90,6 +94,7 @@ public enum AnyFilter: Filter {
     case .volume: .volume
     case .biquads: .biquad
     case .delay: .delay
+    case .convolution: .convolution
     }
   }
 
@@ -98,6 +103,7 @@ public enum AnyFilter: Filter {
     case loudness
     case volume
     case delay
+    case convolution
   }
 
   /// Continue from the state of `source` (a filter of the same kind) after
@@ -127,6 +133,9 @@ public enum AnyFilter: Filter {
     case .delay(var filter):
       if case .delay(let old) = source { filter.takeState(from: old) }
       self = .delay(filter)
+    case .convolution(var filter):
+      if case .convolution(let old) = source { filter.takeState(from: old) }
+      self = .convolution(filter)
     }
   }
 
@@ -145,7 +154,7 @@ public enum AnyFilter: Filter {
     case .volume(var filter):
       filter.attach(parameters)
       self = .volume(filter)
-    case .gain, .biquads, .delay:
+    case .gain, .biquads, .delay, .convolution:
       break
     }
   }
@@ -156,6 +165,9 @@ public enum AnyFilter: Filter {
 /// The Main fader is applied by the master volume built into `Pipeline`;
 /// `.volume` filters follow the aux faders.
 public enum FilterFactory {
+  /// Block length of a convolution built without an explicit chunk size.
+  public static let defaultChunkSize = 1024
+
   /// One runtime filter of a configured filter, with its position in the
   /// filter's layout (always 0, except for the sections of a combo).
   public struct Part: Sendable {
@@ -166,9 +178,20 @@ public enum FilterFactory {
   /// The runtime filters of `config`, in processing order. Most configs
   /// give one; a biquad combo gives one per section (none at all for, say,
   /// a flat graphic EQ).
-  public static func parts(config: FilterConfig, sampleRate: Int) throws -> [Part] {
+  ///
+  /// A convolution processes blocks of `chunkSize` samples; it gets its
+  /// kernel from `kernels`, so filters built with one cache share kernels.
+  public static func parts(
+    config: FilterConfig, sampleRate: Int, chunkSize: Int = defaultChunkSize,
+    kernels: ConvolutionKernelCache? = nil
+  ) throws -> [Part] {
     guard case .biquadCombo(let p) = config else {
-      return [Part(position: 0, filter: try create(config: config, sampleRate: sampleRate))]
+      return [
+        Part(
+          position: 0,
+          filter: try create(
+            config: config, sampleRate: sampleRate, chunkSize: chunkSize, kernels: kernels))
+      ]
     }
     try p.validate(sampleRate: sampleRate)
     return try p.sections(sampleRate: sampleRate).map { section in
@@ -184,7 +207,10 @@ public enum FilterFactory {
 
   /// The runtime filter of `config`. A biquad combo can have any number
   /// of sections, so it is built with `parts` instead.
-  public static func create(config: FilterConfig, sampleRate: Int) throws -> AnyFilter {
+  public static func create(
+    config: FilterConfig, sampleRate: Int, chunkSize: Int = defaultChunkSize,
+    kernels: ConvolutionKernelCache? = nil
+  ) throws -> AnyFilter {
     try config.validate()
     switch config {
     case .gain(let p):
@@ -199,6 +225,10 @@ public enum FilterFactory {
       return .biquads(BiquadCascade(BiquadFilter(coefficients: coefficients)))
     case .delay(let p):
       return .delay(try DelayFilter(parameters: p, sampleRate: sampleRate))
+    case .conv(let p):
+      let cache = kernels ?? ConvolutionKernelCache()
+      return .convolution(
+        try ConvolutionFilter(kernel: cache.kernel(p, segmentLength: chunkSize)))
     case .biquadCombo:
       throw ConfigError.invalidFilter("A biquad combo has several sections; build it with parts")
     }

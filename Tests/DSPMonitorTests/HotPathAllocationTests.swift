@@ -209,6 +209,20 @@ private enum AllocationCounter {
     }
   }
 
+  @Test func Convolution_AllocationFree() throws {
+    // Three segments, so the history ring and the multiply-accumulate run.
+    let taps = (0..<2500).map { i in exp(-Double(i) / 300) * (i % 2 == 0 ? 1 : -0.5) }
+    var filter = try FilterFactory.create(
+      config: .conv(ConvParameters(type: .values, values: taps)), sampleRate: 44100,
+      chunkSize: 1024)
+    var wave = sine(frames: 1024, freqHz: 1000, sampleRate: 44100)
+
+    assertAllocationFree(label: "Convolution") { _ in
+      var span = wave.mutableSpan
+      filter.process(&span)
+    }
+  }
+
   @Test func RealFFT_AllocationFree() throws {
     let fft = try RealFFT(length: 2048)
     let wave = sine(frames: 2048, freqHz: 1000, sampleRate: 44100)
