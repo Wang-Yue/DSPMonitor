@@ -1,0 +1,5 @@
+module CFFTW [system] {
+  header "shim.h"
+  link "fftw3"
+  export *
+}

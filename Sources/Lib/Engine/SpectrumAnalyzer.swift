@@ -13,9 +13,9 @@
 //
 // Runs on the control side (the engine actor), never on the IO thread.
 
-import Accelerate
 import DSPAudio
 import DSPConfig
+import DSPFFT
 import Foundation
 
 final class SpectrumAnalyzer {
@@ -28,12 +28,13 @@ final class SpectrumAnalyzer {
   }
 
   private var fftLength = 0
-  private var dft: vDSP.DiscreteFourierTransform<Float>?
-  private var window: [Float] = []
+  private var fft: RealFFT?
+  private var window: [Double] = []
   private var windowSum: Double = 0
-  private var imaginaryIn: [Float] = []
-  private var real: [Float] = []
-  private var imaginary: [Float] = []
+  private var windowed: [Double] = []
+  private var real: [Double] = []
+  private var imaginary: [Double] = []
+  private var db: [Float] = []
 
   private var plan: Plan?
   private var frequencies: [Float] = []
@@ -60,22 +61,22 @@ final class SpectrumAnalyzer {
     }
     let n = Self.fftLength(minFreq: minFreq, sampleRate: sampleRate, capacity: history.capacity)
     try configure(length: n)
-    guard let samples = history.latestMono(n, channel: channel), let dft else {
+    guard let samples = history.latestMono(n, channel: channel), let fft else {
       throw AudioBackendError.bufferEmpty
     }
 
-    let windowed = vDSP.multiply(samples, window)
-    dft.transform(
-      inputReal: windowed, inputImaginary: imaginaryIn,
-      outputReal: &real, outputImaginary: &imaginary)
+    for i in 0..<n { windowed[i] = Double(samples[i]) * window[i] }
+    var realSpan = real.mutableSpan
+    var imaginarySpan = imaginary.mutableSpan
+    fft.forward(windowed.span, real: &realSpan, imag: &imaginarySpan)
 
     let half = n / 2
-    let scale = Float(2 / windowSum)
-    var magnitudes = vDSP.hypot(real[0...half], imaginary[0...half])
-    vDSP.multiply(scale, magnitudes, result: &magnitudes)
-    magnitudes[0] *= 0.5
-    magnitudes[half] *= 0.5
-    let db = vDSP.amplitudeToDecibels(magnitudes, zeroReference: 1)
+    let scale = 2 / windowSum
+    for k in 0...half {
+      var magnitude = scale * (real[k] * real[k] + imaginary[k] * imaginary[k]).squareRoot()
+      if k == 0 || k == half { magnitude *= 0.5 }
+      db[k] = Float(20 * log10(magnitude))
+    }
 
     preparePlan(
       Plan(
@@ -87,7 +88,7 @@ final class SpectrumAnalyzer {
       let range = ranges[i]
       out[i] =
         range.low <= range.high
-        ? vDSP.maximum(db[range.low...range.high])
+        ? db[range.low...range.high].max() ?? db[range.nearest]
         : db[range.nearest]
     }
     return Spectrum(frequencies: frequencies, magnitudes: out)
@@ -95,14 +96,10 @@ final class SpectrumAnalyzer {
 
   private func configure(length n: Int) throws {
     guard n != fftLength else { return }
-    guard
-      let setup = try? vDSP.DiscreteFourierTransform<Float>(
-        previous: dft, count: n, direction: .forward, transformType: .complexComplex,
-        ofType: Float.self)
-    else {
+    guard let setup = try? RealFFT(length: n) else {
       throw AudioBackendError.spectrumCompute(message: "unsupported FFT length \(n)")
     }
-    dft = setup
+    fft = setup
     fftLength = n
     // Symmetric Hann window, summed in double precision so long windows
     // keep their accuracy.
@@ -110,12 +107,13 @@ final class SpectrumAnalyzer {
     window = (0..<n).map { i in
       let w = n > 1 ? 0.5 * (1 - cos(2 * Double.pi * Double(i) / Double(n - 1))) : 1
       sum += w
-      return Float(w)
+      return w
     }
     windowSum = sum
-    imaginaryIn = [Float](repeating: 0, count: n)
-    real = [Float](repeating: 0, count: n)
-    imaginary = [Float](repeating: 0, count: n)
+    windowed = [Double](repeating: 0, count: n)
+    real = [Double](repeating: 0, count: n / 2 + 1)
+    imaginary = real
+    db = [Float](repeating: 0, count: n / 2 + 1)
   }
 
   private func preparePlan(_ next: Plan) {

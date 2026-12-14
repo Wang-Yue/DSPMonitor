@@ -25,6 +25,16 @@ make bench                    # Runs benchmarks (Pure Swift engine only)
 make clean                    # Removes all build artifacts
 ```
 
+### FFT Backend
+
+The library's real FFT (`DSPFFT`) uses vDSP from Accelerate on Apple platforms. On systems without Accelerate it uses [FFTW](https://www.fftw.org) (`brew install fftw` or `apt install libfftw3-dev`). To build or test with FFTW on macOS, enable the `FFTW` package trait:
+
+```bash
+swift test --traits FFTW
+```
+
+FFTW is licensed under the GPL, so a binary built with FFTW is covered by the GPL. The default macOS build does not link FFTW.
+
 ## What You Can Do
 
 DSPMonitor empowers you to take full control of your audio experience with a suite of professional-grade DSP features, inspired by high-end audio hardware like the RME ADI-2 DAC.
@@ -257,6 +267,7 @@ buffers records and publishes them to the console view in batches at 10 Hz.
 |---|---|---|
 | `DSPConfig` | `Sources/Lib/Config` | Configuration schema, validation, log levels |
 | `DSPAudio` | `Sources/Lib/Audio` | `AudioChunk`, `SampleRing`, `ProcessingParameters`, `DSPOps` kernels |
+| `DSPFFT` | `Sources/Lib/FFT` | `RealFFT`, a real FFT with vDSP and FFTW backends |
 | `DSPLogging` | `Sources/Lib/Logging` | `Logger` and the log handler |
 | `DSPFilters` | `Sources/Lib/Filters` | Biquads and cascades, gain, volume, loudness |
 | `DSPMixer` | `Sources/Lib/Mixer` | Channel routing and summing |

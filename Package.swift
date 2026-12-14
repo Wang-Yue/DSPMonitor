@@ -5,6 +5,15 @@ import PackageDescription
 /// construct must be acknowledged with `unsafe`.
 let libSettings: [SwiftSetting] = [.strictMemorySafety()]
 
+/// The real FFT uses vDSP on Apple systems and FFTW everywhere else. The
+/// `FFTW` trait selects FFTW on Apple systems too, so both backends can be
+/// built and tested on a Mac (`swift test --traits FFTW`).
+#if canImport(Darwin)
+  let fftw: Target.Dependency = .target(name: "CFFTW", condition: .when(traits: ["FFTW"]))
+#else
+  let fftw: Target.Dependency = "CFFTW"
+#endif
+
 let package = Package(
   name: "DSPMonitor",
   platforms: [.macOS(.v26)],
@@ -12,9 +21,24 @@ let package = Package(
     .executable(name: "DSPMonitor", targets: ["DSPMonitor"]),
     .library(name: "DSPLib", targets: ["DSPLib"]),
   ],
+  traits: [
+    .trait(name: "FFTW", description: "Use FFTW instead of vDSP for the real FFT.")
+  ],
   dependencies: [],
   targets: [
     // Core DSP Targets
+    .systemLibrary(
+      name: "CFFTW",
+      path: "Sources/CFFTW",
+      pkgConfig: "fftw3",
+      providers: [.brew(["fftw"]), .apt(["libfftw3-dev"])]
+    ),
+    .target(
+      name: "DSPFFT",
+      dependencies: [fftw],
+      path: "Sources/Lib/FFT",
+      swiftSettings: libSettings
+    ),
     .target(
       name: "DSPConfig",
       path: "Sources/Lib/Config",
@@ -69,7 +93,7 @@ let package = Package(
     .target(
       name: "DSPEngine",
       dependencies: [
-        "DSPConfig", "DSPAudio", "DSPPipeline", "DSPBackend", "DSPLogging",
+        "DSPConfig", "DSPAudio", "DSPFFT", "DSPPipeline", "DSPBackend", "DSPLogging",
       ],
       path: "Sources/Lib/Engine",
       swiftSettings: libSettings
@@ -79,7 +103,7 @@ let package = Package(
     .target(
       name: "DSPLib",
       dependencies: [
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFilters",
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFFT", "DSPFilters",
         "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
       path: "Sources/DSPLib",
@@ -89,7 +113,7 @@ let package = Package(
       name: "DSPMonitor",
       dependencies: [
         "DSPLib",
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFilters",
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFFT", "DSPFilters",
         "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
       path: "Sources/DSPMonitor",

@@ -17,6 +17,7 @@ import Testing
 
 @testable import DSPAudio
 @testable import DSPConfig
+@testable import DSPFFT
 @testable import DSPFilters
 @testable import DSPLogging
 @testable import DSPMixer
@@ -205,6 +206,22 @@ private enum AllocationCounter {
     assertAllocationFree(label: "Delay") { _ in
       var span = wave.mutableSpan
       filter.process(&span)
+    }
+  }
+
+  @Test func RealFFT_AllocationFree() throws {
+    let fft = try RealFFT(length: 2048)
+    let wave = sine(frames: 2048, freqHz: 1000, sampleRate: 44100)
+    var real = [PrcFmt](repeating: 0, count: fft.spectrumLength)
+    var imag = real
+    var back = wave
+
+    assertAllocationFree(label: "RealFFT") { _ in
+      var r = real.mutableSpan
+      var i = imag.mutableSpan
+      fft.forward(wave.span, real: &r, imag: &i)
+      var out = back.mutableSpan
+      fft.inverse(real: real.span, imag: imag.span, into: &out)
     }
   }
 
