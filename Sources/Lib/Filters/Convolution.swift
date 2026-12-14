@@ -26,8 +26,8 @@ public struct ConvolutionKernel: Sendable {
     guard !taps.isEmpty else {
       throw ConfigError.invalidFilter("Conv filter has no coefficients")
     }
-    let fftLength = RealFFT.goodLength(atLeast: 2 * segmentLength)
-    let fft = try RealFFT(length: fftLength)
+    let fftLength = RealFFT<Double>.goodLength(atLeast: 2 * segmentLength)
+    let fft = try RealFFT<Double>(length: fftLength)
     self.segmentLength = segmentLength
     self.fftLength = fftLength
     segments = (taps.count + segmentLength - 1) / segmentLength
@@ -99,7 +99,7 @@ public final class ConvolutionKernelCache {
 public struct ConvolutionFilter: Filter {
   public let kernel: ConvolutionKernel
   /// Not reentrant; this filter is its only user.
-  private let fft: RealFFT
+  private let fft: RealFFT<Double>
   /// Spectra of past input blocks, `kernel.bins` per slot; slot `newest` is
   /// the latest.
   private var historyReal: [Double]
@@ -114,7 +114,7 @@ public struct ConvolutionFilter: Filter {
 
   public init(kernel: ConvolutionKernel) throws {
     self.kernel = kernel
-    fft = try RealFFT(length: kernel.fftLength)
+    fft = try RealFFT<Double>(length: kernel.fftLength)
     historyReal = [Double](repeating: 0, count: kernel.segments * kernel.bins)
     historyImag = historyReal
     block = [Double](repeating: 0, count: kernel.fftLength)
@@ -149,7 +149,7 @@ public struct ConvolutionFilter: Filter {
   /// their spans can be open at the same time.
   private static func convolve(
     _ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int,
-    kernel: ConvolutionKernel, fft: RealFFT, newest: Int,
+    kernel: ConvolutionKernel, fft: RealFFT<Double>, newest: Int,
     block: inout [Double], historyReal: inout [Double], historyImag: inout [Double],
     sumReal: inout [Double], sumImag: inout [Double], result: inout [Double],
     overlap: inout [Double]

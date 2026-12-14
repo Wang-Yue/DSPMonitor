@@ -1,4 +1,5 @@
-// RealFFT - Forward and inverse FFT of a real signal of even length N.
+// RealFFT - Forward and inverse FFT of a real signal of even length N, in
+// single or double precision (`RealFFT<Float>`, `RealFFT<Double>`).
 //
 //   forward: the unscaled DFT X[k] = Σ x[n]·e^(-2πi·kn/N) for k = 0...N/2
 //            (N/2 + 1 bins), as separate real and imaginary parts. The
@@ -7,12 +8,28 @@
 //            inverse(forward(x)) = N·x.
 //
 // The backend is vDSP on Apple systems and FFTW elsewhere, or everywhere
-// with the `FFTW` package trait.
+// with the `FFTW` package trait. Both precisions use the same backend.
 //
 // Creating a RealFFT allocates and plans, so do it off the IO thread.
 // `forward` and `inverse` neither allocate nor lock, so they are safe on the
 // IO thread. An instance owns its scratch buffers: use it from one thread at
 // a time.
+
+/// A sample type RealFFT transforms: `Float` or `Double`.
+public protocol FFTScalar: BinaryFloatingPoint, BitwiseCopyable, Sendable {}
+
+extension Float: FFTScalar {}
+extension Double: FFTScalar {}
+
+/// One backend's transform of one length and precision. The backends work
+/// on whole vectors, so calls through this protocol cost a dispatch per
+/// transform, not per sample.
+protocol FFTEngine<Scalar>: AnyObject {
+  associatedtype Scalar: FFTScalar
+  func forward(
+    _ input: Span<Scalar>, real: inout MutableSpan<Scalar>, imag: inout MutableSpan<Scalar>)
+  func inverse(real: Span<Scalar>, imag: Span<Scalar>, into output: inout MutableSpan<Scalar>)
+}
 
 public enum RealFFTError: Error, Equatable, CustomStringConvertible {
   case unsupportedLength(Int)
@@ -20,28 +37,30 @@ public enum RealFFTError: Error, Equatable, CustomStringConvertible {
   public var description: String {
     switch self {
     case .unsupportedLength(let n):
-      "RealFFT: unsupported length \(n) for the \(RealFFT.backendName) backend"
+      "RealFFT: unsupported length \(n) for the \(FFTBackend.name) backend"
     }
   }
 }
 
-public final class RealFFT: @unchecked Sendable {
+public final class RealFFT<Scalar: FFTScalar>: @unchecked Sendable {
   /// Time-domain length N.
   public let length: Int
   /// Number of complex bins, N/2 + 1.
   public var spectrumLength: Int { length / 2 + 1 }
 
-  private let backend: FFTBackend
+  private let engine: any FFTEngine<Scalar>
 
   /// Name of the backend in use, `"vDSP"` or `"FFTW"`.
   public static var backendName: String { FFTBackend.name }
 
   public init(length: Int) throws {
-    guard Self.isSupported(length: length), let backend = FFTBackend(length: length) else {
+    guard Self.isSupported(length: length),
+      let engine = FFTBackend.engine(Scalar.self, length: length)
+    else {
       throw RealFFTError.unsupportedLength(length)
     }
     self.length = length
-    self.backend = backend
+    self.engine = engine
   }
 
   /// Whether the backend can transform `length` samples. FFTW handles any
@@ -61,26 +80,26 @@ public final class RealFFT: @unchecked Sendable {
 
   /// Transforms `input` (N samples) into `real` and `imag` (N/2 + 1 each).
   public func forward(
-    _ input: Span<Double>, real: inout MutableSpan<Double>, imag: inout MutableSpan<Double>
+    _ input: Span<Scalar>, real: inout MutableSpan<Scalar>, imag: inout MutableSpan<Scalar>
   ) {
     precondition(input.count == length, "RealFFT.forward: input must have \(length) samples")
     precondition(
       real.count == spectrumLength && imag.count == spectrumLength,
       "RealFFT.forward: output must have \(spectrumLength) bins")
-    backend.forward(input, real: &real, imag: &imag)
+    engine.forward(input, real: &real, imag: &imag)
   }
 
   /// Transforms `real` and `imag` (N/2 + 1 bins each) into `output` (N
   /// samples), scaled by N. The imaginary parts of bin 0 and bin N/2 are
   /// ignored.
   public func inverse(
-    real: Span<Double>, imag: Span<Double>, into output: inout MutableSpan<Double>
+    real: Span<Scalar>, imag: Span<Scalar>, into output: inout MutableSpan<Scalar>
   ) {
     precondition(
       real.count == spectrumLength && imag.count == spectrumLength,
       "RealFFT.inverse: input must have \(spectrumLength) bins")
     precondition(output.count == length, "RealFFT.inverse: output must have \(length) samples")
-    backend.inverse(real: real, imag: imag, into: &output)
+    engine.inverse(real: real, imag: imag, into: &output)
   }
 }
 

@@ -224,13 +224,29 @@ private enum AllocationCounter {
   }
 
   @Test func RealFFT_AllocationFree() throws {
-    let fft = try RealFFT(length: 2048)
+    let fft = try RealFFT<Double>(length: 2048)
     let wave = sine(frames: 2048, freqHz: 1000, sampleRate: 44100)
     var real = [PrcFmt](repeating: 0, count: fft.spectrumLength)
     var imag = real
     var back = wave
 
     assertAllocationFree(label: "RealFFT") { _ in
+      var r = real.mutableSpan
+      var i = imag.mutableSpan
+      fft.forward(wave.span, real: &r, imag: &i)
+      var out = back.mutableSpan
+      fft.inverse(real: real.span, imag: imag.span, into: &out)
+    }
+  }
+
+  @Test func RealFFTFloat_AllocationFree() throws {
+    let fft = try RealFFT<Float>(length: 2048)
+    let wave = sine(frames: 2048, freqHz: 1000, sampleRate: 44100).map { Float($0) }
+    var real = [Float](repeating: 0, count: fft.spectrumLength)
+    var imag = real
+    var back = wave
+
+    assertAllocationFree(label: "RealFFT<Float>") { _ in
       var r = real.mutableSpan
       var i = imag.mutableSpan
       fft.forward(wave.span, real: &r, imag: &i)

@@ -1,4 +1,5 @@
-// RealFFT: agreement with a direct DFT, round trips, and supported lengths.
+// RealFFT: agreement with a direct DFT, round trips, and supported lengths,
+// in double precision (convolution) and single precision (spectrum).
 // Run with `--traits FFTW` to test the FFTW backend on a Mac.
 
 import Foundation
@@ -26,8 +27,8 @@ private func directDFT(_ x: [Double]) -> (real: [Double], imag: [Double]) {
   return (real, imag)
 }
 
-private func forward(_ fft: RealFFT, _ x: [Double]) -> (real: [Double], imag: [Double]) {
-  var real = [Double](repeating: .nan, count: fft.spectrumLength)
+private func forward<T: FFTScalar>(_ fft: RealFFT<T>, _ x: [T]) -> (real: [T], imag: [T]) {
+  var real = [T](repeating: .nan, count: fft.spectrumLength)
   var imag = real
   var r = real.mutableSpan
   var i = imag.mutableSpan
@@ -35,8 +36,8 @@ private func forward(_ fft: RealFFT, _ x: [Double]) -> (real: [Double], imag: [D
   return (real, imag)
 }
 
-private func inverse(_ fft: RealFFT, _ real: [Double], _ imag: [Double]) -> [Double] {
-  var out = [Double](repeating: .nan, count: fft.length)
+private func inverse<T: FFTScalar>(_ fft: RealFFT<T>, _ real: [T], _ imag: [T]) -> [T] {
+  var out = [T](repeating: .nan, count: fft.length)
   var span = out.mutableSpan
   fft.inverse(real: real.span, imag: imag.span, into: &span)
   return out
@@ -47,12 +48,12 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
 
 @Suite struct RealFFTTests {
   @Test func reportsTheBackend() {
-    #expect(["vDSP", "FFTW"].contains(RealFFT.backendName))
+    #expect(["vDSP", "FFTW"].contains(RealFFT<Double>.backendName))
   }
 
   @Test(arguments: lengths)
   func forwardMatchesADirectDFT(n: Int) throws {
-    let fft = try RealFFT(length: n)
+    let fft = try RealFFT<Double>(length: n)
     #expect(fft.spectrumLength == n / 2 + 1)
     let x = randomSignal(n)
     let (real, imag) = forward(fft, x)
@@ -67,7 +68,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
 
   @Test(arguments: lengths)
   func inverseScalesByTheLength(n: Int) throws {
-    let fft = try RealFFT(length: n)
+    let fft = try RealFFT<Double>(length: n)
     let x = randomSignal(n)
     let (real, imag) = forward(fft, x)
     let back = inverse(fft, real, imag)
@@ -75,7 +76,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
   }
 
   @Test func impulseAndDC() throws {
-    let fft = try RealFFT(length: 64)
+    let fft = try RealFFT<Double>(length: 64)
     var impulse = [Double](repeating: 0, count: 64)
     impulse[0] = 1
     let flat = forward(fft, impulse)
@@ -88,7 +89,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
   }
 
   @Test func inverseIgnoresTheEdgeImaginaryParts() throws {
-    let fft = try RealFFT(length: 32)
+    let fft = try RealFFT<Double>(length: 32)
     let x = randomSignal(32)
     let (real, imag0) = forward(fft, x)
     var imag = imag0
@@ -100,29 +101,30 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
 
   @Test func rejectsOddAndTinyLengths() {
     for n in [-2, 0, 1, 7, 33] {
-      #expect(throws: RealFFTError.unsupportedLength(n)) { try RealFFT(length: n) }
-      #expect(!RealFFT.isSupported(length: n))
+      #expect(throws: RealFFTError.unsupportedLength(n)) { try RealFFT<Double>(length: n) }
+      #expect(throws: RealFFTError.unsupportedLength(n)) { try RealFFT<Float>(length: n) }
+      #expect(!RealFFT<Double>.isSupported(length: n))
     }
   }
 
   @Test(arguments: [1, 2, 15, 17, 100, 441, 882, 1000, 4097])
   func goodLengthIsSupportedAndNotSmaller(n: Int) throws {
-    let good = RealFFT.goodLength(atLeast: n)
+    let good = RealFFT<Double>.goodLength(atLeast: n)
     #expect(good >= n)
-    #expect(RealFFT.isSupported(length: good))
-    _ = try RealFFT(length: good)
+    #expect(RealFFT<Double>.isSupported(length: good))
+    _ = try RealFFT<Double>(length: good)
   }
 
   @Test func backendSpecificLengths() {
-    if RealFFT.backendName == "vDSP" {
-      #expect(RealFFT.isSupported(length: 15 * 64))
-      #expect(!RealFFT.isSupported(length: 882))
-      #expect(!RealFFT.isSupported(length: 8))
-      #expect(RealFFT.goodLength(atLeast: 882) == 960)
+    if RealFFT<Double>.backendName == "vDSP" {
+      #expect(RealFFT<Double>.isSupported(length: 15 * 64))
+      #expect(!RealFFT<Double>.isSupported(length: 882))
+      #expect(!RealFFT<Double>.isSupported(length: 8))
+      #expect(RealFFT<Double>.goodLength(atLeast: 882) == 960)
     } else {
-      #expect(RealFFT.isSupported(length: 882))
-      #expect(RealFFT.goodLength(atLeast: 882) == 882)
-      #expect(RealFFT.goodLength(atLeast: 22) == 24)
+      #expect(RealFFT<Double>.isSupported(length: 882))
+      #expect(RealFFT<Double>.goodLength(atLeast: 882) == 882)
+      #expect(RealFFT<Double>.goodLength(atLeast: 22) == 24)
     }
   }
 
@@ -130,7 +132,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
     try await withThrowingTaskGroup(of: Bool.self) { group in
       for _ in 0..<8 {
         group.addTask {
-          let fft = try RealFFT(length: 512)
+          let fft = try RealFFT<Double>(length: 512)
           let x = randomSignal(512)
           let (real, imag) = forward(fft, x)
           let back = inverse(fft, real, imag)
@@ -138,6 +140,50 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
         }
       }
       for try await ok in group { #expect(ok) }
+    }
+  }
+
+  // Single precision: same layout and scaling, looser tolerance.
+
+  @Test(arguments: lengths)
+  func floatForwardMatchesADirectDFT(n: Int) throws {
+    let fft = try RealFFT<Float>(length: n)
+    #expect(fft.spectrumLength == n / 2 + 1)
+    let x = randomSignal(n)
+    let (real, imag) = forward(fft, x.map { Float($0) })
+    let expected = directDFT(x)
+    let tolerance = 1e-5 * Double(n)
+    for k in 0...n / 2 {
+      #expect(abs(Double(real[k]) - expected.real[k]) < tolerance, "bin \(k) real")
+      #expect(abs(Double(imag[k]) - expected.imag[k]) < tolerance, "bin \(k) imag")
+    }
+    #expect(imag[0] == 0 && imag[n / 2] == 0)
+  }
+
+  @Test(arguments: lengths)
+  func floatInverseScalesByTheLength(n: Int) throws {
+    let fft = try RealFFT<Float>(length: n)
+    let x = randomSignal(n).map { Float($0) }
+    let (real, imag) = forward(fft, x)
+    let back = inverse(fft, real, imag)
+    for t in 0..<n { #expect(abs(back[t] - Float(n) * x[t]) < 1e-5 * Float(n)) }
+  }
+
+  @Test func floatInverseIgnoresTheEdgeImaginaryParts() throws {
+    let fft = try RealFFT<Float>(length: 32)
+    let x = randomSignal(32).map { Float($0) }
+    let (real, imag0) = forward(fft, x)
+    var imag = imag0
+    let clean = inverse(fft, real, imag)
+    imag[0] = 5
+    imag[16] = -3
+    #expect(inverse(fft, real, imag) == clean)
+  }
+
+  @Test func bothPrecisionsShareLengthRules() {
+    for n in [16, 882, 960, 1000, 4096] {
+      #expect(RealFFT<Float>.isSupported(length: n) == RealFFT<Double>.isSupported(length: n))
+      #expect(RealFFT<Float>.goodLength(atLeast: n) == RealFFT<Double>.goodLength(atLeast: n))
     }
   }
 }

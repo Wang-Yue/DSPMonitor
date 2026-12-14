@@ -27,7 +27,7 @@ make clean                    # Removes all build artifacts
 
 ### FFT Backend
 
-The library's real FFT (`DSPFFT`) uses vDSP from Accelerate on Apple platforms. On systems without Accelerate it uses [FFTW](https://www.fftw.org) (`brew install fftw` or `apt install libfftw3-dev`). To build or test with FFTW on macOS, enable the `FFTW` package trait:
+The library's real FFT (`DSPFFT`) comes in double precision (`RealFFT<Double>`, used by convolution) and single precision (`RealFFT<Float>`, used by the spectrum analyzer). It uses vDSP from Accelerate on Apple platforms. On systems without Accelerate it uses [FFTW](https://www.fftw.org), linking both `libfftw3` and `libfftw3f` (`brew install fftw` or `apt install libfftw3-dev`). To build or test with FFTW on macOS, enable the `FFTW` package trait:
 
 ```bash
 swift test --traits FFTW
@@ -120,7 +120,7 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
    buffer in ms, µs, s, samples or mm, with an optional Thiran all-pass for
    the fraction of a sample. A `conv` is an FIR filter with zero latency: uniformly
    partitioned overlap-add convolution, with one segment per chunk and
-   one `RealFFT` forward and inverse transform per chunk. Its coefficients come
+   one `RealFFT<Double>` forward and inverse transform per chunk. Its coefficients come
    inline, from one channel of a WAV file, or from a raw file (binary
    integer or float samples, or text). The channels of a step share one
    transformed impulse response.
@@ -277,7 +277,7 @@ buffers records and publishes them to the console view in batches at 10 Hz.
 |---|---|---|
 | `DSPConfig` | `Sources/Lib/Config` | Configuration schema, validation, log levels |
 | `DSPAudio` | `Sources/Lib/Audio` | `AudioChunk`, `SampleRing`, `ProcessingParameters`, `DSPOps` kernels |
-| `DSPFFT` | `Sources/Lib/FFT` | `RealFFT`, a real FFT with vDSP and FFTW backends |
+| `DSPFFT` | `Sources/Lib/FFT` | `RealFFT<Float/Double>`, a real FFT with vDSP and FFTW backends |
 | `DSPLogging` | `Sources/Lib/Logging` | `Logger` and the log handler |
 | `DSPFilters` | `Sources/Lib/Filters` | Biquads and cascades, gain, volume, loudness, delay, convolution |
 | `DSPMixer` | `Sources/Lib/Mixer` | Channel routing and summing |

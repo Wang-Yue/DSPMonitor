@@ -116,7 +116,7 @@ private func wav(format: UInt16, bits: Int, channels: Int, samples: [[UInt8]]) -
     let kernel = try ConvolutionKernel(taps: noise(1000, seed: 2), segmentLength: 441)
     #expect(kernel.segments == 3)
     #expect(kernel.fftLength >= 882)
-    #expect(RealFFT.isSupported(length: kernel.fftLength))
+    #expect(RealFFT<Double>.isSupported(length: kernel.fftLength))
     #expect(kernel.bins == kernel.fftLength / 2 + 1)
   }
 

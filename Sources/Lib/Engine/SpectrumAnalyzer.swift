@@ -28,12 +28,12 @@ final class SpectrumAnalyzer {
   }
 
   private var fftLength = 0
-  private var fft: RealFFT?
-  private var window: [Double] = []
-  private var windowSum: Double = 0
-  private var windowed: [Double] = []
-  private var real: [Double] = []
-  private var imaginary: [Double] = []
+  private var fft: RealFFT<Float>?
+  private var window: [Float] = []
+  private var windowSum: Float = 0
+  private var windowed: [Float] = []
+  private var real: [Float] = []
+  private var imaginary: [Float] = []
   private var db: [Float] = []
 
   private var plan: Plan?
@@ -65,7 +65,7 @@ final class SpectrumAnalyzer {
       throw AudioBackendError.bufferEmpty
     }
 
-    for i in 0..<n { windowed[i] = Double(samples[i]) * window[i] }
+    for i in 0..<n { windowed[i] = Float(samples[i]) * window[i] }
     var realSpan = real.mutableSpan
     var imaginarySpan = imaginary.mutableSpan
     fft.forward(windowed.span, real: &realSpan, imag: &imaginarySpan)
@@ -75,7 +75,7 @@ final class SpectrumAnalyzer {
     for k in 0...half {
       var magnitude = scale * (real[k] * real[k] + imaginary[k] * imaginary[k]).squareRoot()
       if k == 0 || k == half { magnitude *= 0.5 }
-      db[k] = Float(20 * log10(magnitude))
+      db[k] = 20 * log10(magnitude)
     }
 
     preparePlan(
@@ -96,22 +96,23 @@ final class SpectrumAnalyzer {
 
   private func configure(length n: Int) throws {
     guard n != fftLength else { return }
-    guard let setup = try? RealFFT(length: n) else {
+    guard let setup = try? RealFFT<Float>(length: n) else {
       throw AudioBackendError.spectrumCompute(message: "unsupported FFT length \(n)")
     }
     fft = setup
     fftLength = n
-    // Symmetric Hann window, summed in double precision so long windows
-    // keep their accuracy.
+    // Symmetric Hann window, computed and summed in double precision so
+    // long windows keep their accuracy; the transform itself runs in single
+    // precision, which is plenty for display.
     var sum = 0.0
     window = (0..<n).map { i in
       let w = n > 1 ? 0.5 * (1 - cos(2 * Double.pi * Double(i) / Double(n - 1))) : 1
       sum += w
-      return w
+      return Float(w)
     }
-    windowSum = sum
-    windowed = [Double](repeating: 0, count: n)
-    real = [Double](repeating: 0, count: n / 2 + 1)
+    windowSum = Float(sum)
+    windowed = [Float](repeating: 0, count: n)
+    real = [Float](repeating: 0, count: n / 2 + 1)
     imaginary = real
     db = [Float](repeating: 0, count: n / 2 + 1)
   }
