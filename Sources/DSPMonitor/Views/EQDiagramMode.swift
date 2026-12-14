@@ -1,6 +1,7 @@
 // EQDiagramMode - Interactive frequency response diagram with draggable band handles
 
 import AppKit
+import DSPFilters
 import Observation
 import SwiftUI
 
@@ -65,17 +66,39 @@ struct EQDiagramMode: View {
   @Binding var selectedBandID: UUID?
   let sampleRate: Int
   var overlay: EQReferenceOverlay? = nil
+  /// Offers the live analyzer and loudness contour behind the curves.
+  var showAnalyzerOverlay: Bool = true
+  @AppStorage("eq_show_analyzer") private var showAnalyzer = true
+  @AppStorage("eq_show_loudness_contour") private var showLoudnessContour = false
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack {
-        Label("Preamp", systemImage: "speaker.wave.2")
-          .font(.caption).foregroundStyle(.secondary)
-        Slider(value: $preset.preampGain, in: -20...12, step: 0.1)
+      HStack(spacing: 24) {
+        HStack {
+          Label("Preamp", systemImage: "speaker.wave.2")
+            .font(.caption).foregroundStyle(.secondary)
+          Slider(value: $preset.preampGain, in: -20...12, step: 0.1)
+            .controlSize(.small)
+          Text("\(preset.preampGain.fixed(1, sign: true)) dB")
+            .font(.system(.caption, design: .monospaced))
+            .frame(width: 50, alignment: .trailing)
+        }
+
+        Spacer()
+
+        if showAnalyzerOverlay {
+          Toggle(isOn: $showAnalyzer) {
+            Label("Analyzer", systemImage: "chart.bar.xaxis").font(.caption)
+          }
+          .toggleStyle(.checkbox)
           .controlSize(.small)
-        Text("\(preset.preampGain.fixed(1, sign: true)) dB")
-          .font(.system(.caption, design: .monospaced))
-          .frame(width: 50, alignment: .trailing)
+
+          Toggle(isOn: $showLoudnessContour) {
+            Label("Loudness Contour", systemImage: "ear").font(.caption)
+          }
+          .toggleStyle(.checkbox)
+          .controlSize(.small)
+        }
       }
       .padding(.horizontal)
       .padding(.top, 8)
@@ -84,7 +107,9 @@ struct EQDiagramMode: View {
         preset: preset,
         selectedBandID: $selectedBandID,
         sampleRate: sampleRate,
-        overlay: overlay
+        overlay: overlay,
+        showAnalyzer: showAnalyzerOverlay && showAnalyzer,
+        showLoudnessContour: showAnalyzerOverlay && showLoudnessContour
       )
       .frame(minHeight: 300)
       .padding()
@@ -100,10 +125,14 @@ struct EQDiagramMode: View {
 
 struct EQFrequencyResponseView: View {
   let preset: EQPreset
-  @Environment(DSPEngineController.self) var dsp
+  @Environment(DSPEngineController.self) var dsp: DSPEngineController?
+  @Environment(PipelineStore.self) var pipeline: PipelineStore?
+  @Environment(AudioSettings.self) var settings: AudioSettings?
   @Binding var selectedBandID: UUID?
   let sampleRate: Int
   var overlay: EQReferenceOverlay? = nil
+  var showAnalyzer: Bool = false
+  var showLoudnessContour: Bool = false
   static let bandColors: [Color] = [
     .red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .mint, .teal, .indigo, .brown,
   ]
@@ -140,6 +169,10 @@ struct EQFrequencyResponseView: View {
         RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor))
         drawGrid(w: w, h: h)
 
+        if showAnalyzer {
+          EQSpectrumBackgroundView(width: w, height: h, minFreq: minFreq, maxFreq: maxFreq)
+        }
+
         if let target = overlay?.target {
           targetPath(target, w: w, h: h)
             .stroke(Color.secondary, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
@@ -158,6 +191,10 @@ struct EQFrequencyResponseView: View {
           bandCurve(band: band, w: w, h: h).stroke(
             band.id == selectedBandID ? color : color.opacity(0.35),
             lineWidth: band.id == selectedBandID ? 2 : 1)
+        }
+        if showLoudnessContour {
+          loudnessContourCurve(w: w, h: h)
+            .stroke(Color.orange.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
         }
         combinedCurve(w: w, h: h).stroke(Color.accentColor, lineWidth: 2.5)
         ForEach(preset.bands) { band in bandHandle(band: band, w: w, h: h) }
@@ -230,7 +267,7 @@ struct EQFrequencyResponseView: View {
     // Multiplicative scaling so it feels natural at all Q values
     let factor = delta > 0 ? 1.05 : 0.95
     band.q = max(0.1, min(20.0, band.q * factor))
-    dsp.applyConfig()
+    dsp?.applyConfig()
   }
 
   private func drawGrid(w: Double, h: Double) -> some View {
@@ -290,8 +327,47 @@ struct EQFrequencyResponseView: View {
       }
     }
   }
+  /// The response of the first enabled loudness stage at the current
+  /// volume of its fader, computed from the same shelves the filter runs.
+  /// Flat when there is no such stage.
+  private func loudnessContourCurve(w: Double, h: Double) -> Path {
+    let stage = pipeline?.stages.first { $0.type == .loudness && $0.isEnabled }
+    let curve = stage.map { stage in
+      LoudnessFilter.curve(
+        parameters: stage.loudnessParameters,
+        volume: Double(settings?.volume(for: stage.loudnessFader) ?? 0),
+        sampleRate: sampleRate)
+    }
+    return Path { path in
+      for i in 0...numPoints {
+        let x = w * Double(i) / Double(numPoints)
+        var db = 0.0
+        if let curve, curve.active {
+          let f = xToFreq(x, width: w)
+          db =
+            curve.low.gainDB(atFreqHz: f, sampleRate: sampleRate)
+            + curve.high.gainDB(atFreqHz: f, sampleRate: sampleRate) + curve.midbandDB
+        }
+        let y = dbToY(db, height: h)
+        if i == 0 {
+          path.move(to: CGPoint(x: x, y: y))
+        } else {
+          path.addLine(to: CGPoint(x: x, y: y))
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
   private func bandHandle(band: EQBand, w: Double, h: Double) -> some View {
-    let x = freqToX(band.freq, width: w)
+    // Raw coefficients have no frequency to grab.
+    if band.type != .free {
+      bandHandleCircle(band: band, w: w, h: h)
+    }
+  }
+
+  private func bandHandleCircle(band: EQBand, w: Double, h: Double) -> some View {
+    let x = freqToX(band.handleFreq, width: w)
     let gain = band.type.hasGain ? band.gain : 0
     let y = dbToY(gain, height: h)
     let isSelected = band.id == selectedBandID
@@ -304,14 +380,14 @@ struct EQFrequencyResponseView: View {
         DragGesture(minimumDistance: 0).onChanged { value in
           selectedBandID = band.id
           let newFreq = xToFreq(value.location.x, width: w)
-          band.freq = max(minFreq, min(maxFreq, newFreq))
+          band.handleFreq = max(minFreq, min(maxFreq, newFreq))
           if band.type.hasGain {
             let newDB = yToDB(value.location.y, height: h)
             band.gain = max(-20, min(20, (newDB * 2).rounded() / 2))
           }
-          dsp.applyConfig()
+          dsp?.applyConfig()
         }.onEnded { _ in
-          dsp.applyConfig()
+          dsp?.applyConfig()
         }
       )
       .onTapGesture { selectedBandID = band.id }
@@ -321,7 +397,7 @@ struct EQFrequencyResponseView: View {
 struct EQBandListBar: View {
   let preset: EQPreset
   @Binding var selectedBandID: UUID?
-  @Environment(DSPEngineController.self) var dsp
+  @Environment(DSPEngineController.self) var dsp: DSPEngineController?
 
   var body: some View {
     HStack {
@@ -343,7 +419,7 @@ struct EQBandListBar: View {
       HStack(spacing: 12) {
         Button {
           preset.addBand()
-          dsp.applyConfig()
+          dsp?.applyConfig()
         } label: {
           Image(systemName: "plus.circle")
         }.buttonStyle(.plain)
@@ -360,19 +436,28 @@ struct EQBandChip: View {
   let isSelected: Bool
   let color: Color
   @Binding var selectedBandID: UUID?
-  @Environment(DSPEngineController.self) var dsp
+  @Environment(DSPEngineController.self) var dsp: DSPEngineController?
   var body: some View {
     HStack(spacing: 4) {
       Circle().fill(color).frame(width: 6, height: 6)
       VStack(alignment: .leading, spacing: 1) {
         Text("#\(index) \(band.type.rawValue)").font(
           .system(size: 9, weight: isSelected ? .bold : .regular))
-        Text("\(band.freq.fixed(0)) Hz").font(.system(size: 8, design: .monospaced))
+        if band.type != .free {
+          Text("\(band.handleFreq.fixed(0)) Hz").font(.system(size: 8, design: .monospaced))
+        }
         if band.type.hasGain {
           Text("\(band.gain.fixed(1, sign: true)) dB").font(.system(size: 8, design: .monospaced))
         }
-        if band.type.hasQ {
-          Text("Q \(band.q.fixed(2))").font(.system(size: 8, design: .monospaced))
+        switch band.type {
+        case .generalNotch:
+          Text("Qp \(band.qPole.fixed(2))").font(.system(size: 8, design: .monospaced))
+        case .linkwitzTransform:
+          Text("Qt \(band.qTarget.fixed(2))").font(.system(size: 8, design: .monospaced))
+        default:
+          if band.type.hasQ {
+            Text("Q \(band.q.fixed(2))").font(.system(size: 8, design: .monospaced))
+          }
         }
       }
     }.padding(.horizontal, 6).padding(.vertical, 3).background(
@@ -384,7 +469,7 @@ struct EQBandChip: View {
       .contextMenu {
         Button {
           band.isEnabled.toggle()
-          dsp.applyConfig()
+          dsp?.applyConfig()
         } label: {
           Label(
             band.isEnabled ? "Disable Band" : "Enable Band",
@@ -395,7 +480,7 @@ struct EQBandChip: View {
           ForEach(EQBandType.allCases) { type in
             Button(type.rawValue) {
               band.type = type
-              dsp.applyConfig()
+              dsp?.applyConfig()
             }
           }
         } label: {
@@ -406,11 +491,90 @@ struct EQBandChip: View {
           if let idx = preset.bands.firstIndex(where: { $0.id == band.id }) {
             preset.removeBand(at: idx)
             selectedBandID = nil
-            dsp.applyConfig()
+            dsp?.applyConfig()
           }
         } label: {
           Label("Delete", systemImage: "trash")
         }
       }
+  }
+}
+
+extension EQBand {
+  /// The frequency the diagram's handle and chip show: the zero of a
+  /// general notch, the target of a Linkwitz transform, otherwise `freq`.
+  var handleFreq: Double {
+    get {
+      switch type {
+      case .generalNotch: freqNotch
+      case .linkwitzTransform: freqTarget
+      default: freq
+      }
+    }
+    set {
+      switch type {
+      case .generalNotch: freqNotch = newValue
+      case .linkwitzTransform: freqTarget = newValue
+      default: freq = newValue
+      }
+    }
+  }
+}
+
+// MARK: - EQ Spectrum Background Overlay
+
+/// The live analyzer drawn behind the EQ curves, centred on its mean level
+/// so it sits around 0 dB on the EQ's scale.
+struct EQSpectrumBackgroundView: View {
+  @Environment(SpectrumEngine.self) var spectrum
+
+  let width: Double
+  let height: Double
+  let minFreq: Double
+  let maxFreq: Double
+
+  private let minSpecDB = -24.0
+  private let maxSpecDB = 24.0
+
+  var body: some View {
+    let points = self.points
+    ZStack {
+      if let first = points.first, let last = points.last {
+        Path { path in
+          path.move(to: CGPoint(x: first.x, y: height))
+          for pt in points { path.addLine(to: pt) }
+          path.addLine(to: CGPoint(x: last.x, y: height))
+          path.closeSubpath()
+        }
+        .fill(
+          LinearGradient(
+            colors: [Color.accentColor.opacity(0.12), Color.accentColor.opacity(0.01)],
+            startPoint: .top, endPoint: .bottom))
+
+        Path { path in
+          path.move(to: first)
+          for pt in points.dropFirst() { path.addLine(to: pt) }
+        }
+        .stroke(Color.accentColor.opacity(0.35), lineWidth: 1.2)
+      }
+    }
+    .onAppear { spectrum.visibilityCount += 1 }
+    .onDisappear { spectrum.visibilityCount -= 1 }
+  }
+
+  private var points: [CGPoint] {
+    guard let bands = spectrum.bands, let frequencies = spectrum.frequencies, !bands.isEmpty,
+      bands.count == frequencies.count
+    else { return [] }
+    let axis = LogScaleAxis(minFreq: minFreq, maxFreq: maxFreq)
+    let peakDB = bands.reduce(-120.0) { max($0, Double($1)) }
+    // Leave silence where it is rather than lifting the noise floor to 0 dB.
+    let offset = peakDB < -95.0 ? 0.0 : bands.reduce(0.0) { $0 + Double($1) } / Double(bands.count)
+    return (0..<bands.count).map { i in
+      let ratio = (Double(bands[i]) - offset - minSpecDB) / (maxSpecDB - minSpecDB)
+      return CGPoint(
+        x: axis.x(for: Double(frequencies[i]), width: width),
+        y: height * (1.0 - max(0.0, min(1.0, ratio))))
+    }
   }
 }

@@ -14,6 +14,14 @@ struct StageBuild {
 
 extension PipelineStage {
 
+  /// The loudness filter this stage runs, also used to plot its contour.
+  var loudnessParameters: LoudnessParameters {
+    LoudnessParameters(
+      referenceLevel: loudnessReference, highBoost: loudnessHighBoost,
+      lowBoost: loudnessLowBoost, attenuateMid: loudnessAttenuateMid,
+      fader: loudnessFader == .main ? nil : loudnessFader)
+  }
+
   /// Builds the stage for `channels` incoming channels. An inactive stage,
   /// or one whose channels do not fit, passes the signal through untouched.
   /// A convolution uses its preset's impulse response for `sampleRate`.
@@ -52,10 +60,7 @@ extension PipelineStage {
       out.filters["\(prefix)_preamp"] = .gain(GainParameters(gain: preset.preampGain))
       for (i, band) in preset.bands.enumerated() where band.isEnabled {
         let name = "\(prefix)_\(i + 1)"
-        out.filters[name] = .biquad(
-          BiquadParameters(
-            type: BiquadType(rawValue: band.type.rawValue) ?? .peaking, freq: band.freq,
-            gain: band.type.hasGain ? band.gain : nil, q: band.type.hasQ ? band.q : nil))
+        out.filters[name] = .biquad(band.biquadParameters)
         names.append(name)
       }
       filterStep(names)
@@ -69,11 +74,7 @@ extension PipelineStage {
       filterStep(["\(prefix)_conv"])
 
     case .loudness:
-      out.filters["\(prefix)_loudness"] = .loudness(
-        LoudnessParameters(
-          referenceLevel: loudnessReference, highBoost: loudnessHighBoost,
-          lowBoost: loudnessLowBoost, attenuateMid: loudnessAttenuateMid,
-          fader: loudnessFader == .main ? nil : loudnessFader))
+      out.filters["\(prefix)_loudness"] = .loudness(loudnessParameters)
       filterStep(["\(prefix)_loudness"])
 
     case .volume:

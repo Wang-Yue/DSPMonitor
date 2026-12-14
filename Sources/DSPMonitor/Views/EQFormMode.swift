@@ -39,7 +39,7 @@ struct EQFormMode: View {
             )
             .contentShape(Rectangle())
             .onTapGesture { selectedBandID = band.id }
-            .listRowBackground(selectedBandID == band.id ? Color.accentColor.opacity(0.1) : nil)
+            .listRowBackground(selectedBandID == band.id ? Color.accentColor.opacity(0.05) : nil)
           }
 
           Button {
@@ -65,7 +65,7 @@ private struct BandRow: View {
   @Environment(DSPEngineController.self) var dsp
 
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 8) {
       // Enabled toggle
       Toggle("", isOn: $band.isEnabled)
         .labelsHidden()
@@ -82,56 +82,94 @@ private struct BandRow: View {
       }
       .labelsHidden()
       .controlSize(.small)
-      .frame(width: 100)
+      .frame(width: 130)
       .onChange(of: band.type) { _, _ in
         dsp.applyConfig()
       }
 
-      // Freq
-      HStack(spacing: 4) {
-        TextField("", value: $band.freq, format: .number)
-          .textFieldStyle(.plain)
-          .multilineTextAlignment(.trailing)
-          .font(.system(.body, design: .monospaced))
-          .frame(width: 60)
-          .onChange(of: band.freq) { _, _ in
-            dsp.applyConfig()
+      // Render edit fields based on type:
+      if band.type == .free {
+        HStack(spacing: 4) {
+          coeffField("b0", value: $band.b0)
+          coeffField("b1", value: $band.b1)
+          coeffField("b2", value: $band.b2)
+          coeffField("a1", value: $band.a1)
+          coeffField("a2", value: $band.a2)
+        }
+      } else if band.type == .generalNotch {
+        HStack(spacing: 6) {
+          paramField("Fc", value: $band.freqNotch, unit: "Hz", width: 55)
+          paramField("Fp", value: $band.freqPole, unit: "Hz", width: 55)
+          paramField("Qp", value: $band.qPole, unit: "", width: 45)
+          Toggle("Norm", isOn: $band.normalizeAtDc)
+            .font(.caption2)
+            .controlSize(.mini)
+            .onChange(of: band.normalizeAtDc) { _, _ in dsp.applyConfig() }
+        }
+      } else if band.type == .linkwitzTransform {
+        HStack(spacing: 6) {
+          paramField("Fa", value: $band.freqAct, unit: "Hz", width: 50)
+          paramField("Qa", value: $band.qAct, unit: "", width: 45)
+          paramField("Ft", value: $band.freqTarget, unit: "Hz", width: 50)
+          paramField("Qt", value: $band.qTarget, unit: "", width: 45)
+        }
+      } else {
+        // Standard biquads
+        paramField("Fc", value: $band.freq, unit: "Hz", width: 55)
+
+        if band.type.hasGain {
+          paramField("Gain", value: $band.gain, unit: "dB", width: 45)
+        } else if band.type.isStandard {
+          Spacer().frame(width: 65)
+        }
+
+        if band.type.hasQ {
+          if band.type == .lowshelf || band.type == .highshelf {
+            HStack(spacing: 2) {
+              TextField("", value: band.useSlope ? $band.slope : $band.q, format: .number)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.trailing)
+                .font(.system(.body, design: .monospaced))
+                .frame(width: 45)
+                .onChange(of: band.q) { _, _ in dsp.applyConfig() }
+                .onChange(of: band.slope) { _, _ in dsp.applyConfig() }
+              Button(action: {
+                band.useSlope.toggle()
+                dsp.applyConfig()
+              }) {
+                Text(band.useSlope ? "dB/o" : "Q")
+                  .font(.caption2)
+                  .foregroundStyle(Color.accentColor)
+                  .underline()
+              }
+              .buttonStyle(.plain)
+            }
+          } else if [.peaking, .notch, .bandpass, .allpass].contains(band.type) {
+            HStack(spacing: 2) {
+              TextField("", value: band.useBandwidth ? $band.bandwidth : $band.q, format: .number)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.trailing)
+                .font(.system(.body, design: .monospaced))
+                .frame(width: 45)
+                .onChange(of: band.q) { _, _ in dsp.applyConfig() }
+                .onChange(of: band.bandwidth) { _, _ in dsp.applyConfig() }
+              Button(action: {
+                band.useBandwidth.toggle()
+                dsp.applyConfig()
+              }) {
+                Text(band.useBandwidth ? "oct" : "Q")
+                  .font(.caption2)
+                  .foregroundStyle(Color.accentColor)
+                  .underline()
+              }
+              .buttonStyle(.plain)
+            }
+          } else {
+            paramField("Q", value: $band.q, unit: "", width: 45)
           }
-        Text("Hz").font(.caption2).foregroundStyle(.secondary)
-      }
-
-      // Gain (conditional)
-      if band.type.hasGain {
-        HStack(spacing: 4) {
-          TextField("", value: $band.gain, format: .number)
-            .textFieldStyle(.plain)
-            .multilineTextAlignment(.trailing)
-            .font(.system(.body, design: .monospaced))
-            .frame(width: 50)
-            .onChange(of: band.gain) { _, _ in
-              dsp.applyConfig()
-            }
-          Text("dB").font(.caption2).foregroundStyle(.secondary)
+        } else if band.type.isStandard {
+          Spacer().frame(width: 65)
         }
-      } else {
-        Spacer().frame(width: 75)  // Maintain alignment
-      }
-
-      // Q (conditional)
-      if band.type.hasQ {
-        HStack(spacing: 4) {
-          TextField("", value: $band.q, format: .number)
-            .textFieldStyle(.plain)
-            .multilineTextAlignment(.trailing)
-            .font(.system(.body, design: .monospaced))
-            .frame(width: 50)
-            .onChange(of: band.q) { _, _ in
-              dsp.applyConfig()
-            }
-          Text("Q").font(.caption2).foregroundStyle(.secondary)
-        }
-      } else {
-        Spacer().frame(width: 70)
       }
 
       Spacer()
@@ -148,5 +186,37 @@ private struct BandRow: View {
       }
     }
     .padding(.vertical, 2)
+  }
+
+  @ViewBuilder
+  private func coeffField(_ label: String, value: Binding<Double>) -> some View {
+    HStack(spacing: 2) {
+      Text(label).font(.caption2).foregroundStyle(.secondary)
+      TextField("", value: value, format: .number)
+        .textFieldStyle(.plain)
+        .multilineTextAlignment(.trailing)
+        .font(.system(.body, design: .monospaced))
+        .frame(width: 45)
+        .onChange(of: value.wrappedValue) { _, _ in dsp.applyConfig() }
+    }
+  }
+
+  @ViewBuilder
+  private func paramField(_ label: String, value: Binding<Double>, unit: String, width: CGFloat)
+    -> some View
+  {
+    HStack(spacing: 2) {
+      TextField("", value: value, format: .number)
+        .textFieldStyle(.plain)
+        .multilineTextAlignment(.trailing)
+        .font(.system(.body, design: .monospaced))
+        .frame(width: width)
+        .onChange(of: value.wrappedValue) { _, _ in dsp.applyConfig() }
+      if !unit.isEmpty {
+        Text(unit).font(.caption2).foregroundStyle(.secondary)
+      } else {
+        Text(label).font(.caption2).foregroundStyle(.secondary)
+      }
+    }
   }
 }

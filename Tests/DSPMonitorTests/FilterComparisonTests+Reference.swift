@@ -94,6 +94,16 @@ extension FilterComparisonTests {
     ("allpass-q", #"{"type":"Allpass","freq":1000,"q":0.5}"#),
     ("allpass-bw", #"{"type":"Allpass","freq":4000,"bandwidth":2}"#),
     ("allpass-fo", #"{"type":"AllpassFO","freq":700}"#),
+    ("free", #"{"type":"Free","b0":0.9,"b1":-1.6,"b2":0.75,"a1":-1.55,"a2":0.62}"#),
+    ("general-notch", #"{"type":"GeneralNotch","freq_z":1000,"freq_p":1400,"q_p":0.8}"#),
+    (
+      "general-notch-dc",
+      #"{"type":"GeneralNotch","freq_z":2500,"freq_p":900,"q_p":1.6,"normalize_at_dc":true}"#
+    ),
+    (
+      "linkwitz-transform",
+      #"{"type":"LinkwitzTransform","freq_act":55,"q_act":0.9,"freq_target":28,"q_target":0.6}"#
+    ),
   ]
 
   @Test(arguments: biquadConfigs)

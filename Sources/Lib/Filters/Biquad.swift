@@ -8,11 +8,39 @@ extension BiquadParameters {
   /// `BiquadCoefficients.swift` is shared with the Rust-FFI build and
   /// must not depend on `ConfigError`.
   public func validate(sampleRate: Int) throws {
-    guard type != nil else {
+    guard let type else {
       throw ConfigError.invalidFilter("Biquad filter missing 'type'")
     }
 
     let nyquist = Double(sampleRate) / 2.0
+
+    switch type {
+    case .free:
+      for (value, label) in [(b0, "b0"), (b1, "b1"), (b2, "b2"), (a1, "a1"), (a2, "a2")] {
+        guard let value else { throw ConfigError.invalidFilter("Free biquad needs '\(label)'") }
+        guard value.isFinite else {
+          throw ConfigError.invalidFilter("\(label) must be finite, got \(value)")
+        }
+      }
+    case .generalNotch:
+      guard let freqZero, let freqPole, let qPole else {
+        throw ConfigError.invalidFilter("GeneralNotch needs 'freq_z', 'freq_p' and 'q_p'")
+      }
+      try Self.checkFreq(freqZero, nyquist: nyquist, label: "freq_z")
+      try Self.checkFreq(freqPole, nyquist: nyquist, label: "freq_p")
+      try Self.checkPositive(qPole, label: "q_p")
+    case .linkwitzTransform:
+      guard let freqActual, let qActual, let freqTarget, let qTarget else {
+        throw ConfigError.invalidFilter(
+          "LinkwitzTransform needs 'freq_act', 'q_act', 'freq_target' and 'q_target'")
+      }
+      try Self.checkFreq(freqActual, nyquist: nyquist, label: "freq_act")
+      try Self.checkFreq(freqTarget, nyquist: nyquist, label: "freq_target")
+      try Self.checkPositive(qActual, label: "q_act")
+      try Self.checkPositive(qTarget, label: "q_target")
+    default:
+      break
+    }
 
     if let freq = freq {
       try Self.checkFreq(freq, nyquist: nyquist, label: "freq")
@@ -239,8 +267,54 @@ public struct BiquadCoefficients: Sendable, Equatable {
     sampleRate: Int
   ) -> BiquadCoefficients? {
     guard let type = parameters.type else { return nil }
+    // Raw coefficients don't depend on the rate; everything else does.
+    guard sampleRate > 0 || type == .free else { return nil }
 
     let fs = Double(sampleRate)
+
+    switch type {
+    case .free:
+      return BiquadCoefficients(
+        b0: parameters.b0 ?? 1, b1: parameters.b1 ?? 0, b2: parameters.b2 ?? 0,
+        a1: parameters.a1 ?? 0, a2: parameters.a2 ?? 0)
+
+    case .generalNotch:
+      // Bilinear transform of (s² + wz²) / (s² + s·wp/Qp + wp²), with the
+      // frequencies prewarped. Optionally scaled to 0 dB at DC.
+      guard let freqZ = parameters.freqZero, let freqP = parameters.freqPole,
+        let qP = parameters.qPole, freqZ > 0, freqP > 0, qP > 0
+      else { return nil }
+      let tz = tan(.pi * freqZ / fs)
+      let tp = tan(.pi * freqP / fs)
+      let tz2 = tz * tz
+      let tp2 = tp * tp
+      let norm = parameters.normalizeAtDC == true ? tp2 / tz2 : 1
+      let a0 = 1 + tp / qP + tp2
+      return BiquadCoefficients(
+        b0: norm * (1 + tz2) / a0, b1: -2 * norm * (1 - tz2) / a0, b2: norm * (1 + tz2) / a0,
+        a1: (2 * tp2 - 2) / a0, a2: (1 - tp / qP + tp2) / a0)
+
+    case .linkwitzTransform:
+      // Bilinear transform of (s² + s·wa/Qa + wa²) / (s² + s·wt/Qt + wt²),
+      // prewarped at the midpoint of the two frequencies.
+      guard let fa = parameters.freqActual, let qa = parameters.qActual,
+        let ft = parameters.freqTarget, let qt = parameters.qTarget,
+        fa > 0, qa > 0, ft > 0, qt > 0
+      else { return nil }
+      let wa = 2 * .pi * fa
+      let wt = 2 * .pi * ft
+      let fc = (fa + ft) / 2
+      let k = 2 * .pi * fc / tan(.pi * fc / fs)
+      let k2 = k * k
+      let den = wt * wt + k * wt / qt + k2
+      return BiquadCoefficients(
+        b0: (wa * wa + k * wa / qa + k2) / den, b1: 2 * (wa * wa - k2) / den,
+        b2: (wa * wa - k * wa / qa + k2) / den,
+        a1: 2 * (wt * wt - k2) / den, a2: (wt * wt - k * wt / qt + k2) / den)
+
+    default:
+      break
+    }
     let freq = parameters.freq ?? 1000.0
     let gain = parameters.gain ?? 0.0
     var q = parameters.q ?? 0.707
@@ -371,6 +445,9 @@ public struct BiquadCoefficients: Sendable, Equatable {
       a0 = sinW0 + 1.0 + cosW0
       a1 = sinW0 - 1.0 - cosW0
       a2 = 0.0
+
+    case .free, .generalNotch, .linkwitzTransform:
+      return nil  // handled above
     }
 
     return BiquadCoefficients(b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0)

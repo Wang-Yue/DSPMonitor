@@ -5,7 +5,7 @@ import DSPFilters
 import Foundation
 import Observation
 
-enum EQBandType: String, CaseIterable, Codable, Identifiable {
+enum EQBandType: String, CaseIterable, Codable, Identifiable, Sendable {
   case peaking = "Peaking"
   case lowshelf = "Lowshelf"
   case highshelf = "Highshelf"
@@ -19,27 +19,48 @@ enum EQBandType: String, CaseIterable, Codable, Identifiable {
   case bandpass = "Bandpass"
   case allpass = "Allpass"
   case allpassFO = "AllpassFO"
+
+  // Types set by their own parameters rather than freq/gain/Q.
+  case free = "Free"
+  case generalNotch = "GeneralNotch"
+  case linkwitzTransform = "LinkwitzTransform"
+
   var id: String { rawValue }
+
   var hasGain: Bool {
     switch self {
     case .peaking, .lowshelf, .highshelf, .lowshelfFO, .highshelfFO: return true
     default: return false
     }
   }
+
   var hasQ: Bool {
     switch self {
-    case .lowpassFO, .highpassFO, .lowshelfFO, .highshelfFO, .allpassFO: return false
+    case .lowpassFO, .highpassFO, .lowshelfFO, .highshelfFO, .allpassFO, .free, .generalNotch,
+      .linkwitzTransform:
+      return false
     default: return true
     }
   }
+
   private static let shortNameMap: [String: EQBandType] = [
     "PK": .peaking, "LS": .lowshelf, "HS": .highshelf, "LP": .lowpass,
     "HP": .highpass, "NO": .notch, "BP": .bandpass, "AP": .allpass,
     "LSC": .lowshelf, "HSC": .highshelf,
   ]
+
   var shortName: String { Self.shortNameMap.first(where: { $0.value == self })?.key ?? rawValue }
+
   static func fromShortName(_ s: String) -> EQBandType {
-    shortNameMap[s.uppercased()] ?? .peaking
+    shortNameMap[s.uppercased()]
+      ?? allCases.first { $0.rawValue.caseInsensitiveCompare(s) == .orderedSame } ?? .peaking
+  }
+
+  var isStandard: Bool {
+    switch self {
+    case .free, .generalNotch, .linkwitzTransform: return false
+    default: return true
+    }
   }
 }
 
@@ -48,6 +69,15 @@ final class EQBand: Identifiable, Codable, Equatable {
   static func == (lhs: EQBand, rhs: EQBand) -> Bool {
     lhs.id == rhs.id && lhs.type == rhs.type && lhs.freq == rhs.freq && lhs.gain == rhs.gain
       && lhs.q == rhs.q && lhs.isEnabled == rhs.isEnabled
+      && lhs.b0 == rhs.b0 && lhs.b1 == rhs.b1 && lhs.b2 == rhs.b2
+      && lhs.a1 == rhs.a1 && lhs.a2 == rhs.a2
+      && lhs.freqNotch == rhs.freqNotch && lhs.freqPole == rhs.freqPole
+      && lhs.qPole == rhs.qPole
+      && lhs.normalizeAtDc == rhs.normalizeAtDc
+      && lhs.slope == rhs.slope && lhs.bandwidth == rhs.bandwidth
+      && lhs.useSlope == rhs.useSlope && lhs.useBandwidth == rhs.useBandwidth
+      && lhs.freqAct == rhs.freqAct && lhs.qAct == rhs.qAct
+      && lhs.freqTarget == rhs.freqTarget && lhs.qTarget == rhs.qTarget
   }
 
   let id: UUID
@@ -56,14 +86,40 @@ final class EQBand: Identifiable, Codable, Equatable {
   var gain: Double { didSet { invalidateCache() } }
   var q: Double { didSet { invalidateCache() } }
   var isEnabled: Bool
+
+  // Free Biquad coefficients
+  var b0: Double = 1.0 { didSet { invalidateCache() } }
+  var b1: Double = 0.0 { didSet { invalidateCache() } }
+  var b2: Double = 0.0 { didSet { invalidateCache() } }
+  var a1: Double = 0.0 { didSet { invalidateCache() } }
+  var a2: Double = 0.0 { didSet { invalidateCache() } }
+
+  // General Notch parameters
+  var freqNotch: Double = 1000.0 { didSet { invalidateCache() } }
+  var freqPole: Double = 1000.0 { didSet { invalidateCache() } }
+  var qPole: Double = 0.707 { didSet { invalidateCache() } }
+  var normalizeAtDc: Bool = true { didSet { invalidateCache() } }
+
+  // Slope / Bandwidth parameters
+  var slope: Double = 6.0 { didSet { invalidateCache() } }
+  var bandwidth: Double = 1.0 { didSet { invalidateCache() } }
+  var useSlope: Bool = false { didSet { invalidateCache() } }
+  var useBandwidth: Bool = false { didSet { invalidateCache() } }
+
+  // Linkwitz Transform parameters
+  var freqAct: Double = 50.0 { didSet { invalidateCache() } }
+  var qAct: Double = 0.707 { didSet { invalidateCache() } }
+  var freqTarget: Double = 20.0 { didSet { invalidateCache() } }
+  var qTarget: Double = 0.707 { didSet { invalidateCache() } }
+
   // Cached biquad coefficients — invalidated when band parameters change.
-  // Avoids recomputing trig-heavy coefficients on every frequency sample during curve drawing.
   private var cachedCoeffs: BiquadCoefficients?
   private var cachedSampleRate: Int = 0
   private func invalidateCache() {
     cachedCoeffs = nil
     cachedSampleRate = 0
   }
+
   init(
     type: EQBandType = .peaking, freq: Double = 1000, gain: Double = 0, q: Double = 0.707,
     isEnabled: Bool = true
@@ -75,7 +131,15 @@ final class EQBand: Identifiable, Codable, Equatable {
     self.q = q
     self.isEnabled = isEnabled
   }
-  enum CodingKeys: String, CodingKey { case id, type, freq, gain, q, isEnabled }
+
+  enum CodingKeys: String, CodingKey {
+    case id, type, freq, gain, q, isEnabled
+    case b0, b1, b2, a1, a2
+    case freqNotch, freqPole, qPole, normalizeAtDc
+    case slope, bandwidth, useSlope, useBandwidth
+    case freqAct, qAct, freqTarget, qTarget
+  }
+
   required init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(UUID.self, forKey: .id)
@@ -84,7 +148,30 @@ final class EQBand: Identifiable, Codable, Equatable {
     gain = try c.decode(Double.self, forKey: .gain)
     q = try c.decode(Double.self, forKey: .q)
     isEnabled = try c.decode(Bool.self, forKey: .isEnabled)
+
+    // Robust decoding of new fields with defaults for backward compatibility
+    b0 = try c.decodeIfPresent(Double.self, forKey: .b0) ?? 1.0
+    b1 = try c.decodeIfPresent(Double.self, forKey: .b1) ?? 0.0
+    b2 = try c.decodeIfPresent(Double.self, forKey: .b2) ?? 0.0
+    a1 = try c.decodeIfPresent(Double.self, forKey: .a1) ?? 0.0
+    a2 = try c.decodeIfPresent(Double.self, forKey: .a2) ?? 0.0
+
+    freqNotch = try c.decodeIfPresent(Double.self, forKey: .freqNotch) ?? 1000.0
+    freqPole = try c.decodeIfPresent(Double.self, forKey: .freqPole) ?? 1000.0
+    qPole = try c.decodeIfPresent(Double.self, forKey: .qPole) ?? 0.707
+    normalizeAtDc = try c.decodeIfPresent(Bool.self, forKey: .normalizeAtDc) ?? true
+
+    slope = try c.decodeIfPresent(Double.self, forKey: .slope) ?? 6.0
+    bandwidth = try c.decodeIfPresent(Double.self, forKey: .bandwidth) ?? 1.0
+    useSlope = try c.decodeIfPresent(Bool.self, forKey: .useSlope) ?? false
+    useBandwidth = try c.decodeIfPresent(Bool.self, forKey: .useBandwidth) ?? false
+
+    freqAct = try c.decodeIfPresent(Double.self, forKey: .freqAct) ?? 50.0
+    qAct = try c.decodeIfPresent(Double.self, forKey: .qAct) ?? 0.707
+    freqTarget = try c.decodeIfPresent(Double.self, forKey: .freqTarget) ?? 20.0
+    qTarget = try c.decodeIfPresent(Double.self, forKey: .qTarget) ?? 0.707
   }
+
   func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encode(id, forKey: .id)
@@ -93,27 +180,85 @@ final class EQBand: Identifiable, Codable, Equatable {
     try c.encode(gain, forKey: .gain)
     try c.encode(q, forKey: .q)
     try c.encode(isEnabled, forKey: .isEnabled)
+
+    try c.encode(b0, forKey: .b0)
+    try c.encode(b1, forKey: .b1)
+    try c.encode(b2, forKey: .b2)
+    try c.encode(a1, forKey: .a1)
+    try c.encode(a2, forKey: .a2)
+
+    try c.encode(freqNotch, forKey: .freqNotch)
+    try c.encode(freqPole, forKey: .freqPole)
+    try c.encode(qPole, forKey: .qPole)
+    try c.encode(normalizeAtDc, forKey: .normalizeAtDc)
+
+    try c.encode(slope, forKey: .slope)
+    try c.encode(bandwidth, forKey: .bandwidth)
+    try c.encode(useSlope, forKey: .useSlope)
+    try c.encode(useBandwidth, forKey: .useBandwidth)
+
+    try c.encode(freqAct, forKey: .freqAct)
+    try c.encode(qAct, forKey: .qAct)
+    try c.encode(freqTarget, forKey: .freqTarget)
+    try c.encode(qTarget, forKey: .qTarget)
   }
+
+  /// The band as a biquad filter config, with only the fields its type uses.
+  var biquadParameters: BiquadParameters {
+    var params = BiquadParameters(type: BiquadType(rawValue: type.rawValue) ?? .peaking)
+    switch type {
+    case .free:
+      params.b0 = b0
+      params.b1 = b1
+      params.b2 = b2
+      params.a1 = a1
+      params.a2 = a2
+    case .generalNotch:
+      params.freqZero = freqNotch
+      params.freqPole = freqPole
+      params.qPole = qPole
+      params.normalizeAtDC = normalizeAtDc
+    case .linkwitzTransform:
+      params.freqActual = freqAct
+      params.qActual = qAct
+      params.freqTarget = freqTarget
+      params.qTarget = qTarget
+    case .lowshelf, .highshelf:
+      params.freq = freq
+      params.gain = gain
+      if useSlope { params.slope = slope } else { params.q = q }
+    case .notch, .bandpass, .allpass:
+      params.freq = freq
+      if useBandwidth { params.bandwidth = bandwidth } else { params.q = q }
+    case .peaking:
+      params.freq = freq
+      params.gain = gain
+      if useBandwidth { params.bandwidth = bandwidth } else { params.q = q }
+    default:
+      params.freq = freq
+      params.gain = type.hasGain ? gain : nil
+      params.q = type.hasQ ? q : nil
+    }
+    return params
+  }
+
   func coefficients(sampleRate: Int) -> BiquadCoefficients? {
     if cachedSampleRate == sampleRate, let cached = cachedCoeffs { return cached }
-    guard let biquadType = BiquadType(rawValue: type.rawValue) else { return nil }
-    let params = BiquadParameters(type: biquadType, freq: freq, gain: gain, q: q)
-    let result = BiquadCoefficients.compute(parameters: params, sampleRate: sampleRate)
+    let result = BiquadCoefficients.compute(parameters: biquadParameters, sampleRate: sampleRate)
     cachedCoeffs = result
     cachedSampleRate = sampleRate
     return result
   }
-  /// Magnitude in dB at frequency `f`. Disabled bands contribute 0.
+
   func response(atFreq f: Double, sampleRate: Int) -> Double {
     guard isEnabled, let coeffs = coefficients(sampleRate: sampleRate) else { return 0 }
     return coeffs.gainDB(atFreqHz: f, sampleRate: sampleRate)
   }
-  /// Phase in radians at frequency `f`. Disabled bands contribute 0.
+
   func phaseResponse(atFreq f: Double, sampleRate: Int) -> Double {
     guard isEnabled, let coeffs = coefficients(sampleRate: sampleRate) else { return 0 }
     return coeffs.phaseRad(atFreqHz: f, sampleRate: sampleRate)
   }
-
 }
 
 @Observable
@@ -127,13 +272,16 @@ final class EQPreset: Identifiable, Codable, Equatable {
   var name: String
   var preampGain: Double
   var bands: [EQBand]
+
   init(name: String, preampGain: Double = -6.0, bands: [EQBand] = []) {
     self.id = UUID()
     self.name = name
     self.preampGain = preampGain
     self.bands = bands
   }
+
   enum CodingKeys: String, CodingKey { case id, name, preampGain, bands }
+
   required init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(UUID.self, forKey: .id)
@@ -141,6 +289,7 @@ final class EQPreset: Identifiable, Codable, Equatable {
     preampGain = try c.decodeIfPresent(Double.self, forKey: .preampGain) ?? -6.0
     bands = try c.decode([EQBand].self, forKey: .bands)
   }
+
   func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encode(id, forKey: .id)
@@ -148,8 +297,12 @@ final class EQPreset: Identifiable, Codable, Equatable {
     try c.encode(preampGain, forKey: .preampGain)
     try c.encode(bands, forKey: .bands)
   }
+
   func addBand(_ band: EQBand? = nil) { bands.append(band ?? EQBand()) }
-  func removeBand(at index: Int) { if bands.indices.contains(index) { bands.remove(at: index) } }
+  func removeBand(at index: Int) {
+    if bands.indices.contains(index) { bands.remove(at: index) }
+  }
+
   func combinedResponse(atFreq f: Double, sampleRate: Int) -> Double {
     preampGain
       + bands.filter(\.isEnabled).reduce(0.0) {
@@ -157,7 +310,6 @@ final class EQPreset: Identifiable, Codable, Equatable {
       }
   }
 
-  /// Summed phase of the enabled bands, in radians (not wrapped).
   func combinedPhase(atFreq f: Double, sampleRate: Int) -> Double {
     bands.filter(\.isEnabled).reduce(0.0) {
       $0 + $1.phaseResponse(atFreq: f, sampleRate: sampleRate)
@@ -171,9 +323,22 @@ final class EQPreset: Identifiable, Codable, Equatable {
     for (i, band) in bands.enumerated() {
       let state = band.isEnabled ? "ON" : "OFF"
       let type = band.type.shortName
-      let gainStr = band.type.hasGain ? "Gain \(band.gain.fixed(1)) dB " : ""
-      let qStr = band.type.hasQ ? "Q \(band.q.fixed(2))" : ""
-      lines.append("Filter \(i + 1): \(state) \(type) Fc \(Int(band.freq)) Hz \(gainStr)\(qStr)")
+      var extra = ""
+      switch band.type {
+      case .free:
+        extra = "B0 \(band.b0) B1 \(band.b1) B2 \(band.b2) A1 \(band.a1) A2 \(band.a2)"
+      case .generalNotch:
+        extra =
+          "Fc \(Int(band.freqNotch)) Hz Fp \(Int(band.freqPole)) Hz Qp \(band.qPole.fixed(2)) Norm \(band.normalizeAtDc ? 1 : 0)"
+      case .linkwitzTransform:
+        extra =
+          "Fa \(band.freqAct.fixed(1)) Hz Qa \(band.qAct.fixed(3)) Ft \(band.freqTarget.fixed(1)) Hz Qt \(band.qTarget.fixed(3))"
+      default:
+        let gainStr = band.type.hasGain ? "Gain \(band.gain.fixed(1)) dB " : ""
+        let qStr = band.type.hasQ ? "Q \(band.q.fixed(2))" : ""
+        extra = "Fc \(Int(band.freq)) Hz \(gainStr)\(qStr)"
+      }
+      lines.append("Filter \(i + 1): \(state) \(type) \(extra)")
     }
     return lines.joined(separator: "\n")
   }
@@ -197,10 +362,14 @@ final class EQPreset: Identifiable, Codable, Equatable {
         continue
       }
 
-      // Try AutoEq / EqualizerAPO format: "Filter 1: ON PK Fc 20 Hz Gain -3.0 dB Q 1.41"
       if trimmed.lowercased().hasPrefix("filter") {
-        let content =
-          trimmed.components(separatedBy: ":").last?.trimmingCharacters(in: .whitespaces) ?? ""
+        let content: String
+        if trimmed.contains(":") {
+          content = trimmed.components(separatedBy: ":").dropFirst().joined(separator: ":").trimmingCharacters(in: .whitespaces)
+        } else {
+          let allWords = trimmed.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+          content = allWords.dropFirst(2).joined(separator: " ")
+        }
         let words = content.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
         if words.count >= 4 {
           let isEnabled = words[0].uppercased() == "ON"
@@ -210,23 +379,75 @@ final class EQPreset: Identifiable, Codable, Equatable {
           var gain = 0.0
           var q = 0.707
 
-          // Simple scan
+          var b0 = 1.0
+          var b1 = 0.0
+          var b2 = 0.0
+          var a1 = 0.0
+          var a2 = 0.0
+          var freqNotch = 1000.0
+          var freqPole = 1000.0
+          var qPole = 0.707
+          var normalizeAtDc = true
+          var freqAct = 50.0
+          var qAct = 0.707
+          var freqTarget = 20.0
+          var qTarget = 0.707
+
           for i in 0..<words.count - 1 {
             let key = words[i].lowercased()
-            let val = Double(words[i + 1]) ?? 0.0
             if key == "fc" {
-              freq = val
+              if let val = Double(words[i + 1]) {
+                freq = val
+                freqNotch = val
+              }
             } else if key == "gain" {
-              gain = val
+              if let val = Double(words[i + 1]) { gain = val }
             } else if key == "q" {
-              q = val
+              if let val = Double(words[i + 1]) { q = val }
+            } else if key == "fp" {
+              if let val = Double(words[i + 1]) { freqPole = val }
+            } else if key == "qp" {
+              if let val = Double(words[i + 1]) { qPole = val }
+            } else if key == "norm" {
+              if let val = Double(words[i + 1]) { normalizeAtDc = (val != 0.0) }
+            } else if key == "fa" {
+              if let val = Double(words[i + 1]) { freqAct = val }
+            } else if key == "qa" {
+              if let val = Double(words[i + 1]) { qAct = val }
+            } else if key == "ft" {
+              if let val = Double(words[i + 1]) { freqTarget = val }
+            } else if key == "qt" {
+              if let val = Double(words[i + 1]) { qTarget = val }
+            } else if key == "b0" {
+              if let val = Double(words[i + 1]) { b0 = val }
+            } else if key == "b1" {
+              if let val = Double(words[i + 1]) { b1 = val }
+            } else if key == "b2" {
+              if let val = Double(words[i + 1]) { b2 = val }
+            } else if key == "a1" {
+              if let val = Double(words[i + 1]) { a1 = val }
+            } else if key == "a2" {
+              if let val = Double(words[i + 1]) { a2 = val }
             }
           }
-          bands.append(EQBand(type: type, freq: freq, gain: gain, q: q, isEnabled: isEnabled))
+
+          let band = EQBand(type: type, freq: freq, gain: gain, q: q, isEnabled: isEnabled)
+          band.b0 = b0
+          band.b1 = b1
+          band.b2 = b2
+          band.a1 = a1
+          band.a2 = a2
+          band.freqNotch = freqNotch
+          band.freqPole = freqPole
+          band.qPole = qPole
+          band.normalizeAtDc = normalizeAtDc
+          band.freqAct = freqAct
+          band.qAct = qAct
+          band.freqTarget = freqTarget
+          band.qTarget = qTarget
+          bands.append(band)
         }
-      }
-      // Try generic CSV: "PK, 1000, -3.0, 1.41"
-      else if trimmed.contains(",") {
+      } else if trimmed.contains(",") {
         let parts = trimmed.components(separatedBy: ",").map {
           $0.trimmingCharacters(in: .whitespaces)
         }
@@ -242,5 +463,4 @@ final class EQPreset: Identifiable, Codable, Equatable {
 
     return bands.isEmpty ? nil : (preamp, bands)
   }
-
 }

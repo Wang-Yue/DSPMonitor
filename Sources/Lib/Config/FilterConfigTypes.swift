@@ -192,6 +192,8 @@ public struct LoudnessParameters: Codable, Equatable, Sendable {
 }
 
 public enum BiquadType: String, Codable, Equatable, Sendable {
+  /// Raw coefficients (`b0`, `b1`, `b2`, `a1`, `a2`, normalised so a0 = 1).
+  case free = "Free"
   case highpass = "Highpass"
   case lowpass = "Lowpass"
   case highpassFO = "HighpassFO"
@@ -205,6 +207,12 @@ public enum BiquadType: String, Codable, Equatable, Sendable {
   case bandpass = "Bandpass"
   case allpass = "Allpass"
   case allpassFO = "AllpassFO"
+  /// A notch whose zero (`freq_z`) and pole (`freq_p`, `q_p`) frequencies
+  /// are set separately.
+  case generalNotch = "GeneralNotch"
+  /// Replaces a sealed box's roll-off (`freq_act`, `q_act`) with a target
+  /// one (`freq_target`, `q_target`).
+  case linkwitzTransform = "LinkwitzTransform"
 }
 
 public struct BiquadParameters: Codable, Equatable, Sendable {
@@ -215,14 +223,47 @@ public struct BiquadParameters: Codable, Equatable, Sendable {
   public var bandwidth: Double?
   public var slope: Double?
 
+  // Free
+  public var a1: Double?
+  public var a2: Double?
+  public var b0: Double?
+  public var b1: Double?
+  public var b2: Double?
+
+  // GeneralNotch
+  public var freqZero: Double?
+  public var freqPole: Double?
+  public var qPole: Double?
+  public var normalizeAtDC: Bool?
+
+  // LinkwitzTransform
+  public var freqActual: Double?
+  public var qActual: Double?
+  public var freqTarget: Double?
+  public var qTarget: Double?
+
   enum CodingKeys: String, CodingKey {
     case type, freq, gain, q, bandwidth, slope
+    case a1, a2, b0, b1, b2
+    case freqZero = "freq_z"
+    case freqPole = "freq_p"
+    case qPole = "q_p"
+    case normalizeAtDC = "normalize_at_dc"
+    case freqActual = "freq_act"
+    case qActual = "q_act"
+    case freqTarget = "freq_target"
+    case qTarget = "q_target"
   }
 
   public init(
     name: String? = nil, type: BiquadType? = nil, freq: Double? = nil, gain: Double? = nil,
     q: Double? = nil,
-    bandwidth: Double? = nil, slope: Double? = nil
+    bandwidth: Double? = nil, slope: Double? = nil,
+    a1: Double? = nil, a2: Double? = nil, b0: Double? = nil, b1: Double? = nil, b2: Double? = nil,
+    freqZero: Double? = nil, freqPole: Double? = nil, qPole: Double? = nil,
+    normalizeAtDC: Bool? = nil,
+    freqActual: Double? = nil, qActual: Double? = nil, freqTarget: Double? = nil,
+    qTarget: Double? = nil
   ) {
     _ = name
     self.type = type
@@ -231,6 +272,19 @@ public struct BiquadParameters: Codable, Equatable, Sendable {
     self.q = q
     self.bandwidth = bandwidth
     self.slope = slope
+    self.a1 = a1
+    self.a2 = a2
+    self.b0 = b0
+    self.b1 = b1
+    self.b2 = b2
+    self.freqZero = freqZero
+    self.freqPole = freqPole
+    self.qPole = qPole
+    self.normalizeAtDC = normalizeAtDC
+    self.freqActual = freqActual
+    self.qActual = qActual
+    self.freqTarget = freqTarget
+    self.qTarget = qTarget
   }
 }
 

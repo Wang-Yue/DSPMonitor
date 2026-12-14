@@ -68,27 +68,37 @@ public struct LoudnessFilter: Filter {
     hasCoefficients = false
   }
 
-  /// Allocation-free: only scalar math and in-place coefficient updates,
-  /// which keep the shelves' delay lines (no clicks).
-  private mutating func recomputeShelves(volume: PrcFmt) {
-    let ref = params.referenceLevel ?? -25.0
+  /// The compensation `parameters` apply at `volume` dB: low and high shelf
+  /// coefficients and the midband gain in dB. `active` is false when the
+  /// volume is at or above the reference, where the filter passes audio
+  /// through. Allocation-free.
+  public static func curve(
+    parameters: LoudnessParameters, volume: Double, sampleRate: Int
+  ) -> (active: Bool, low: BiquadCoefficients, high: BiquadCoefficients, midbandDB: Double) {
+    let ref = parameters.referenceLevel ?? -25.0
     let boostFactor = max(0.0, min(1.0, (ref - volume) / 20.0))
-    isActive = boostFactor > 0.001
-
-    let lowBoost = (params.lowBoost ?? 10.0) * boostFactor
-    let highBoost = (params.highBoost ?? 10.0) * boostFactor
-
-    let midbandAttenuationDb = params.attenuateMid == true ? -max(lowBoost, highBoost) : 0
-    midbandGain = abs(midbandAttenuationDb) > 0.001 ? PrcFmt.fromDB(midbandAttenuationDb) : 1.0
+    let lowBoost = (parameters.lowBoost ?? 10.0) * boostFactor
+    let highBoost = (parameters.highBoost ?? 10.0) * boostFactor
+    let midbandDB = parameters.attenuateMid == true ? -max(lowBoost, highBoost) : 0
 
     // Low shelf at 70 Hz and high shelf at 3500 Hz, 12 dB/oct slope.
     let low = BiquadParameters(type: .lowshelf, freq: 70.0, gain: lowBoost, slope: 12.0)
     let high = BiquadParameters(type: .highshelf, freq: 3500.0, gain: highBoost, slope: 12.0)
-    if let c = BiquadCoefficients.compute(parameters: low, sampleRate: sampleRate) {
-      shelves.update(section: 1, coefficients: c)
-    }
-    if let c = BiquadCoefficients.compute(parameters: high, sampleRate: sampleRate) {
-      shelves.update(section: 0, coefficients: c)
-    }
+    return (
+      boostFactor > 0.001,
+      BiquadCoefficients.compute(parameters: low, sampleRate: sampleRate) ?? .passthrough,
+      BiquadCoefficients.compute(parameters: high, sampleRate: sampleRate) ?? .passthrough,
+      midbandDB
+    )
+  }
+
+  /// Allocation-free: only scalar math and in-place coefficient updates,
+  /// which keep the shelves' delay lines (no clicks).
+  private mutating func recomputeShelves(volume: PrcFmt) {
+    let curve = Self.curve(parameters: params, volume: Double(volume), sampleRate: sampleRate)
+    isActive = curve.active
+    midbandGain = abs(curve.midbandDB) > 0.001 ? PrcFmt.fromDB(curve.midbandDB) : 1.0
+    shelves.update(section: 1, coefficients: curve.low)
+    shelves.update(section: 0, coefficients: curve.high)
   }
 }

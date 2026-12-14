@@ -580,30 +580,48 @@ final class MeasurementSession {
     self.status = "Fit produced \(eqBands.count) band\(eqBands.count == 1 ? "" : "s")."
   }
 
-  /// `BiquadParameters` → `EQBand` conversion. Uses the
-  /// matching-rawValue convention between the two enums (`Peaking`,
-  /// `Lowshelf`, …). Returns `nil` for biquad types `EQBand` doesn't
-  /// support; the auto-fitter only emits peaking, so this is a thin
-  /// safety net rather than a hot path.
+  /// `BiquadParameters` → `EQBand` conversion. The two type enums share
+  /// raw values (`Peaking`, `Lowshelf`, …). Returns `nil` for a band
+  /// missing the parameters its type needs.
   static func eqBand(from p: BiquadParameters) -> EQBand? {
-    guard let kind = p.type else { return nil }
-    guard let mapped = EQBandType(rawValue: kind.rawValue) else { return nil }
-
-    guard let f = p.freq else { return nil }
-    return EQBand(type: mapped, freq: f, gain: p.gain ?? 0.0, q: p.q ?? 0.707)
+    guard let kind = p.type, let mapped = EQBandType(rawValue: kind.rawValue) else { return nil }
+    switch mapped {
+    case .free:
+      guard let b0 = p.b0, let b1 = p.b1, let b2 = p.b2, let a1 = p.a1, let a2 = p.a2
+      else { return nil }
+      let band = EQBand(type: .free, freq: 1000, gain: 0, q: 0.707)
+      (band.b0, band.b1, band.b2, band.a1, band.a2) = (b0, b1, b2, a1, a2)
+      return band
+    case .generalNotch:
+      guard let fz = p.freqZero, let fp = p.freqPole, let qp = p.qPole else { return nil }
+      let band = EQBand(type: .generalNotch, freq: fz, gain: 0, q: 0.707)
+      (band.freqNotch, band.freqPole, band.qPole) = (fz, fp, qp)
+      band.normalizeAtDc = p.normalizeAtDC ?? false
+      return band
+    case .linkwitzTransform:
+      guard let fa = p.freqActual, let qa = p.qActual, let ft = p.freqTarget, let qt = p.qTarget
+      else { return nil }
+      let band = EQBand(type: .linkwitzTransform, freq: ft, gain: 0, q: 0.707)
+      (band.freqAct, band.qAct, band.freqTarget, band.qTarget) = (fa, qa, ft, qt)
+      return band
+    default:
+      guard let f = p.freq else { return nil }
+      let band = EQBand(type: mapped, freq: f, gain: p.gain ?? 0.0, q: p.q ?? 0.707)
+      if let slope = p.slope {
+        band.slope = slope
+        band.useSlope = true
+      } else if let bw = p.bandwidth {
+        band.bandwidth = bw
+        band.useBandwidth = true
+      }
+      return band
+    }
   }
 
-  /// Inverse of `eqBand(from:)`: drop a band into the FIR designer's
-  /// `BiquadParameters` shape.
+  /// Inverse of `eqBand(from:)`: the band's parameters in the FIR
+  /// designer's `BiquadParameters` shape.
   static func biquadParameters(from band: EQBand) -> BiquadParameters {
-    guard let mapped = BiquadType(rawValue: band.type.rawValue) else {
-      return BiquadParameters(type: .peaking)
-    }
-
-    return BiquadParameters(
-      type: mapped, freq: band.freq,
-      gain: band.type.hasGain ? band.gain : nil,
-      q: band.type.hasQ ? band.q : nil)
+    band.biquadParameters
   }
 
   /// Build a randomised "untreated room" biquad chain so each Mock

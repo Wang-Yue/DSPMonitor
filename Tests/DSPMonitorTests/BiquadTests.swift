@@ -336,6 +336,100 @@ func isCloseRelative(_ left: Double, _ right: Double, _ maxdiff: Double) -> Bool
 
 // MARK: - BiquadCascade
 
+// MARK: - Free, GeneralNotch, LinkwitzTransform
+
+@Suite struct BiquadSpecialTypeTests {
+  private let fs = 48000
+
+  private func coefficients(_ params: BiquadParameters, sampleRate: Int? = nil) throws
+    -> BiquadCoefficients
+  {
+    let rate = sampleRate ?? fs
+    try params.validate(sampleRate: rate)
+    return try BiquadFilter.computeCoefficients(params, sampleRate: rate)
+  }
+
+  private func gain(_ c: BiquadCoefficients, _ f: Double) -> Double {
+    gainAndPhase(coeffs: c, f: f, fs: Double(fs)).gainDB
+  }
+
+  private func expectInvalid(_ params: BiquadParameters, sampleRate: Int = 48000) {
+    #expect(throws: (any Error).self) { try params.validate(sampleRate: sampleRate) }
+  }
+
+  @Test func freeUsesTheCoefficientsAsGiven() throws {
+    let params = BiquadParameters(type: .free, a1: -1.5, a2: 0.6, b0: 0.9, b1: -1.6, b2: 0.75)
+    // No sample rate needed.
+    let c = try coefficients(params, sampleRate: 0)
+    #expect(c == BiquadCoefficients(b0: 0.9, b1: -1.6, b2: 0.75, a1: -1.5, a2: 0.6))
+  }
+
+  @Test func freeNeedsEveryCoefficientAndStability() {
+    expectInvalid(BiquadParameters(type: .free, a1: -1.5, a2: 0.6, b0: 0.9, b1: -1.6))
+    expectInvalid(BiquadParameters(type: .free, a1: -2.5, a2: 1.2, b0: 1, b1: 0, b2: 0))
+    expectInvalid(BiquadParameters(type: .free, a1: .nan, a2: 0, b0: 1, b1: 0, b2: 0))
+  }
+
+  @Test func generalNotchPutsTheZeroAtFreqZ() throws {
+    let c = try coefficients(BiquadParameters(type: .generalNotch, freqZero: 1000, freqPole: 1400, qPole: 0.8))
+    #expect(gain(c, 1000) < -60)
+    // Unnormalised, the gain is 0 dB at Nyquist and tan²(πfz/fs) / tan²(πfp/fs) at DC.
+    #expect(abs(gain(c, 23_999)) < 0.01)
+    let ratio = tan(Double.pi * 1000 / 48000) / tan(Double.pi * 1400 / 48000)
+    #expect(isClose(gain(c, 0.01), 40 * log10(ratio), 0.01))
+  }
+
+  @Test func generalNotchNormalizesAtDC() throws {
+    let raw = try coefficients(
+      BiquadParameters(type: .generalNotch, freqZero: 2500, freqPole: 900, qPole: 1.6))
+    let normalized = try coefficients(
+      BiquadParameters(
+        type: .generalNotch, freqZero: 2500, freqPole: 900, qPole: 1.6, normalizeAtDC: true))
+    #expect(abs(gain(normalized, 1)) < 0.01)
+    #expect(abs(gain(raw, 1)) > 1)
+    #expect(gain(normalized, 2500) < -60)
+  }
+
+  @Test func generalNotchValidation() {
+    expectInvalid(BiquadParameters(type: .generalNotch, freqZero: 1000, freqPole: 1400))
+    expectInvalid(BiquadParameters(type: .generalNotch, freqZero: 1000, freqPole: 1400, qPole: 0))
+    expectInvalid(BiquadParameters(type: .generalNotch, freqZero: 0, freqPole: 1400, qPole: 1))
+    expectInvalid(BiquadParameters(type: .generalNotch, freqZero: 1000, freqPole: 24000, qPole: 1))
+  }
+
+  @Test func linkwitzTransformLiftsTheBassByTheFrequencyRatio() throws {
+    let c = try coefficients(
+      BiquadParameters(
+        type: .linkwitzTransform, freqActual: 55, qActual: 0.9, freqTarget: 28, qTarget: 0.6))
+    // H(0) = (wa / wt)^2.
+    #expect(isClose(gain(c, 0.5), 40 * log10(55.0 / 28.0), 0.05))
+    #expect(abs(gain(c, 10000)) < 0.05)
+  }
+
+  @Test func linkwitzTransformValidation() {
+    expectInvalid(BiquadParameters(type: .linkwitzTransform, freqActual: 55, qActual: 0.9, freqTarget: 28))
+    expectInvalid(
+      BiquadParameters(
+        type: .linkwitzTransform, freqActual: 55, qActual: 0, freqTarget: 28, qTarget: 0.6))
+    expectInvalid(
+      BiquadParameters(
+        type: .linkwitzTransform, freqActual: 30000, qActual: 0.9, freqTarget: 28, qTarget: 0.6))
+  }
+
+  @Test func newTypesRoundTripThroughJSON() throws {
+    let json = #"{"type":"GeneralNotch","freq_z":1000,"freq_p":1400,"q_p":0.8,"normalize_at_dc":true}"#
+    let params = try JSONDecoder().decode(BiquadParameters.self, from: Data(json.utf8))
+    #expect(params.freqZero == 1000 && params.freqPole == 1400 && params.qPole == 0.8)
+    #expect(params.normalizeAtDC == true)
+    let lt = #"{"type":"LinkwitzTransform","freq_act":55,"q_act":0.9,"freq_target":28,"q_target":0.6}"#
+    let ltParams = try JSONDecoder().decode(BiquadParameters.self, from: Data(lt.utf8))
+    #expect(ltParams.freqActual == 55 && ltParams.qTarget == 0.6)
+    let again = try JSONDecoder().decode(
+      BiquadParameters.self, from: JSONEncoder().encode(ltParams))
+    #expect(again == ltParams)
+  }
+}
+
 @Suite struct BiquadCascadeTests {
 
   /// Distinct, stable sections (lowpass, highpass, peaking, shelf, ...).
