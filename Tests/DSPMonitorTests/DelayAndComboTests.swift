@@ -250,25 +250,32 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
     #expect(try run(&pipeline, signal) == signal)
   }
 
-  @Test func fivePointPeqUsesShelvesAtTheEnds() throws {
+  @Test func nPointPeqUsesShelvesAtTheEnds() throws {
     let peq = BiquadComboParameters(
-      type: .fivePointPeq,
-      fls: 100, qls: 0.7, gls: 2, fp1: 500, qp1: 1, gp1: 0, fp2: 1000, qp2: 1, gp2: -3,
-      fp3: 4000, qp3: 2, gp3: 1, fhs: 10000, qhs: 0.7, ghs: -1)
+      type: .nPointPeq,
+      bands: [
+        PeqBand(freq: 100, q: 0.7, gain: 2), PeqBand(freq: 500, q: 1, gain: 0),
+        PeqBand(freq: 1000, q: 1, gain: -3), PeqBand(freq: 4000, q: 2, gain: 1),
+        PeqBand(freq: 10000, q: 0.7, gain: -1),
+      ])
     try peq.validate(sampleRate: rate)
     let sections = peq.sections(sampleRate: rate)
+    // The flat band is left out but keeps its position.
     #expect(sections.map(\.position) == [0, 2, 3, 4])
     #expect(sections.map(\.parameters.type) == [.lowshelf, .peaking, .peaking, .highshelf])
 
     var missing = peq
-    missing.gp2 = nil
+    missing.bands = nil
     #expect(throws: ConfigError.self) { try missing.validate(sampleRate: rate) }
     var unordered = peq
-    unordered.fp2 = 300
+    unordered.bands?[2].freq = 300
     #expect(throws: ConfigError.self) { try unordered.validate(sampleRate: rate) }
+    var outOfRange = peq
+    outOfRange.bands?[4].freq = 30000
+    #expect(throws: ConfigError.self) { try outOfRange.validate(sampleRate: rate) }
   }
 
-  @Test func nPointPeqMatchesFivePoint() throws {
+  @Test func nPointPeqTakesAnyCountFromTwo() throws {
     let bands = [
       PeqBand(freq: 100, q: 0.7, gain: 2), PeqBand(freq: 1000, q: 1, gain: -3),
       PeqBand(freq: 8000, q: 0.7, gain: 1),
@@ -276,6 +283,8 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
     let peq = BiquadComboParameters(type: .nPointPeq, bands: bands)
     try peq.validate(sampleRate: rate)
     #expect(peq.sections(sampleRate: rate).map(\.parameters.type) == [.lowshelf, .peaking, .highshelf])
+    let shelves = BiquadComboParameters(type: .nPointPeq, bands: [bands[0], bands[2]])
+    #expect(shelves.sections(sampleRate: rate).map(\.parameters.type) == [.lowshelf, .highshelf])
     let one = BiquadComboParameters(type: .nPointPeq, bands: [bands[0]])
     #expect(throws: ConfigError.self) { try one.validate(sampleRate: rate) }
   }

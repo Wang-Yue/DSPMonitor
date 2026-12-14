@@ -373,7 +373,6 @@ public enum BiquadComboType: String, Codable, Equatable, Sendable, CaseIterable 
   case linkwitzRileyHighpass = "LinkwitzRileyHighpass"
   case linkwitzRileyLowpass = "LinkwitzRileyLowpass"
   case tilt = "Tilt"
-  case fivePointPeq = "FivePointPeq"
   case nPointPeq = "NPointPeq"
   case graphicEqualizer = "GraphicEqualizer"
 }
@@ -392,7 +391,7 @@ public struct PeqBand: Codable, Equatable, Sendable {
 }
 
 /// A filter made of several biquads: crossover slopes, a tilt, a
-/// five-point or N-point PEQ, or a graphic equalizer. Which fields apply depends on
+/// N-point PEQ, or a graphic equalizer. Which fields apply depends on
 /// `type`.
 public struct BiquadComboParameters: Codable, Equatable, Sendable {
   public var type: BiquadComboType
@@ -402,22 +401,6 @@ public struct BiquadComboParameters: Codable, Equatable, Sendable {
   public var order: Int?
   /// Tilt gain: the treble shelf gets +gain/2 and the bass shelf -gain/2.
   public var gain: Double?
-  // Five-point PEQ: low shelf, three peaks, high shelf.
-  public var fls: Double?
-  public var qls: Double?
-  public var gls: Double?
-  public var fp1: Double?
-  public var qp1: Double?
-  public var gp1: Double?
-  public var fp2: Double?
-  public var qp2: Double?
-  public var gp2: Double?
-  public var fp3: Double?
-  public var qp3: Double?
-  public var gp3: Double?
-  public var fhs: Double?
-  public var qhs: Double?
-  public var ghs: Double?
   // Graphic equalizer: `gains` bands spaced evenly in octaves.
   public var freqMin: Double?
   public var freqMax: Double?
@@ -429,11 +412,6 @@ public struct BiquadComboParameters: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case type
     case freq, order, gain
-    case fls, qls, gls
-    case fp1, qp1, gp1
-    case fp2, qp2, gp2
-    case fp3, qp3, gp3
-    case fhs, qhs, ghs
     case freqMin = "freq_min"
     case freqMax = "freq_max"
     case gains, bands
@@ -460,11 +438,6 @@ public struct BiquadComboParameters: Codable, Equatable, Sendable {
     freq: Double? = nil,
     order: Int? = nil,
     gain: Double? = nil,
-    fls: Double? = nil, qls: Double? = nil, gls: Double? = nil,
-    fp1: Double? = nil, qp1: Double? = nil, gp1: Double? = nil,
-    fp2: Double? = nil, qp2: Double? = nil, gp2: Double? = nil,
-    fp3: Double? = nil, qp3: Double? = nil, gp3: Double? = nil,
-    fhs: Double? = nil, qhs: Double? = nil, ghs: Double? = nil,
     freqMin: Double? = nil, freqMax: Double? = nil,
     gains: [Double]? = nil,
     bands: [PeqBand]? = nil
@@ -473,21 +446,6 @@ public struct BiquadComboParameters: Codable, Equatable, Sendable {
     self.freq = freq
     self.order = order
     self.gain = gain
-    self.fls = fls
-    self.qls = qls
-    self.gls = gls
-    self.fp1 = fp1
-    self.qp1 = qp1
-    self.gp1 = gp1
-    self.fp2 = fp2
-    self.qp2 = qp2
-    self.gp2 = gp2
-    self.fp3 = fp3
-    self.qp3 = qp3
-    self.gp3 = gp3
-    self.fhs = fhs
-    self.qhs = qhs
-    self.ghs = ghs
     self.freqMin = freqMin
     self.freqMax = freqMax
     self.gains = gains

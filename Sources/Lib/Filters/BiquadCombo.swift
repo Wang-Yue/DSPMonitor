@@ -32,26 +32,6 @@ extension BiquadComboParameters {
     return half + half + (order % 4 != 0 ? [0.5] : [])
   }
 
-  /// The PEQ bands, from `bands` or the five-point fields.
-  var peqBands: [PeqBand]? {
-    switch type {
-    case .nPointPeq:
-      return bands
-    case .fivePointPeq:
-      let fields = [
-        (fls, qls, gls), (fp1, qp1, gp1), (fp2, qp2, gp2), (fp3, qp3, gp3), (fhs, qhs, ghs),
-      ]
-      var result: [PeqBand] = []
-      for (f, q, g) in fields {
-        guard let f, let q, let g else { return nil }
-        result.append(PeqBand(freq: f, q: q, gain: g))
-      }
-      return result
-    default:
-      return nil
-    }
-  }
-
   /// The biquads this combo runs, in processing order. Call `validate`
   /// first.
   public func sections(sampleRate: Int) -> [ComboSection] {
@@ -106,8 +86,8 @@ extension BiquadComboParameters {
             type: .peaking, freq: freq, gain: gain, bandwidth: octaves))
       }
 
-    case .fivePointPeq, .nPointPeq:
-      let bands = peqBands ?? []
+    case .nPointPeq:
+      let bands = self.bands ?? []
       return bands.enumerated().compactMap { k, band in
         guard abs(band.gain) > 0.001 else { return nil }
         return ComboSection(
@@ -155,9 +135,9 @@ extension BiquadComboParameters {
       guard gain > -100, gain < 100 else {
         throw ConfigError.invalidFilter("Tilt gain must be in (-100, 100) dB")
       }
-    case .fivePointPeq, .nPointPeq:
-      guard let bands = peqBands else {
-        throw ConfigError.invalidFilter("FivePointPeq needs every frequency, Q and gain")
+    case .nPointPeq:
+      guard let bands else {
+        throw ConfigError.invalidFilter("NPointPeq needs bands")
       }
       guard bands.count >= 2 else {
         throw ConfigError.invalidFilter(

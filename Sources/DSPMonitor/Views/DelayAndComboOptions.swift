@@ -161,8 +161,8 @@ struct BiquadComboOptions: View {
             .foregroundStyle(.secondary)
         }
 
-        if stage.comboType == .fivePointPeq {
-          FivePointPeqFields(stage: stage)
+        if stage.comboType == .nPointPeq {
+          NPointPeqFields(stage: stage)
         }
       }
       .padding(.vertical, 4)
@@ -184,15 +184,29 @@ struct BiquadComboOptions: View {
   }
 }
 
-struct FivePointPeqFields: View {
+/// N-point PEQ editor: the first band is a low shelf, the last a high
+/// shelf, and any in between are peaks.
+struct NPointPeqFields: View {
   @Bindable var stage: PipelineStage
   @Environment(DSPEngineController.self) var dsp
 
-  private static let bandNames = ["Low Shelf", "PEQ 1", "PEQ 2", "PEQ 3", "High Shelf"]
+  /// Keeps the shelves plus a sensible number of peaks.
+  private static let maxBands = 32
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("5-Point Parametric EQ").font(.subheadline).bold().padding(.bottom, 4)
+      HStack {
+        Text("\(stage.peqBands.count)-Point Parametric EQ").font(.subheadline).bold()
+        Spacer()
+        Button {
+          addPeak()
+        } label: {
+          Label("Add Peak", systemImage: "plus.circle")
+        }
+        .controlSize(.small)
+        .disabled(stage.peqBands.count >= Self.maxBands)
+      }
+      .padding(.bottom, 4)
 
       Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
         GridRow {
@@ -200,22 +214,31 @@ struct FivePointPeqFields: View {
           Text("Frequency (Hz)").font(.caption).foregroundStyle(.secondary)
           Text("Gain (dB)").font(.caption).foregroundStyle(.secondary)
           Text("Q").font(.caption).foregroundStyle(.secondary)
+          Color.clear.frame(width: 1, height: 1)
         }
         Divider()
 
         ForEach(stage.peqBands.indices, id: \.self) { i in
           GridRow {
-            Text(Self.bandNames.indices.contains(i) ? Self.bandNames[i] : "PEQ \(i)")
-              .font(.caption)
-            TextField("", value: $stage.peqBands[i].freq, format: .number)
+            Text(name(of: i)).font(.caption)
+            TextField("", value: field(i, \.freq), format: .number)
               .textFieldStyle(.roundedBorder).frame(width: 80)
               .onSubmit { dsp.applyConfig() }
-            TextField("", value: $stage.peqBands[i].gain, format: .number)
+            TextField("", value: field(i, \.gain), format: .number)
               .textFieldStyle(.roundedBorder).frame(width: 60)
               .onSubmit { dsp.applyConfig() }
-            TextField("", value: $stage.peqBands[i].q, format: .number)
+            TextField("", value: field(i, \.q), format: .number)
               .textFieldStyle(.roundedBorder).frame(width: 60)
               .onSubmit { dsp.applyConfig() }
+            Button {
+              stage.peqBands.remove(at: i)
+              dsp.applyConfig()
+            } label: {
+              Image(systemName: "minus.circle")
+            }
+            .buttonStyle(.plain)
+            .help("Remove this band")
+            .disabled(stage.peqBands.count <= PipelineStage.minPeqBands)
           }
         }
       }
@@ -228,6 +251,35 @@ struct FivePointPeqFields: View {
       }
     }
     .padding(.top, 8)
+  }
+
+  private func name(of i: Int) -> String {
+    if i == 0 { return "Low Shelf" }
+    if i == stage.peqBands.count - 1 { return "High Shelf" }
+    return "Peak \(i)"
+  }
+
+  /// A binding that tolerates the row outliving its band after a removal.
+  private func field(_ i: Int, _ key: WritableKeyPath<PeqBand, Double>) -> Binding<Double> {
+    Binding(
+      get: { stage.peqBands.indices.contains(i) ? stage.peqBands[i][keyPath: key] : 0 },
+      set: { if stage.peqBands.indices.contains(i) { stage.peqBands[i][keyPath: key] = $0 } })
+  }
+
+  /// Inserts a flat peak in the widest gap (in octaves) between two
+  /// neighbouring bands, so the frequencies keep rising.
+  private func addPeak() {
+    let bands = stage.peqBands
+    guard bands.count >= 2 else { return }
+    var widest = 1
+    var widestOctaves = -Double.infinity
+    for k in 1..<bands.count {
+      let octaves = log2(max(bands[k].freq, 1) / max(bands[k - 1].freq, 1))
+      if octaves > widestOctaves { (widest, widestOctaves) = (k, octaves) }
+    }
+    let freq = (bands[widest - 1].freq * bands[widest].freq).squareRoot().rounded()
+    stage.peqBands.insert(PeqBand(freq: freq, q: 1.0, gain: 0), at: widest)
+    dsp.applyConfig()
   }
 
   private var frequenciesRise: Bool {

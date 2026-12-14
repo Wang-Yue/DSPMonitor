@@ -98,14 +98,6 @@ extension PipelineStage {
         combo.order = comboOrder
       case .tilt:
         combo.gain = comboGain
-      case .fivePointPeq:
-        let b = peqBands
-        guard b.count == 5 else { break }
-        (combo.fls, combo.qls, combo.gls) = (b[0].freq, b[0].q, b[0].gain)
-        (combo.fp1, combo.qp1, combo.gp1) = (b[1].freq, b[1].q, b[1].gain)
-        (combo.fp2, combo.qp2, combo.gp2) = (b[2].freq, b[2].q, b[2].gain)
-        (combo.fp3, combo.qp3, combo.gp3) = (b[3].freq, b[3].q, b[3].gain)
-        (combo.fhs, combo.qhs, combo.ghs) = (b[4].freq, b[4].q, b[4].gain)
       case .nPointPeq:
         combo.bands = peqBands
       case .graphicEqualizer:

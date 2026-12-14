@@ -130,7 +130,7 @@ extension BiquadComboType {
   /// has a stage of its own.
   static let stageChoices: [BiquadComboType] = [
     .butterworthLowpass, .butterworthHighpass, .linkwitzRileyLowpass, .linkwitzRileyHighpass,
-    .tilt, .fivePointPeq,
+    .tilt, .nPointPeq,
   ]
 
   var displayName: String {
@@ -140,7 +140,6 @@ extension BiquadComboType {
     case .linkwitzRileyLowpass: "Linkwitz-Riley Lowpass"
     case .linkwitzRileyHighpass: "Linkwitz-Riley Highpass"
     case .tilt: "Tilt"
-    case .fivePointPeq: "Five-Point PEQ"
     case .nPointPeq: "N-Point PEQ"
     case .graphicEqualizer: "Graphic Equalizer"
     }
@@ -209,7 +208,8 @@ final class PipelineStage: Identifiable, Hashable {
   var comboOrder: Int = 2
   /// Tilt gain.
   var comboGain: Double = 0.0
-  /// Five-point PEQ bands: low shelf, three peaks, high shelf.
+  /// N-point PEQ bands in rising frequency: a low shelf, peaks, and a
+  /// high shelf.
   var peqBands: [PeqBand] = PipelineStage.defaultPeqBands
 
   var graphicEQFreqMin: Double = BiquadComboParameters.defaultFreqMin
@@ -272,6 +272,7 @@ final class PipelineStage: Identifiable, Hashable {
     case _ where comboType.isCrossover:
       return "\(comboType.displayName) \(Int(comboFreq)) Hz, order \(comboOrder)"
     case .tilt: return "Tilt (\(comboGain.fixed(1, sign: true)) dB)"
+    case .nPointPeq: return "\(peqBands.count)-Point PEQ"
     default: return comboType.displayName
     }
   }
@@ -290,6 +291,8 @@ final class PipelineStage: Identifiable, Hashable {
     channels.filter { $0 < count }.sorted()
   }
 
+  /// The low and high shelves.
+  static let minPeqBands = 2
   static let defaultPeqBands = [
     PeqBand(freq: 80, q: 0.707, gain: 0), PeqBand(freq: 200, q: 0.707, gain: 0),
     PeqBand(freq: 1000, q: 0.707, gain: 0), PeqBand(freq: 4000, q: 0.707, gain: 0),

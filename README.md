@@ -63,7 +63,7 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
 - **Editable Pipeline**: Add, remove, rename and reorder stages from the sidebar. Stages of the same type can appear more than once.
 - **Multichannel**: Each stage picks the channels it acts on, and stereo stages pick their left/right pair. A matrix mixer stage can change the channel count; the end of the chain is fitted to the output device automatically.
 - **Split Width**: Widen or narrow only the high band above a crossover, keeping the bass centred.
-- **Crossovers and Tilt**: A Biquad Combo stage builds Butterworth and Linkwitz-Riley crossovers, a tilt EQ, or a five-point parametric EQ.
+- **Crossovers and Tilt**: A Biquad Combo stage builds Butterworth and Linkwitz-Riley crossovers, a tilt EQ, or an N-point parametric EQ (a low shelf, any number of peaks, and a high shelf).
 - **Time Alignment**: A Delay stage delays chosen channels in ms, µs, s, samples or mm, with optional subsample precision.
 - **Volume Faders**: A main volume plus four aux faders. A Volume stage applies an aux fader to the channels you choose, for example to trim a subwoofer or a pair of rear speakers, with smooth ramps and a level limit. Loudness compensation can follow any fader.
 - **Live Editing**: Moving a slider updates the running chain without a restart, and filters keep their state, so there are no clicks or dropouts.
@@ -124,7 +124,7 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
    pipeline steps, are merged into cascades of up to four sections. Each
    cascade runs in a single pass over the samples, with its state held in
    registers. A `BiquadCombo` (Butterworth and Linkwitz-Riley crossovers of
-   any order, tilt, five-point and N-point PEQ, graphic EQ) expands into
+   any order, tilt, N-point PEQ, graphic EQ) expands into
    plain biquad sections when the pipeline is built. A `delay` is a ring
    buffer in ms, µs, s, samples or mm, with an optional Thiran all-pass for
    the fraction of a sample. A `conv` is an FIR filter with zero latency: uniformly

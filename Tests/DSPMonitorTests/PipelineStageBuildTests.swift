@@ -556,13 +556,14 @@ private func everyStage(
     #expect(config(s, channels: 2).filters?[name]
       == .biquadCombo(BiquadComboParameters(type: .tilt, gain: 5)))
 
-    combo.comboType = .fivePointPeq
+    combo.comboType = .nPointPeq
     combo.peqBands[2].gain = -3
+    combo.peqBands.insert(PeqBand(freq: 2000, q: 1, gain: 1), at: 3)
     guard case .biquadCombo(let peq) = config(s, channels: 2).filters?[name] else {
       Issue.record("no combo")
       return
     }
-    #expect(peq.fls == 80 && peq.fp2 == 1000 && peq.gp2 == -3 && peq.fhs == 12000)
+    #expect(peq.bands == combo.peqBands && peq.bands?.count == 6)
     #expect(peq.freq == nil && peq.gain == nil)
   }
 
@@ -635,11 +636,12 @@ private func everyStage(
       $0.delaySubsample = true
     }
     let combo = stage(.biquadCombo) {
-      $0.comboType = .fivePointPeq
+      $0.comboType = .nPointPeq
       $0.comboFreq = 120
       $0.comboOrder = 6
       $0.comboGain = -2
       $0.peqBands[4].q = 1.2
+      $0.peqBands.removeSubrange(1...2)
     }
     let geq = stage(.graphicEQ) {
       $0.graphicEQFreqMin = 30
@@ -653,12 +655,26 @@ private func everyStage(
     #expect(restored.map(\.type) == [.delay, .biquadCombo, .graphicEQ])
     #expect(restored[0].delayValue == 1.5 && restored[0].delayUnit == .us)
     #expect(restored[0].delaySubsample)
-    #expect(restored[1].comboType == .fivePointPeq && restored[1].comboFreq == 120)
+    #expect(restored[1].comboType == .nPointPeq && restored[1].comboFreq == 120)
     #expect(restored[1].comboOrder == 6 && restored[1].comboGain == -2)
-    #expect(restored[1].peqBands == combo.peqBands)
+    #expect(restored[1].peqBands == combo.peqBands && restored[1].peqBands.count == 3)
     #expect(restored[2].graphicEQFreqMin == 30 && restored[2].graphicEQFreqMax == 16000)
     #expect(restored[2].graphicEQBandCount == 5)
     #expect(restored[2].graphicEQGains == [0, 0, -4, 0, 0])
+  }
+
+  @Test func fivePointStagesRestoreAsNPoint() throws {
+    let combo = stage(.biquadCombo) {
+      $0.comboType = .nPointPeq
+      $0.peqBands[1].gain = 2
+    }
+    var snapshot = combo.toSnapshot()
+    snapshot.comboType = "FivePointPeq"
+    let data = try JSONEncoder().encode([snapshot])
+    let restored = PipelineStore.stages(
+      from: try JSONDecoder().decode([PipelineStage.Snapshot].self, from: data))
+    #expect(restored.first?.comboType == .nPointPeq)
+    #expect(restored.first?.peqBands == combo.peqBands)
   }
 }
 

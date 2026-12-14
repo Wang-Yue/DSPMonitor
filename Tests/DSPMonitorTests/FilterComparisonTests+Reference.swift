@@ -198,21 +198,6 @@ extension FilterComparisonTests {
     expectMatch(try swiftOutput(config, input: input), ref, "n_point_peq", 1e-12)
   }
 
-  /// The reference has no five-point PEQ; it must equal the N-point PEQ
-  /// with the same five bands.
-  @Test func BiquadCombo_FivePointPeq() throws {
-    let input = makeTestSignal()
-    guard let ref = try peqReference(label: "five_point_peq", input: input) else { return }
-    let b = Self.peqBands
-    var p = BiquadComboParameters(type: .fivePointPeq)
-    (p.fls, p.qls, p.gls) = (b[0].freq, b[0].q, b[0].gain)
-    (p.fp1, p.qp1, p.gp1) = (b[1].freq, b[1].q, b[1].gain)
-    (p.fp2, p.qp2, p.gp2) = (b[2].freq, b[2].q, b[2].gain)
-    (p.fp3, p.qp3, p.gp3) = (b[3].freq, b[3].q, b[3].gain)
-    (p.fhs, p.qhs, p.ghs) = (b[4].freq, b[4].q, b[4].gain)
-    expectMatch(try swiftOutput(.biquadCombo(p), input: input), ref, "five_point_peq", 1e-12)
-  }
-
   // MARK: - Delay
 
   static let delays: [(Double, String, Bool)] = [

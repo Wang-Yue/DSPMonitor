@@ -133,11 +133,17 @@ extension PipelineStage {
     if let v = s.delayValue { delayValue = v }
     if let v = s.delayUnit.flatMap(DelayUnit.init(rawValue:)) { delayUnit = v }
     if let v = s.delaySubsample { delaySubsample = v }
-    if let v = s.comboType.flatMap(BiquadComboType.init(rawValue:)) { comboType = v }
+    // Stages saved with the earlier five-point PEQ keep their bands as an
+    // N-point PEQ.
+    if s.comboType == "FivePointPeq" {
+      comboType = .nPointPeq
+    } else if let v = s.comboType.flatMap(BiquadComboType.init(rawValue:)) {
+      comboType = v
+    }
     if let v = s.comboFreq { comboFreq = v }
     if let v = s.comboOrder { comboOrder = v }
     if let v = s.comboGain { comboGain = v }
-    if let v = s.peqBands, v.count == Self.defaultPeqBands.count { peqBands = v }
+    if let v = s.peqBands, v.count >= Self.minPeqBands { peqBands = v }
     if let v = s.graphicEQFreqMin { graphicEQFreqMin = v }
     if let v = s.graphicEQFreqMax { graphicEQFreqMax = v }
     if let v = s.graphicEQGains, !v.isEmpty {
