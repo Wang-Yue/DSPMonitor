@@ -9,7 +9,10 @@ publish = false
 # harness stays reproducible. Cargo resolves the package by its `name`
 # (CamillaDSP) but exposes the lib target as `camillalib` per the upstream
 # Cargo.toml. Bump the rev when filters are re-validated against a newer cut.
-CamillaDSP = { git = "https://github.com/HEnquist/camilladsp.git", rev = "39ff85f77e60fbe694273d8480416fefca258185" }
+CamillaDSP = { git = "https://github.com/HEnquist/camilladsp.git", rev = "a05f6d65aa67a33fb6f047320e5521ed4d8d4e07" }
+serde_json = "1.0"
+rayon = "1.10"
+realfft = "3.5.0"
 
 [[bin]]
 name = "cdsp_filter_compare"

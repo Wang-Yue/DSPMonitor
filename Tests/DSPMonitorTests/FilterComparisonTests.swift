@@ -1,10 +1,11 @@
 // Comparison tests for Swift filter implementations against camilladsp's
 // reference. Drives the `cdsp_filter_compare` Rust harness in
-// `~/cdsp_filter_compare`.
+// `Tests/RustHarnesses`.
 //
 // To use: build the harness once with
-//   cd ~/cdsp_filter_compare && cargo build --release
-// Tests are skipped (with a warning) when the binary is missing.
+//   cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml
+// Tests are skipped (with a warning) when the binary is missing, and fail
+// when the binary is older than the harness source.
 
 import Foundation
 import Testing
@@ -35,14 +36,31 @@ import Testing
     return url.path
   }
 
+  /// Whether the harness binary predates its source or manifest. Only
+  /// checked for the default binary, not one set with `CDSP_FILTER_BIN`.
+  static func harnessIsStale(_ bin: String, file: String = #filePath) -> Bool {
+    guard ProcessInfo.processInfo.environment["CDSP_FILTER_BIN"] == nil else { return false }
+    let root = URL(fileURLWithPath: file)
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("RustHarnesses/cdsp_filter_compare")
+    let fm = FileManager.default
+    func modified(_ path: String) -> Date? {
+      (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+    guard let built = modified(bin) else { return false }
+    return ["src/main.rs", "Cargo.toml"].contains { name in
+      modified(root.appendingPathComponent(name).path).map { $0 > built } ?? false
+    }
+  }
+
   // MARK: - Helpers
 
-  private func writeRaw(_ data: [Double], to path: String) throws {
+  func writeRaw(_ data: [Double], to path: String) throws {
     let buf = data.withUnsafeBufferPointer { Data(buffer: $0) }
     try buf.write(to: URL(fileURLWithPath: path))
   }
 
-  private func readRaw(from path: String) throws -> [Double] {
+  func readRaw(from path: String) throws -> [Double] {
     let data = try Data(contentsOf: URL(fileURLWithPath: path))
     let count = data.count / MemoryLayout<Double>.stride
     return data.withUnsafeBytes { raw -> [Double] in
@@ -51,11 +69,17 @@ import Testing
     }
   }
 
-  private func runHarness(_ args: [String]) throws -> Bool {
+  func runHarness(_ args: [String]) throws -> Bool {
     let bin = Self.harnessBinary
     guard FileManager.default.isExecutableFile(atPath: bin) else {
       print(
-        "⚠️ skipping: harness not found at \(bin) — build with `cd ~/cdsp_filter_compare && cargo build --release`"
+        "⚠️ skipping: harness not found at \(bin) — build with `cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml`"
+      )
+      return false
+    }
+    if Self.harnessIsStale(bin) {
+      Issue.record(
+        "harness at \(bin) is older than its source — rebuild with `cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml`"
       )
       return false
     }
@@ -78,7 +102,7 @@ import Testing
   /// Generate a deterministic, mildly noisy test signal: sum of three sines plus
   /// low-amplitude white noise. Exercises a filter at multiple frequencies in a
   /// single pass.
-  private func makeTestSignal() -> [Double] {
+  func makeTestSignal() -> [Double] {
     var rng = SeededRNG(seed: 0xCDD5_AA42_DEAD_BEEF)
     var x = [Double](repeating: 0, count: Self.nbrFrames)
     let f1 = 200.0
@@ -488,7 +512,7 @@ import Testing
 }
 
 /// Deterministic RNG so test signals are bit-reproducible across runs.
-private struct SeededRNG: RandomNumberGenerator {
+struct SeededRNG: RandomNumberGenerator {
   var state: UInt64
   init(seed: UInt64) { self.state = seed }
   mutating func next() -> UInt64 {
