@@ -117,7 +117,6 @@ private func wav(format: UInt16, bits: Int, channels: Int, samples: [[UInt8]]) -
     #expect(kernel.segments == 3)
     #expect(kernel.fftLength >= 882)
     #expect(RealFFT<Double>.isSupported(length: kernel.fftLength))
-    #expect(kernel.bins == kernel.fftLength / 2 + 1)
   }
 
   @Test func cacheSharesKernels() throws {
@@ -126,7 +125,9 @@ private func wav(format: UInt16, bits: Int, channels: Int, samples: [[UInt8]]) -
     let a = try cache.kernel(p, segmentLength: 64)
     let b = try cache.kernel(p, segmentLength: 64)
     let c = try cache.kernel(p, segmentLength: 128)
-    #expect(a.real.withUnsafeBufferPointer { $0.baseAddress } == b.real.withUnsafeBufferPointer { $0.baseAddress })
+    #expect(
+      a.spectra.storage.withUnsafeBufferPointer { $0.baseAddress }
+        == b.spectra.storage.withUnsafeBufferPointer { $0.baseAddress })
     #expect(c.segmentLength == 128)
   }
 

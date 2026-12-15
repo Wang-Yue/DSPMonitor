@@ -10,12 +10,10 @@ public struct ConvolutionKernel: Sendable {
   public let segmentLength: Int
   public let fftLength: Int
   public let segments: Int
-  /// Bins per segment (`fftLength / 2 + 1`).
-  public let bins: Int
-  /// Segment `s` occupies `s * bins ..< (s + 1) * bins`. Scaled by
-  /// `1 / fftLength`, which cancels the gain of the unscaled inverse FFT.
-  let real: [Double]
-  let imag: [Double]
+  /// Spectrum `s` is segment `s`, in the FFT backend's native layout and
+  /// scaled by its `productScale`, so a product with an input block's
+  /// spectrum transforms back to the exact convolution.
+  let spectra: FFTSpectra<Double>
 
   /// Transforms `taps` for blocks of `segmentLength` samples. Not for the
   /// IO thread.
@@ -31,29 +29,16 @@ public struct ConvolutionKernel: Sendable {
     self.segmentLength = segmentLength
     self.fftLength = fftLength
     segments = (taps.count + segmentLength - 1) / segmentLength
-    bins = fft.spectrumLength
-    var real = [Double](repeating: 0, count: segments * bins)
-    var imag = [Double](repeating: 0, count: segments * bins)
-    var block = [Double](repeating: 0, count: fftLength)
-    var blockReal = [Double](repeating: 0, count: bins)
-    var blockImag = [Double](repeating: 0, count: bins)
-    let scale = 1 / Double(fftLength)
+    var spectra = fft.makeSpectra(count: segments)
+    var segment = [Double](repeating: 0, count: segmentLength)
+    let scale = fft.productScale
     for s in 0..<segments {
-      for i in block.indices { block[i] = 0 }
       let start = s * segmentLength
-      for i in 0..<min(segmentLength, taps.count - start) {
-        block[i] = taps[start + i] * scale
-      }
-      var r = blockReal.mutableSpan
-      var m = blockImag.mutableSpan
-      fft.forward(block.span, real: &r, imag: &m)
-      for k in 0..<bins {
-        real[s * bins + k] = blockReal[k]
-        imag[s * bins + k] = blockImag[k]
-      }
+      let count = min(segmentLength, taps.count - start)
+      for i in 0..<count { segment[i] = taps[start + i] * scale }
+      fft.forward(segment.span.extracting(0..<count), into: &spectra, at: s)
     }
-    self.real = real
-    self.imag = imag
+    self.spectra = spectra
   }
 }
 
@@ -100,14 +85,13 @@ public struct ConvolutionFilter: Filter {
   public let kernel: ConvolutionKernel
   /// Not reentrant; this filter is its only user.
   private let fft: RealFFT<Double>
-  /// Spectra of past input blocks, `kernel.bins` per slot; slot `newest` is
-  /// the latest.
-  private var historyReal: [Double]
-  private var historyImag: [Double]
+  /// Spectra of past input blocks, one per kernel segment; `newest` is the
+  /// latest.
+  private var history: FFTSpectra<Double>
   private var newest = 0
-  private var block: [Double]
-  private var sumReal: [Double]
-  private var sumImag: [Double]
+  /// The output spectrum being accumulated (scratch).
+  private var sum: FFTSpectra<Double>
+  /// Inverse transform of `sum`: two blocks.
   private var result: [Double]
   /// Second half of the last inverse transform, added to the next output.
   private var overlap: [Double]
@@ -115,12 +99,9 @@ public struct ConvolutionFilter: Filter {
   public init(kernel: ConvolutionKernel) throws {
     self.kernel = kernel
     fft = try RealFFT<Double>(length: kernel.fftLength)
-    historyReal = [Double](repeating: 0, count: kernel.segments * kernel.bins)
-    historyImag = historyReal
-    block = [Double](repeating: 0, count: kernel.fftLength)
-    sumReal = [Double](repeating: 0, count: kernel.bins)
-    sumImag = sumReal
-    result = block
+    history = fft.makeSpectra(count: kernel.segments)
+    sum = fft.makeSpectra(count: 1)
+    result = [Double](repeating: 0, count: kernel.fftLength)
     overlap = [Double](repeating: 0, count: kernel.segmentLength)
   }
 
@@ -138,74 +119,31 @@ public struct ConvolutionFilter: Filter {
   /// is treated as a full one followed by silence.
   private mutating func processBlock(_ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int)
   {
-    newest = newest + 1 == kernel.segments ? 0 : newest + 1
-    Self.convolve(
-      &samples, start: start, count: count, kernel: kernel, fft: fft, newest: newest,
-      block: &block, historyReal: &historyReal, historyImag: &historyImag,
-      sumReal: &sumReal, sumImag: &sumImag, result: &result, overlap: &overlap)
-  }
-
-  /// The work of `processBlock`, with every buffer passed separately so
-  /// their spans can be open at the same time.
-  private static func convolve(
-    _ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int,
-    kernel: ConvolutionKernel, fft: RealFFT<Double>, newest: Int,
-    block: inout [Double], historyReal: inout [Double], historyImag: inout [Double],
-    sumReal: inout [Double], sumImag: inout [Double], result: inout [Double],
-    overlap: inout [Double]
-  ) {
     let n = kernel.segmentLength
-    let bins = kernel.bins
     let segments = kernel.segments
-    let slot = newest * bins
-    var sr = sumReal.mutableSpan
-    var si = sumImag.mutableSpan
+    newest = newest + 1 == segments ? 0 : newest + 1
 
     // 1. Transform the zero-padded block into history slot `newest`.
-    do {
-      var b = block.mutableSpan
-      for i in 0..<count { b[i] = samples[start + i] }
-      for i in count..<b.count { b[i] = 0 }
-    }
-    fft.forward(block.span, real: &sr, imag: &si)
-    do {
-      var hr = historyReal.mutableSpan
-      var hi = historyImag.mutableSpan
-      for k in 0..<bins {
-        hr[slot + k] = sr[k]
-        hi[slot + k] = si[k]
-      }
-    }
+    fft.forward(samples.span.extracting(start..<start + count), into: &history, at: newest)
 
     // 2. Multiply-accumulate: the block `s` blocks ago times segment `s`.
-    let hr = historyReal.span
-    let hi = historyImag.span
-    let cr = kernel.real.span
-    let ci = kernel.imag.span
-    for k in 0..<bins {
-      let xr = hr[slot + k]
-      let xi = hi[slot + k]
-      sr[k] = xr * cr[k] - xi * ci[k]
-      si[k] = xr * ci[k] + xi * cr[k]
-    }
-    var h = newest
-    for s in 1..<max(1, segments) {
-      h = h == 0 ? segments - 1 : h - 1
-      let x = h * bins
-      let c = s * bins
-      for k in 0..<bins {
-        let xr = hr[x + k]
-        let xi = hi[x + k]
-        let yr = cr[c + k]
-        let yi = ci[c + k]
-        sr[k] += xr * yr - xi * yi
-        si[k] += xr * yi + xi * yr
-      }
-    }
+    fft.multiplySum(ring: history, newest: newest, by: kernel.spectra, into: &sum, 0)
 
     // 3. Back to time, then overlap-add.
+    Self.overlapAdd(
+      &samples, start: start, count: count, segmentLength: n, fft: fft, sum: &sum,
+      result: &result, overlap: &overlap)
+  }
+
+  /// Step 3 of `processBlock`, with the buffers passed separately so their
+  /// spans can be open at the same time.
+  private static func overlapAdd(
+    _ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int, segmentLength n: Int,
+    fft: RealFFT<Double>, sum: inout FFTSpectra<Double>, result: inout [Double],
+    overlap: inout [Double]
+  ) {
     var out = result.mutableSpan
-    fft.inverse(real: sumReal.span, imag: sumImag.span, into: &out)
+    fft.inverse(&sum, at: 0, into: &out)
     var tail = overlap.mutableSpan
     for i in 0..<count { samples[start + i] = out[i] + tail[i] }
     for i in 0..<n { tail[i] = out[n + i] }
@@ -220,10 +158,7 @@ public struct ConvolutionFilter: Filter {
     else { return }
     for i in overlap.indices { overlap[i] = source.overlap[i] }
     guard source.kernel.segments == kernel.segments else { return }
-    for i in historyReal.indices {
-      historyReal[i] = source.historyReal[i]
-      historyImag[i] = source.historyImag[i]
-    }
+    history.copy(from: source.history)
     newest = source.newest
   }
 }

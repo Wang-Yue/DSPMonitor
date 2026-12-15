@@ -5,6 +5,12 @@
 // with the real part of bin N/2 packed into the imaginary part of bin 0. The
 // inverse takes the same packed layout and returns the signal scaled by N.
 //
+// That packed form is the native layout of FFTSpectra: the real parts
+// (N/2), then the imaginary parts (N/2). A product of two forward spectra
+// is scaled by 4, and its inverse by a further N, so productScale is
+// 1 / (4N). Products use the split loops of SplitSpectrumMath; bin 0 is
+// two real values, so they fix it up separately.
+//
 // Every step is a vDSP call (strided copies and scaling included), so one
 // engine serves both precisions without per-sample generic code.
 
@@ -40,7 +46,7 @@
   }
 
   /// The vDSP routines the engine needs, in one precision.
-  protocol VDSPScalar: FFTScalar {
+  protocol VDSPScalar: SplitSpectrumMath {
     static func dftCreate(
       _ previous: OpaquePointer?, _ length: Int, _ direction: vDSP_DFT_Direction
     ) -> OpaquePointer?
@@ -52,6 +58,15 @@
     static func scale(
       _ src: UnsafePointer<Self>, _ srcStride: Int, _ k: Self,
       _ dst: UnsafeMutablePointer<Self>, _ dstStride: Int, _ count: Int)
+    /// `evens[i] = src[2i]`, `odds[i] = src[2i + 1]` for `i < pairs`.
+    static func deinterleave(
+      _ src: UnsafePointer<Self>, _ evens: UnsafeMutablePointer<Self>,
+      _ odds: UnsafeMutablePointer<Self>, _ pairs: Int)
+    /// `dst[2i] = evens[i]`, `dst[2i + 1] = odds[i]` for `i < pairs`.
+    static func interleave(
+      _ evens: UnsafePointer<Self>, _ odds: UnsafePointer<Self>,
+      _ dst: UnsafeMutablePointer<Self>, _ pairs: Int)
+    static func clear(_ dst: UnsafeMutablePointer<Self>, _ count: Int)
   }
 
   extension Double: VDSPScalar {
@@ -74,6 +89,28 @@
       var k = k
       unsafe vDSP_vsmulD(src, srcStride, &k, dst, dstStride, vDSP_Length(count))
     }
+    static func deinterleave(
+      _ src: UnsafePointer<Double>, _ evens: UnsafeMutablePointer<Double>,
+      _ odds: UnsafeMutablePointer<Double>, _ pairs: Int
+    ) {
+      var split = unsafe DSPDoubleSplitComplex(realp: evens, imagp: odds)
+      unsafe src.withMemoryRebound(to: DSPDoubleComplex.self, capacity: pairs) { c in
+        unsafe vDSP_ctozD(c, 2, &split, 1, vDSP_Length(pairs))
+      }
+    }
+    static func interleave(
+      _ evens: UnsafePointer<Double>, _ odds: UnsafePointer<Double>,
+      _ dst: UnsafeMutablePointer<Double>, _ pairs: Int
+    ) {
+      var split = unsafe DSPDoubleSplitComplex(
+        realp: UnsafeMutablePointer(mutating: evens), imagp: UnsafeMutablePointer(mutating: odds))
+      unsafe dst.withMemoryRebound(to: DSPDoubleComplex.self, capacity: pairs) { c in
+        unsafe vDSP_ztocD(&split, 1, c, 2, vDSP_Length(pairs))
+      }
+    }
+    static func clear(_ dst: UnsafeMutablePointer<Double>, _ count: Int) {
+      unsafe vDSP_vclrD(dst, 1, vDSP_Length(count))
+    }
   }
 
   extension Float: VDSPScalar {
@@ -95,6 +132,28 @@
     ) {
       var k = k
       unsafe vDSP_vsmul(src, srcStride, &k, dst, dstStride, vDSP_Length(count))
+    }
+    static func deinterleave(
+      _ src: UnsafePointer<Float>, _ evens: UnsafeMutablePointer<Float>,
+      _ odds: UnsafeMutablePointer<Float>, _ pairs: Int
+    ) {
+      var split = unsafe DSPSplitComplex(realp: evens, imagp: odds)
+      unsafe src.withMemoryRebound(to: DSPComplex.self, capacity: pairs) { c in
+        unsafe vDSP_ctoz(c, 2, &split, 1, vDSP_Length(pairs))
+      }
+    }
+    static func interleave(
+      _ evens: UnsafePointer<Float>, _ odds: UnsafePointer<Float>,
+      _ dst: UnsafeMutablePointer<Float>, _ pairs: Int
+    ) {
+      var split = unsafe DSPSplitComplex(
+        realp: UnsafeMutablePointer(mutating: evens), imagp: UnsafeMutablePointer(mutating: odds))
+      unsafe dst.withMemoryRebound(to: DSPComplex.self, capacity: pairs) { c in
+        unsafe vDSP_ztoc(&split, 1, c, 2, vDSP_Length(pairs))
+      }
+    }
+    static func clear(_ dst: UnsafeMutablePointer<Float>, _ count: Int) {
+      unsafe vDSP_vclr(dst, 1, vDSP_Length(count))
     }
   }
 
@@ -132,14 +191,14 @@
       unsafe bufferC.deallocate()
     }
 
+    // MARK: Split bins 0...N/2
+
     func forward(_ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>) {
       let half = half
       let evens = unsafe bufferA
       let odds = unsafe bufferB
       input.withUnsafeBufferPointer { x in
-        let x = x.baseAddress!
-        unsafe T.scale(x, 2, 1, evens, 1, half)
-        unsafe T.scale(x + 1, 2, 1, odds, 1, half)
+        unsafe T.deinterleave(x.baseAddress!, evens, odds, half)
       }
       let setup = unsafe forwardSetup
       real.withUnsafeMutableBufferPointer { re in
@@ -173,9 +232,85 @@
         }
       }
       output.withUnsafeMutableBufferPointer { y in
-        let y = y.baseAddress!
-        unsafe T.scale(evens, 1, 1, y, 2, half)
-        unsafe T.scale(odds, 1, 1, y + 1, 2, half)
+        unsafe T.interleave(evens, odds, y.baseAddress!, half)
+      }
+    }
+
+    // MARK: Native (packed) spectra
+
+    var spectrumStride: Int { 2 * half }
+
+    var productScale: T { 1 / T(8 * half) }
+
+    func forward(_ input: Span<T>, spectrum: inout MutableSpan<T>) {
+      let half = half
+      let evens = unsafe bufferA
+      let odds = unsafe bufferB
+      let pairs = input.count / 2
+      var filled = pairs
+      input.withUnsafeBufferPointer { x in
+        guard let x = x.baseAddress else { return }
+        unsafe T.deinterleave(x, evens, odds, pairs)
+        if input.count % 2 == 1 {
+          unsafe evens[pairs] = x[2 * pairs]
+          unsafe odds[pairs] = 0
+          filled += 1
+        }
+      }
+      unsafe T.clear(evens + filled, half - filled)
+      unsafe T.clear(odds + filled, half - filled)
+      let setup = unsafe forwardSetup
+      spectrum.withUnsafeMutableBufferPointer { s in
+        let re = s.baseAddress!
+        unsafe T.dftExecute(setup, evens, odds, re, re + half)
+      }
+    }
+
+    func inverse(spectrum: inout MutableSpan<T>, into output: inout MutableSpan<T>) {
+      let half = half
+      let evens = unsafe bufferA
+      let odds = unsafe bufferB
+      let setup = unsafe inverseSetup
+      spectrum.withUnsafeBufferPointer { s in
+        let re = s.baseAddress!
+        unsafe T.dftExecute(setup, re, re + half, evens, odds)
+      }
+      output.withUnsafeMutableBufferPointer { y in
+        unsafe T.interleave(evens, odds, y.baseAddress!, half)
+      }
+    }
+
+    /// Bin 0 packs DC and Nyquist, which the shared loops handle.
+    private var layout: SplitLayout {
+      SplitLayout(imag: half, bins: half, stride: 2 * half, packed: true)
+    }
+
+    func multiply(_ x: Span<T>, _ y: Span<T>, into z: inout MutableSpan<T>, accumulate: Bool) {
+      let layout = layout
+      x.withUnsafeBufferPointer { x in
+        y.withUnsafeBufferPointer { y in
+          z.withUnsafeMutableBufferPointer { z in
+            unsafe T.multiply(
+              x.baseAddress!, y.baseAddress!, into: z.baseAddress!, layout,
+              accumulate: accumulate)
+          }
+        }
+      }
+    }
+
+    func multiplySum(
+      ring x: Span<T>, count ring: Int, newest: Int, by y: Span<T>, terms: Int,
+      into z: inout MutableSpan<T>
+    ) {
+      let layout = layout
+      x.withUnsafeBufferPointer { x in
+        y.withUnsafeBufferPointer { y in
+          z.withUnsafeMutableBufferPointer { z in
+            unsafe T.multiplySum(
+              ring: x.baseAddress!, count: ring, newest: newest, by: y.baseAddress!,
+              terms: terms, into: z.baseAddress!, layout)
+          }
+        }
       }
     }
   }

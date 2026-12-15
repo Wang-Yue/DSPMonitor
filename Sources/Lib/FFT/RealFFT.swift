@@ -10,6 +10,11 @@
 // The backend is vDSP on Apple systems and FFTW elsewhere, or everywhere
 // with the `FFTW` package trait. Both precisions use the same backend.
 //
+// The bin-by-bin form above costs vDSP a conversion (it packs N/2 bins,
+// scaled by 2) and FFTW a copy. Work that only combines whole spectra
+// (convolution) should use `FFTSpectra` instead, which keeps each backend's
+// own layout and transforms straight into and out of it.
+//
 // Creating a RealFFT allocates and plans, so do it off the IO thread.
 // `forward` and `inverse` neither allocate nor lock, so they are safe on the
 // IO thread. An instance owns its scratch buffers: use it from one thread at
@@ -29,6 +34,27 @@ protocol FFTEngine<Scalar>: AnyObject {
   func forward(
     _ input: Span<Scalar>, real: inout MutableSpan<Scalar>, imag: inout MutableSpan<Scalar>)
   func inverse(real: Span<Scalar>, imag: Span<Scalar>, into output: inout MutableSpan<Scalar>)
+
+  // Native layout (see FFTSpectra). Spans of spectra hold exactly
+  // `spectrumStride` scalars; RealFFT checks every count.
+
+  /// Scalars one native spectrum occupies, padding included.
+  var spectrumStride: Int { get }
+  /// `inverse(forward(a) · forward(b)) · productScale` is the circular
+  /// convolution of `a` and `b`.
+  var productScale: Scalar { get }
+  /// `input` (at most N samples) zero-padded to N, into `spectrum`.
+  func forward(_ input: Span<Scalar>, spectrum: inout MutableSpan<Scalar>)
+  /// `spectrum` back to N samples. May overwrite `spectrum`.
+  func inverse(spectrum: inout MutableSpan<Scalar>, into output: inout MutableSpan<Scalar>)
+  /// `z = x · y`, or `z += x · y` when `accumulate`, bin by bin.
+  func multiply(
+    _ x: Span<Scalar>, _ y: Span<Scalar>, into z: inout MutableSpan<Scalar>, accumulate: Bool)
+  /// `z = Σ x[(newest − s) mod ring] · y[s]` for `s < terms`, where `x`
+  /// holds `ring` spectra and `y` at least `terms`, back to back.
+  func multiplySum(
+    ring x: Span<Scalar>, count ring: Int, newest: Int, by y: Span<Scalar>, terms: Int,
+    into z: inout MutableSpan<Scalar>)
 }
 
 public enum RealFFTError: Error, Equatable, CustomStringConvertible {
@@ -48,7 +74,7 @@ public final class RealFFT<Scalar: FFTScalar>: @unchecked Sendable {
   /// Number of complex bins, N/2 + 1.
   public var spectrumLength: Int { length / 2 + 1 }
 
-  private let engine: any FFTEngine<Scalar>
+  let engine: any FFTEngine<Scalar>
 
   /// Name of the backend in use, `"vDSP"` or `"FFTW"`.
   public static var backendName: String { FFTBackend.name }
