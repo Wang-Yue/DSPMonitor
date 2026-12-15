@@ -66,8 +66,14 @@ public enum ConfigLoader {
   }
 
   private static func validateTopLevelFields(_ config: DSPConfiguration) throws {
-    guard config.devices.samplerate > 0 else {
-      throw ConfigError.validationError("Sample rate must be positive")
+    if config.devices.capture.type == .coreAudio {
+      guard config.devices.samplerate > 0 else {
+        throw ConfigError.validationError("Sample rate must be positive")
+      }
+    } else {
+      guard config.devices.samplerate >= 0 else {
+        throw ConfigError.validationError("Sample rate must be non-negative")
+      }
     }
     guard config.devices.chunksize > 0 else {
       throw ConfigError.validationError("Chunk size must be positive")
@@ -78,13 +84,15 @@ public enum ConfigLoader {
     guard config.devices.playback.channels > 0 else {
       throw ConfigError.validationError("Playback channels must be positive")
     }
-    guard config.devices.capture.device == config.devices.playback.device else {
-      throw ConfigError.validationError(
-        "CoreAudio loopback capture must use the playback device")
-    }
-    guard config.devices.capture.channels == config.devices.playback.channels else {
-      throw ConfigError.validationError(
-        "CoreAudio loopback capture and playback channel counts must match")
+    if config.devices.capture.type == .coreAudio {
+      guard config.devices.capture.device == config.devices.playback.device else {
+        throw ConfigError.validationError(
+          "CoreAudio loopback capture must use the playback device")
+      }
+      guard config.devices.capture.channels == config.devices.playback.channels else {
+        throw ConfigError.validationError(
+          "CoreAudio loopback capture and playback channel counts must match")
+      }
     }
   }
 

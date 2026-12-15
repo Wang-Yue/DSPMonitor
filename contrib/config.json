@@ -1,0 +1,15 @@
+{
+  "devices": {
+    "chunksize": 1024,
+    "capture": {
+      "type": "PipeWire",
+      "channels": 2
+    },
+    "playback": {
+      "type": "PipeWire",
+      "channels": 2
+    }
+  },
+  "filters": {},
+  "pipeline": []
+}

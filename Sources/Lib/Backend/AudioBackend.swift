@@ -103,6 +103,7 @@ public protocol AudioBackend: Sendable {
     deviceName: String?,
     channels: Int,
     sampleRate: Int,
+    autoSampleRate: Bool,
     chunkSize: Int,
     onDeviceEvent: (@Sendable () -> Void)?,
     onInput: @escaping @Sendable (borrowing InputBuffers) -> Void

@@ -1,0 +1,13 @@
+[Unit]
+Description=DSPMonitor PipeWire DSP Engine
+After=pipewire.service wireplumber.service
+Wants=pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/dspmonitor
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

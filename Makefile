@@ -9,13 +9,24 @@ else
 	BUILD_DIR = debug
 endif
 
-# App Metadata
-APP_NAME = DSPMonitor
-APP_BUNDLE = $(APP_NAME).app
-CONTENTS = $(APP_BUNDLE)/Contents
-MACOS = $(CONTENTS)/MacOS
-RESOURCES = $(CONTENTS)/Resources
-EXECUTABLE = .build/$(BUILD_DIR)/$(APP_NAME)
+UNAME_S := $(shell uname -s)
+
+# App / Binary Metadata
+ifeq ($(UNAME_S),Darwin)
+	APP_NAME = DSPMonitor
+	APP_BUNDLE = $(APP_NAME).app
+	CONTENTS = $(APP_BUNDLE)/Contents
+	MACOS = $(CONTENTS)/MacOS
+	RESOURCES = $(CONTENTS)/Resources
+	EXECUTABLE = .build/$(BUILD_DIR)/$(APP_NAME)
+else
+	APP_NAME = dspmonitor
+	EXECUTABLE = .build/$(BUILD_DIR)/$(APP_NAME)
+	PREFIX ?= $(HOME)/.local
+	BINDIR ?= $(PREFIX)/bin
+	SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
+	CONFIG_DIR ?= $(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME),$(HOME)/.config)/dspmonitor
+endif
 
 # Tools
 SWIFT := swift
@@ -24,18 +35,24 @@ SWIFT_SRCS := $(shell find Sources -type f -name "*.swift")
 .PHONY: all build app run clean install help test bench
 
 # Default target
+ifeq ($(UNAME_S),Darwin)
 all: app
+else
+all: build
+endif
 
-# Build Swift application
+# Build Swift application / daemon
 $(EXECUTABLE): $(SWIFT_SRCS) Package.swift
-	@echo "🍎 Building Swift application ($(MODE))..."
+	@echo "🔨 Building $(APP_NAME) ($(MODE))..."
 	$(SWIFT) build $(SWIFT_FLAGS)
 
 ## build: Build the binary with incremental tracking
 build: $(EXECUTABLE)
-	@echo "\n✅ Build Complete!"
+	@echo ""
+	@echo "✅ Build Complete!"
 	@echo "📍 Binary location: $(EXECUTABLE)"
 
+ifeq ($(UNAME_S),Darwin)
 ## app: Build and package as a macOS Application (.app)
 app: build
 	@echo "📦 Packaging as $(APP_BUNDLE)..."
@@ -66,6 +83,32 @@ install: app
 run: app
 	@echo "🚀 Running $(APP_NAME)..."
 	open $(APP_BUNDLE)
+else
+## install: Install dspmonitor, default config, and systemd user service
+install: build
+	@echo "📦 Installing $(APP_NAME) to $(BINDIR)/..."
+	install -Dm755 $(EXECUTABLE) $(BINDIR)/$(APP_NAME)
+	@echo "📄 Installing systemd user service to $(SYSTEMD_USER_DIR)/dspmonitor.service..."
+	install -Dm644 contrib/dspmonitor.service $(SYSTEMD_USER_DIR)/dspmonitor.service
+	@if [ ! -f "$(CONFIG_DIR)/config.json" ]; then \
+		echo "⚙️  Installing default DSP config to $(CONFIG_DIR)/config.json..."; \
+		install -Dm644 contrib/config.json $(CONFIG_DIR)/config.json; \
+	else \
+		echo "⚙️  Keeping existing config at $(CONFIG_DIR)/config.json"; \
+	fi
+	@echo "🔄 Configuring systemd user service..."
+	@if systemctl --user daemon-reload 2>/dev/null; then \
+		systemctl --user enable --now dspmonitor.service; \
+		echo "✅ Installed and started dspmonitor.service!"; \
+	else \
+		echo "⚠️  Could not contact systemd user session; run manually after login:"; \
+		echo "   systemctl --user daemon-reload && systemctl --user enable --now dspmonitor.service"; \
+	fi
+
+## run: Build and run dspmonitor in the foreground
+run: build
+	$(EXECUTABLE)
+endif
 
 ## test: Run the Swift test suite
 test:
@@ -82,7 +125,9 @@ bench:
 clean:
 	@echo "🧹 Cleaning up..."
 	rm -rf .build
+ifeq ($(UNAME_S),Darwin)
 	rm -rf $(APP_BUNDLE)
+endif
 	@echo "✨ Cleaned!"
 
 ## help: Show this help message

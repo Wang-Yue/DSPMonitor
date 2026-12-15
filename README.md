@@ -1,28 +1,79 @@
 # DSPMonitor
 
-DSPMonitor is a native macOS app for applying digital signal processing to audio from a CoreAudio output device. It captures the selected device's output with a CoreAudio Process Tap, runs the audio through the app's DSP pipeline, and sends the processed audio to the output.
+DSPMonitor is a digital signal processing engine for macOS (CoreAudio) and Linux (PipeWire). On macOS, it provides a native SwiftUI app that captures a CoreAudio output device with a Process Tap, runs the audio through the DSP pipeline, and sends the processed audio to the output. On Linux, it runs as a headless PipeWire virtual sink daemon (`dspmonitor`) that automatically processes application audio and forwards it to your hardware output device.
 
 
 ## Requirements
 
+### macOS
 - macOS 26 or later
 - Swift 6.2 or later (the package uses strict memory safety)
 - A CoreAudio output device with at least two channels
+
+### Linux (PipeWire)
+- Swift 6.2 or later
+- PipeWire (`libpipewire-0.3-dev` / `pipewire-devel`) and WirePlumber
+- FFTW (`libfftw3-dev` / `fftw-devel`)
 
 ## Building
 
 
 ```bash
-make                          # Builds DSPMonitor.app (Default)
+make                          # macOS: builds DSPMonitor.app | Linux: builds dspmonitor
 ```
 
 ### Other Build Commands
 ```bash
 make build                    # Compiles the binary without packaging
-make install                  # Builds and copies to /Applications/
+make install                  # macOS: copies to /Applications/ | Linux: installs binary, config & systemd service
 make test                     # Runs tests (Pure Swift engine only)
 make bench                    # Runs benchmarks (Pure Swift engine only)
 make clean                    # Removes all build artifacts
+```
+
+## Linux PipeWire Backend
+
+On Linux, `DSPPipeWire` replaces the macOS CoreAudio tap with a PipeWire virtual sink:
+
+```
+ apps ──▶ PipeWire virtual sink ("DSPMonitor")
+                 │
+                 ▼  capture pw_stream (Audio/Sink)
+          RenderEngine.render ──▶ Pipeline.process ──▶ SampleRing
+                                                            │
+                                                            ▼  playback pw_stream
+                                                  hardware output sink
+```
+
+- **Transparent sample rate**: By default (`"samplerate"` omitted or `0`), `DSPPipeWire` advertises any sample rate and automatically switches the DSP pipeline and playback stream to match whatever rate the active application prefers (e.g. 44.1 kHz for one app, then 48 kHz when another opens). You can still set `"samplerate"` explicitly if you want to lock it.
+- **No feedback loops**: When `playback.device` is omitted (or `"default"`), `DSPPipeWire` automatically targets the first non-`dspmonitor` hardware `Audio/Sink`, so `DSPMonitor` can safely be set as your system's default output device.
+- **Automatic startup**: `make install` installs:
+  - `~/.local/bin/dspmonitor`
+  - `~/.config/systemd/user/dspmonitor.service`
+  - `~/.config/dspmonitor/config.json` (if not already present)
+  and enables/starts `dspmonitor.service` via `systemctl --user`.
+- **GUI routing**: Open your desktop **Sound Settings** (GNOME, KDE Plasma, or `pavucontrol`) and select **DSPMonitor** as your output device. PipeWire/WirePlumber remembers this selection across reboots.
+- **Live config hot-reload**: Edit `~/.config/dspmonitor/config.json` in any text editor and save. `dspmonitor` watches the file and hot-reloads filter and pipeline changes without restarting the audio streams or dropping audio (invalid/half-edited JSON is ignored until valid).
+- **Listing hardware sinks**: Run `dspmonitor --list-devices` to see available PipeWire `Audio/Sink` names if you want to pin `playback.device` to a specific DAC.
+
+### Minimal Linux Config (`~/.config/dspmonitor/config.json`)
+
+```json
+{
+  "devices": {
+    "chunksize": 1024,
+    "capture": {
+      "type": "PipeWire",
+      "channels": 2
+    },
+    "playback": {
+      "type": "PipeWire",
+      "channels": 2
+    }
+  },
+  "filters": {},
+  "pipeline": []
+}
 ```
 
 ### FFT Backend

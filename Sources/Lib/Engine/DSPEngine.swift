@@ -22,6 +22,7 @@ public actor SwiftDSPEngine {
   private static let monitorLeeway: Duration = .milliseconds(50)
 
   private var session: EngineSession?
+  private var autoSampleRate = false
   private var lastStopReason: ProcessingStopReason?
   private var monitorTask: Task<Void, Never>?
   /// One per side, so each keeps its FFT setup and binning plan.
@@ -58,15 +59,21 @@ public actor SwiftDSPEngine {
       throw AudioBackendError.configParse(message: "\(error)")
     }
 
-    if let session {
-      let change = ConfigChange.between(session.config, parsed)
+    let isAutoRate = parsed.devices.samplerate == 0
+    var effectiveConfig = parsed
+    if isAutoRate {
+      effectiveConfig.devices.samplerate = session?.config.devices.samplerate ?? 48000
+    }
+
+    if let session, isAutoRate == autoSampleRate {
+      let change = ConfigChange.between(session.config, effectiveConfig)
       if change == .none {
         logger.info("No changes in config")
         return
       }
       if change < .devices {
         do {
-          try session.reload(parsed, change: change)
+          try session.reload(effectiveConfig, change: change)
           logger.info("Config change (\(change)): pipeline rebuilt without audio-device restart")
         } catch {
           logger.error("Rejected config: \(error)")
@@ -77,12 +84,14 @@ public actor SwiftDSPEngine {
       logger.info("Config change (devices): restarting session")
     }
 
+    self.autoSampleRate = isAutoRate
     end(.none)
     do {
       session = try EngineSession(
         backend: backend,
-        config: parsed,
+        config: effectiveConfig,
         processingParams: processingParams,
+        autoSampleRate: isAutoRate,
         onDeviceEvent: { [weak self] in
           Task { await self?.poll() }
         })
@@ -95,7 +104,8 @@ public actor SwiftDSPEngine {
     lastProgress = .now
     startMonitor()
     logger.info(
-      "DSP engine started: \(parsed.devices.samplerate)Hz, chunk=\(parsed.devices.chunksize)")
+      "DSP engine started: \(effectiveConfig.devices.samplerate)Hz\(isAutoRate ? " (auto)" : ""), chunk=\(effectiveConfig.devices.chunksize)"
+    )
   }
 
   public func stop() {
@@ -218,8 +228,34 @@ public actor SwiftDSPEngine {
     guard let session else { return }
 
     if let rate = session.capture.watcher.rateChange {
+      let newRate = Int(rate.rounded())
+      if autoSampleRate && newRate > 0 {
+        logger.info("Capture rate changed to \(newRate) Hz; adapting DSP pipeline and playback")
+        var updated = session.config
+        updated.devices.samplerate = newRate
+        end(.none)
+        do {
+          self.session = try EngineSession(
+            backend: backend,
+            config: updated,
+            processingParams: processingParams,
+            autoSampleRate: true,
+            onDeviceEvent: { [weak self] in
+              Task { await self?.poll() }
+            })
+          lastStopReason = nil
+          stalled = false
+          lastCycles = 0
+          lastProgress = .now
+          startMonitor()
+        } catch {
+          logger.error("Failed to switch sample rate to \(newRate) Hz: \(error)")
+          end(.captureFormatChange(newRate))
+        }
+        return
+      }
       logger.info("Capture device rate changed to \(rate) Hz; stopping engine")
-      return end(.captureFormatChange(Int(rate.rounded())))
+      return end(.captureFormatChange(newRate))
     }
     if let rate = session.playback.watcher.rateChange {
       logger.info("Playback device rate changed to \(rate) Hz; stopping engine")

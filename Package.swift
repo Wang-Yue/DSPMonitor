@@ -10,17 +10,74 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
 /// built and tested on a Mac (`swift test --traits FFTW`).
 #if canImport(Darwin)
   let fftw: Target.Dependency = .target(name: "CFFTW", condition: .when(traits: ["FFTW"]))
+  let backendTargetName = "DSPCoreAudio"
+  let products: [Product] = [
+    .executable(name: "DSPMonitor", targets: ["DSPMonitor"]),
+    .library(name: "DSPLib", targets: ["DSPLib"]),
+  ]
+  let platformTargets: [Target] = [
+    .target(
+      name: "DSPCoreAudio",
+      dependencies: ["DSPBackend", "DSPConfig", "DSPAudio", "DSPLogging"],
+      path: "Sources/Lib/CoreAudioBackend",
+      swiftSettings: libSettings,
+      linkerSettings: [
+        .linkedFramework("AudioToolbox"),
+        .linkedFramework("CoreAudio"),
+      ]
+    ),
+    .executableTarget(
+      name: "DSPMonitor",
+      dependencies: [
+        "DSPLib",
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFFT", "DSPFilters",
+        "DSPLogging", "DSPMixer", "DSPPipeline",
+      ],
+      path: "Sources/DSPMonitor",
+      swiftSettings: libSettings
+    ),
+  ]
+  let testDependencies: [Target.Dependency] = ["DSPLib", "DSPMonitor"]
+  let testExcludes: [String] = []
 #else
   let fftw: Target.Dependency = "CFFTW"
+  let backendTargetName = "DSPPipeWire"
+  let products: [Product] = [
+    .executable(name: "dspmonitor", targets: ["DSPMonitorDaemon"]),
+    .library(name: "DSPLib", targets: ["DSPLib"]),
+  ]
+  let platformTargets: [Target] = [
+    .systemLibrary(
+      name: "CPipeWire",
+      path: "Sources/CPipeWire",
+      pkgConfig: "libpipewire-0.3",
+      providers: [.apt(["libpipewire-0.3-dev"])]
+    ),
+    .target(
+      name: "DSPPipeWire",
+      dependencies: ["CPipeWire", "DSPBackend", "DSPConfig", "DSPAudio", "DSPLogging"],
+      path: "Sources/Lib/PipeWireBackend",
+      swiftSettings: libSettings
+    ),
+    .executableTarget(
+      name: "DSPMonitorDaemon",
+      dependencies: ["DSPLib", "DSPConfig", "DSPLogging"],
+      path: "Sources/DSPMonitorDaemon",
+      swiftSettings: libSettings
+    ),
+  ]
+  let testDependencies: [Target.Dependency] = ["DSPLib"]
+  let testExcludes: [String] = [
+    "EQAdvancedBandTests.swift",
+    "PipelineStageBuildTests.swift",
+    "RoomCorrection",
+  ]
 #endif
 
 let package = Package(
   name: "DSPMonitor",
   platforms: [.macOS(.v26)],
-  products: [
-    .executable(name: "DSPMonitor", targets: ["DSPMonitor"]),
-    .library(name: "DSPLib", targets: ["DSPLib"]),
-  ],
+  products: products,
   traits: [
     .trait(name: "FFTW", description: "Use FFTW instead of vDSP for the real FFT.")
   ],
@@ -81,16 +138,6 @@ let package = Package(
       swiftSettings: libSettings
     ),
     .target(
-      name: "DSPCoreAudio",
-      dependencies: ["DSPBackend", "DSPConfig", "DSPAudio", "DSPLogging"],
-      path: "Sources/Lib/CoreAudioBackend",
-      swiftSettings: libSettings,
-      linkerSettings: [
-        .linkedFramework("AudioToolbox"),
-        .linkedFramework("CoreAudio"),
-      ]
-    ),
-    .target(
       name: "DSPEngine",
       dependencies: [
         "DSPConfig", "DSPAudio", "DSPFFT", "DSPPipeline", "DSPBackend", "DSPLogging",
@@ -99,30 +146,22 @@ let package = Package(
       swiftSettings: libSettings
     ),
 
-    // App Library & Executable Targets
+    // Library Target
     .target(
       name: "DSPLib",
       dependencies: [
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFFT", "DSPFilters",
-        "DSPLogging", "DSPMixer", "DSPPipeline",
+        "DSPConfig", "DSPAudio", "DSPBackend", .byName(name: backendTargetName),
+        "DSPEngine", "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
       ],
       path: "Sources/DSPLib",
       swiftSettings: libSettings
     ),
-    .executableTarget(
-      name: "DSPMonitor",
-      dependencies: [
-        "DSPLib",
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFFT", "DSPFilters",
-        "DSPLogging", "DSPMixer", "DSPPipeline",
-      ],
-      path: "Sources/DSPMonitor",
-      swiftSettings: libSettings
-    ),
+
     .testTarget(
       name: "DSPMonitorTests",
-      dependencies: ["DSPLib", "DSPMonitor"],
-      path: "Tests/DSPMonitorTests"
+      dependencies: testDependencies,
+      path: "Tests/DSPMonitorTests",
+      exclude: testExcludes
     ),
-  ]
+  ] + platformTargets
 )

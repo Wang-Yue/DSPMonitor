@@ -10,7 +10,11 @@
 // The logger is deliberately not covered: it formats on the calling thread
 // and is never used on an IO thread.
 
-import Darwin
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
 import Foundation
 import Synchronization
 import Testing
@@ -84,12 +88,19 @@ private enum AllocationCounter {
   /// thread) sees a consistent value.
   private static let watchedThreadBits = Atomic<UInt>(0)
 
+  private static func currentThreadBits() -> UInt {
+    #if canImport(Darwin)
+      return UInt(bitPattern: Int(bitPattern: pthread_self()))
+    #else
+      return UInt(pthread_self())
+    #endif
+  }
+
   private static let mallocLogger: MallocLogger = { type, _, _, _, result, _ in
     guard type & allocBit != 0, result != 0 else { return }
     let watched = watchedThreadBits.load(ordering: .acquiring)
     guard watched != 0 else { return }
-    let myBits = UInt(bitPattern: Int(bitPattern: pthread_self()))
-    if myBits == watched {
+    if currentThreadBits() == watched {
       counter.wrappingAdd(1, ordering: .relaxed)
     }
   }
@@ -106,7 +117,7 @@ private enum AllocationCounter {
       let r = try body()
       return (nil, r)
     }
-    let myBits = UInt(bitPattern: Int(bitPattern: pthread_self()))
+    let myBits = currentThreadBits()
     let prev = loggerVar.pointee
     counter.store(0, ordering: .relaxed)
     watchedThreadBits.store(myBits, ordering: .releasing)
@@ -122,7 +133,14 @@ private enum AllocationCounter {
 
 // MARK: - Tests
 
-@Suite(.serialized) struct HotPathAllocationTests {
+#if canImport(Darwin)
+  private let hasMallocLogger = true
+#else
+  private let hasMallocLogger = false
+#endif
+
+@Suite(.serialized, .enabled(if: hasMallocLogger, "malloc_logger is macOS-only"))
+struct HotPathAllocationTests {
 
   // MARK: - Filters
 

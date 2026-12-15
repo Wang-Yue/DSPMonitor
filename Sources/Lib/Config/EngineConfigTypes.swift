@@ -149,9 +149,10 @@ public struct AudioDeviceDescriptor: Codable, Sendable, Equatable {
 
 // MARK: - Device Config Models
 
-/// Audio I/O backend. DSPMonitor only ever uses CoreAudio.
+/// Audio I/O backend.
 public enum AudioBackendType: String, Codable, Equatable, Sendable {
   case coreAudio = "CoreAudio"
+  case pipeWire = "PipeWire"
 }
 
 public struct CaptureDeviceConfig: Codable, Equatable, Sendable {
@@ -218,11 +219,21 @@ public struct DevicesConfig: Codable, Equatable, Sendable {
   }
 
   public init(
-    samplerate: Int, chunksize: Int, capture: CaptureDeviceConfig, playback: PlaybackDeviceConfig
+    samplerate: Int = 0, chunksize: Int, capture: CaptureDeviceConfig, playback: PlaybackDeviceConfig
   ) {
     self.samplerate = samplerate
     self.chunksize = chunksize
     self.capture = capture
     self.playback = playback
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    samplerate = try container.decodeIfPresent(Int.self, forKey: .samplerate) ?? 0
+    chunksize = try container.decode(Int.self, forKey: .chunksize)
+    capture = try container.decode(CaptureDeviceConfig.self, forKey: .capture)
+    playback = try container.decode(PlaybackDeviceConfig.self, forKey: .playback)
+    silenceThreshold = try container.decodeIfPresent(Double.self, forKey: .silenceThreshold)
+    silenceTimeout = try container.decodeIfPresent(Double.self, forKey: .silenceTimeout)
   }
 }

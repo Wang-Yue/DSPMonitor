@@ -31,6 +31,28 @@ import Testing
     #expect(config.devices.playback.channels == 2)
   }
 
+  @Test func ParsePipeWireAutoSamplerateConfig() throws {
+    let json = """
+      {
+          "devices": {
+              "chunksize": 1024,
+              "capture": {
+                  "type": "PipeWire",
+                  "channels": 2
+              },
+              "playback": {
+                  "type": "PipeWire",
+                  "channels": 2
+              }
+          }
+      }
+      """
+    let config = try ConfigLoader.parse(json: json)
+    #expect(config.devices.samplerate == 0)
+    #expect(config.devices.chunksize == 1024)
+    #expect(config.devices.capture.type == .pipeWire)
+  }
+
   @Test func coreAudioCaptureConfigAlwaysUsesLoopback() throws {
     let capture = CaptureDeviceConfig(
       type: .coreAudio, channels: 2, device: "Built-in Output")

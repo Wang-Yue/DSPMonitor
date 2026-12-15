@@ -2,15 +2,31 @@
 // `SwiftDSPEngine` that keeps the app's API surface small and stable.
 // Log level and log delivery are configured directly on `Logger`.
 
+import DSPBackend
 import DSPConfig
-import DSPCoreAudio
 import DSPEngine
 import Foundation
+
+#if canImport(DSPCoreAudio)
+  import DSPCoreAudio
+#elseif canImport(DSPPipeWire)
+  import DSPPipeWire
+#endif
+
+private func makeDefaultBackend() -> any AudioBackend {
+  #if canImport(DSPCoreAudio)
+    return CoreAudioBackend()
+  #elseif canImport(DSPPipeWire)
+    return PipeWireBackend()
+  #else
+    #error("No supported audio backend available on this platform")
+  #endif
+}
 
 // MARK: - The actor
 
 public actor DSPEngine {
-  private let engine = SwiftDSPEngine(backend: CoreAudioBackend())
+  private let engine = SwiftDSPEngine(backend: makeDefaultBackend())
 
   public init() {}
 

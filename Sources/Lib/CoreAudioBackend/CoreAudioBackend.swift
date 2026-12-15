@@ -20,6 +20,7 @@ public struct CoreAudioBackend: AudioBackend {
     deviceName: String?,
     channels: Int,
     sampleRate: Int,
+    autoSampleRate: Bool = false,
     chunkSize: Int,
     onDeviceEvent: (@Sendable () -> Void)?,
     onInput: @escaping @Sendable (borrowing InputBuffers) -> Void

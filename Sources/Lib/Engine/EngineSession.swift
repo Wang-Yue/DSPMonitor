@@ -24,6 +24,7 @@ final class EngineSession {
     backend: any AudioBackend,
     config: DSPConfiguration,
     processingParams: ProcessingParameters,
+    autoSampleRate: Bool = false,
     onDeviceEvent: (@Sendable () -> Void)? = nil
   ) throws {
     let devices = config.devices
@@ -44,7 +45,7 @@ final class EngineSession {
         samplerate: devices.samplerate, chunksize: devices.chunksize))
     let capture = try backend.makeCaptureStream(
       deviceName: devices.capture.device, channels: devices.capture.channels,
-      sampleRate: devices.samplerate, chunkSize: devices.chunksize,
+      sampleRate: devices.samplerate, autoSampleRate: autoSampleRate, chunkSize: devices.chunksize,
       onDeviceEvent: onDeviceEvent,
       onInput: { input in render.render(input) })
 
