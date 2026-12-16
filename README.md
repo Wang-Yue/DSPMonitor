@@ -1,6 +1,6 @@
 # DSPMonitor
 
-DSPMonitor is a digital signal processing engine for macOS (CoreAudio) and Linux (PipeWire). On macOS, it provides a native SwiftUI app that captures a CoreAudio output device with a Process Tap, runs the audio through the DSP pipeline, and sends the processed audio to the output. On Linux, it runs as a headless PipeWire virtual sink daemon (`dspmonitor`) that automatically processes application audio and forwards it to your hardware output device.
+DSPMonitor is a digital signal processing engine for macOS (CoreAudio), Linux (PipeWire), and Windows (Audio Processing Object). On macOS, it provides a native SwiftUI app that captures a CoreAudio output device with a Process Tap, runs the audio through the DSP pipeline, and sends the processed audio to the output. On Linux, it runs as a headless PipeWire virtual sink daemon (`dspmonitor`) that automatically processes application audio and forwards it to your hardware output device. On Windows, an endpoint effects APO processes shared-mode playback on a selected render endpoint.
 
 
 ## Requirements
@@ -15,12 +15,75 @@ DSPMonitor is a digital signal processing engine for macOS (CoreAudio) and Linux
 - PipeWire (`libpipewire-0.3-dev` / `pipewire-devel`) and WirePlumber
 - FFTW (`libfftw3-dev` / `fftw-devel`)
 
-## Building
+### Windows (ARM64 development)
+- Swift 6.2 or later for `aarch64-unknown-windows-msvc`
+- Visual Studio C++ tools and the Windows SDK
+- FFTW from vcpkg (`fftw3:arm64-windows`)
+- The Microsoft Visual C++ ARM64 runtime
 
+## Building
 
 ```bash
 make                          # macOS: builds DSPMonitor.app | Linux: builds dspmonitor
 ```
+
+Install FFTW for the Windows ARM64 target with vcpkg:
+
+```powershell
+& "$env:USERPROFILE\vcpkg\vcpkg.exe" install fftw3:arm64-windows
+```
+
+Build the DSP bridge, COM APO, and endpoint installer from PowerShell. The
+script locates Visual Studio, builds the Swift pipeline in release mode, and
+packages the Swift and FFTW runtime DLLs:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File .\Sources\WindowsAPO\build.ps1
+```
+
+The APO DLL is linked without an embedded manifest because protected AudioDG
+does not load APOs that contain one.
+
+To run the Swift tests on Windows, pass vcpkg's header/library paths and add
+its DLL directory to `PATH`:
+
+```powershell
+$fftw = Join-Path $env:USERPROFILE 'vcpkg\installed\arm64-windows'
+$env:PATH = "$fftw\bin;$env:PATH"
+swift test -Xcc "-I$fftw\include" -Xlinker "/LIBPATH:$fftw\lib"
+```
+
+Copy the complete `.build\out\Products\Release-windows-aarch64` directory to a
+permanent location, such as `C:\Program Files\DSPMonitor`. Do not register the
+APO from a user-profile directory: AudioDG runs as `LOCAL SERVICE` and must be
+able to read the APO and its adjacent Swift/FFTW DLLs. From an elevated
+PowerShell terminal in the deployment directory, run:
+
+```powershell
+.\DSPMonitorAPOInstaller.exe install
+```
+
+Choose the render endpoint to process. If it already has an endpoint effect,
+the installer asks before replacing it and saves a backup. The installer
+creates `%ProgramData%\DSPMonitor\config.json` with an empty pipeline if no
+config exists; edit that file to configure filters. The APO watches the config
+directory and builds changed pipelines off the audio thread, switching at a
+block boundary after successful validation. Invalid or partially written
+configs leave the current pipeline active. To uninstall, run
+`.\DSPMonitorAPOInstaller.exe restore` for each endpoint where DSPMonitor was
+installed. Then run `.\DSPMonitorAPOInstaller.exe unregister` to remove its
+COM registration; it refuses while any endpoint backup remains. EFX is
+endpoint-wide for shared-mode playback; exclusive-mode streams may bypass the
+Windows audio engine and this APO. After installing or restoring an endpoint
+effect, restart Windows Audio or reboot so the audio engine reloads the
+endpoint effects. For endpoints installed with an older installer that only
+marked the endpoint as attached, run `restore` and then `install` with the
+current installer before restarting the audio engine. The installer registers
+the EFX for the default processing mode and preserves/restores any previous EFX
+mode list. On Windows 10 version 1803 and later, it uses the CompositeFX
+endpoint-effect list and preserves/restores that list; older Windows versions
+use the legacy EFX property.
 
 ### Other Build Commands
 ```bash

@@ -36,7 +36,7 @@ import Testing
   ]
 
   @Test func filterBenchmarks() throws {
-    let rust = try RustBenchmark()
+    guard let rust = RustBenchmark() else { return }
     print("\nFilter benchmark (ns/frame; Swift vs CamillaDSP Rust)")
     print("Filter       Taps  Chunk       Swift          Rust   Rust/Swift")
 
@@ -80,7 +80,7 @@ import Testing
   }
 
   @Test func pipelineBenchmarks() throws {
-    let rust = try RustBenchmark()
+    guard let rust = RustBenchmark() else { return }
     print("\nPipeline benchmark (ms/chunk; Swift vs CamillaDSP Rust, single-threaded)")
     print("Pipeline       Taps  Chunk       Swift          Rust   Rust/Swift")
 
@@ -269,21 +269,26 @@ import Testing
 private struct RustBenchmark {
   private let binary: String
 
-  init() throws {
+  init?() {
     if let path = ProcessInfo.processInfo.environment["CDSP_FILTER_BIN"] {
       binary = path
     } else {
-      binary =
+      var path =
         URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .appendingPathComponent("RustHarnesses/target/release/cdsp_filter_compare")
         .path
+      #if os(Windows)
+        path += ".exe"
+      #endif
+      binary = path
     }
     guard FileManager.default.isExecutableFile(atPath: binary) else {
-      throw BenchmarkError(
-        "Rust benchmark harness not found at \(binary). Build it with `cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml` or set CDSP_FILTER_BIN."
+      print(
+        "Skipping Rust benchmarks: harness not found at \(binary). Build it with `cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml` or set CDSP_FILTER_BIN."
       )
+      return nil
     }
   }
 

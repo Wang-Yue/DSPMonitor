@@ -29,10 +29,15 @@ import Testing
 
   /// Locate a Rust harness binary alongside this test file.
   static func harnessPath(named name: String, file: String = #filePath) -> String {
+    #if os(Windows)
+      let binaryName = "\(name).exe"
+    #else
+      let binaryName = name
+    #endif
     let url = URL(fileURLWithPath: file)
       .deletingLastPathComponent()  // DSPMonitorTests
       .deletingLastPathComponent()  // Tests
-      .appendingPathComponent("RustHarnesses/target/release/\(name)")
+      .appendingPathComponent("RustHarnesses/target/release/\(binaryName)")
     return url.path
   }
 
@@ -67,6 +72,14 @@ import Testing
       let p = raw.bindMemory(to: Double.self)
       return Array(UnsafeBufferPointer(start: p.baseAddress, count: count))
     }
+  }
+
+  func makeTemporaryDirectory() throws -> URL {
+    let directory =
+      FileManager.default.temporaryDirectory
+      .appendingPathComponent("DSPMonitorTests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
   }
 
   func runHarness(_ args: [String]) throws -> Bool {
@@ -158,21 +171,19 @@ import Testing
     b0: Double, b1: Double, b2: Double, a1: Double, a2: Double, label: String
   ) throws {
     let input = makeTestSignal()
-    let inPath = "/tmp/cdsp_biquad_\(label)_in.raw"
-    let refPath = "/tmp/cdsp_biquad_\(label)_ref.raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let inPath = directory.appendingPathComponent("biquad_\(label)_in.raw").path
+    let refPath = directory.appendingPathComponent("biquad_\(label)_ref.raw").path
     try writeRaw(input, to: inPath)
 
-    guard
-      try runHarness([
+    guard try runHarness([
         "biquad",
         String(a1), String(a2), String(b0), String(b1), String(b2),
         String(Self.sampleRate), String(Self.chunkSize),
         inPath, refPath,
       ])
-    else {
-      if true { return }
-      _ = ("harness binary missing")
-    }
+    else { return }
     let ref = try readRaw(from: refPath)
 
     // Run the same filter in Swift. Use the scalar DF2T path so the output
@@ -223,20 +234,18 @@ import Testing
 
   private func compareGain(gainDB: Double, inverted: Bool, mute: Bool, label: String) throws {
     let input = makeTestSignal()
-    let inPath = "/tmp/cdsp_gain_\(label)_in.raw"
-    let refPath = "/tmp/cdsp_gain_\(label)_ref.raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let inPath = directory.appendingPathComponent("gain_\(label)_in.raw").path
+    let refPath = directory.appendingPathComponent("gain_\(label)_ref.raw").path
     try writeRaw(input, to: inPath)
 
-    guard
-      try runHarness([
+    guard try runHarness([
         "gain",
         String(gainDB), inverted ? "1" : "0", mute ? "1" : "0",
         String(Self.chunkSize), inPath, refPath,
       ])
-    else {
-      if true { return }
-      _ = ("harness binary missing")
-    }
+    else { return }
     let ref = try readRaw(from: refPath)
 
     var fp = GainParameters()
@@ -285,20 +294,18 @@ import Testing
 
   private func compareVolume(currentVolumeDB: Double, mute: Bool, label: String) throws {
     let input = makeTestSignal()
-    let inPath = "/tmp/cdsp_volume_\(label)_in.raw"
-    let refPath = "/tmp/cdsp_volume_\(label)_ref.raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let inPath = directory.appendingPathComponent("volume_\(label)_in.raw").path
+    let refPath = directory.appendingPathComponent("volume_\(label)_ref.raw").path
     try writeRaw(input, to: inPath)
-    guard
-      try runHarness([
+    guard try runHarness([
         "volume",
         String(currentVolumeDB), mute ? "1" : "0",
         String(Self.sampleRate), String(Self.chunkSize),
         inPath, refPath,
       ])
-    else {
-      if true { return }
-      _ = ("harness binary missing")
-    }
+    else { return }
     let ref = try readRaw(from: refPath)
 
     // Build the Swift VolumeFilter via the direct initialiser with
@@ -363,11 +370,12 @@ import Testing
     highBoost: Double, lowBoost: Double, attenuateMid: Bool, label: String
   ) throws {
     let input = makeTestSignal()
-    let inPath = "/tmp/cdsp_loudness_\(label)_in.raw"
-    let refPath = "/tmp/cdsp_loudness_\(label)_ref.raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let inPath = directory.appendingPathComponent("loudness_\(label)_in.raw").path
+    let refPath = directory.appendingPathComponent("loudness_\(label)_ref.raw").path
     try writeRaw(input, to: inPath)
-    guard
-      try runHarness([
+    guard try runHarness([
         "loudness",
         String(volumeDB), String(referenceDB),
         String(highBoost), String(lowBoost),
@@ -375,10 +383,7 @@ import Testing
         String(Self.sampleRate), String(Self.chunkSize),
         inPath, refPath,
       ])
-    else {
-      if true { return }
-      _ = ("harness binary missing")
-    }
+    else { return }
     let ref = try readRaw(from: refPath)
 
     // Build a Swift LoudnessFilter at the matching volume.

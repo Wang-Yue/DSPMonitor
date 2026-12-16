@@ -38,11 +38,17 @@ extension FilterComparisonTests {
   private func reference(_ mode: String, _ args: [String], label: String, input: [Double])
     throws -> [Double]?
   {
-    let inPath = "/tmp/dspm_\(mode)_\(label)_in.raw"
-    let refPath = "/tmp/dspm_\(mode)_\(label)_ref.raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let inPath = directory.appendingPathComponent("\(mode)_\(label)_in.raw").path
+    let refPath = directory.appendingPathComponent("\(mode)_\(label)_ref.raw").path
     try writeRaw(input, to: inPath)
     guard try runHarness([mode] + args + [inPath, refPath]) else { return nil }
     return try readRaw(from: refPath)
+  }
+
+  private func jsonString(_ value: String) throws -> String {
+    String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
   }
 
   private func decode(_ json: String) throws -> FilterConfig {
@@ -241,7 +247,9 @@ extension FilterComparisonTests {
   func Convolution_Vs_Rust_RandomIR(taps: Int) throws {
     let label = "random-\(taps)"
     let coeffs = randomTaps(taps, seed: 0x1234_5678_9ABC_DEF0)
-    let coeffsPath = "/tmp/dspm_conv_\(label)_coeffs.raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let coeffsPath = directory.appendingPathComponent("conv_\(label)_coeffs.raw").path
     try writeRaw(coeffs, to: coeffsPath)
     let input = makeTestSignal()
     guard
@@ -287,22 +295,26 @@ extension FilterComparisonTests {
   @Test(arguments: rawFormats)
   func Convolution_RawFile(format: String) throws {
     let taps = randomTaps(300, seed: 0xFEED).map { $0 * 0.9 }
-    let path = "/tmp/dspm_conv_ir_\(format).raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("conv_ir_\(format).raw").path
     try Data(Self.encode(taps, format: format)).write(to: URL(fileURLWithPath: path))
     try compareConfig(
-      #"{"type":"Conv","parameters":{"type":"Raw","filename":"\#(path)","format":"\#(format)"}}"#,
+      #"{"type":"Conv","parameters":{"type":"Raw","filename":\#(try jsonString(path)),"format":"\#(format)"}}"#,
       label: "conv-raw-\(format)", tolerance: 1e-12)
   }
 
   @Test(arguments: ["S16_LE", "F32_LE", "TEXT"])
   func Convolution_RawFile_SkipAndRead(format: String) throws {
     let taps = randomTaps(400, seed: 0xBEEF).map { $0 * 0.9 }
-    let path = "/tmp/dspm_conv_ir_window_\(format).raw"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("conv_ir_window_\(format).raw").path
     try Data(Self.encode(taps, format: format)).write(to: URL(fileURLWithPath: path))
     // Bytes for binary formats, lines for text.
     let (skip, read) = format == "TEXT" ? (25, 200) : (format == "S16_LE" ? (50, 400) : (100, 800))
     try compareConfig(
-      #"{"type":"Conv","parameters":{"type":"Raw","filename":"\#(path)","format":"\#(format)","skip_bytes_lines":\#(skip),"read_bytes_lines":\#(read)}}"#,
+      #"{"type":"Conv","parameters":{"type":"Raw","filename":\#(try jsonString(path)),"format":"\#(format)","skip_bytes_lines":\#(skip),"read_bytes_lines":\#(read)}}"#,
       label: "conv-window-\(format)", tolerance: 1e-12)
   }
 
@@ -347,11 +359,13 @@ extension FilterComparisonTests {
   func Convolution_WavFile(label: String, format: UInt16, bits: Int, channel: Int) throws {
     let left = randomTaps(256, seed: 0xA11CE).map { $0 * 0.9 }
     let right = randomTaps(256, seed: 0xB0B).map { $0 * 0.9 }
-    let path = "/tmp/dspm_conv_ir_\(label).wav"
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("conv_ir_\(label).wav").path
     try Data(Self.wav([left, right], format: format, bits: bits))
       .write(to: URL(fileURLWithPath: path))
     try compareConfig(
-      #"{"type":"Conv","parameters":{"type":"Wav","filename":"\#(path)","channel":\#(channel)}}"#,
+      #"{"type":"Conv","parameters":{"type":"Wav","filename":\#(try jsonString(path)),"channel":\#(channel)}}"#,
       label: "conv-wav-\(label)", tolerance: 1e-12)
   }
 }

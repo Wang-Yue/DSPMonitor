@@ -153,6 +153,7 @@ public struct AudioDeviceDescriptor: Codable, Sendable, Equatable {
 public enum AudioBackendType: String, Codable, Equatable, Sendable {
   case coreAudio = "CoreAudio"
   case pipeWire = "PipeWire"
+  case windowsAPO = "WindowsAPO"
 }
 
 public struct CaptureDeviceConfig: Codable, Equatable, Sendable {

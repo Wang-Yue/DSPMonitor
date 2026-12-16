@@ -5,15 +5,24 @@ import PackageDescription
 /// construct must be acknowledged with `unsafe`.
 let libSettings: [SwiftSetting] = [.strictMemorySafety()]
 
-/// The real FFT uses vDSP on Apple systems and FFTW everywhere else. The
-/// `FFTW` trait selects FFTW on Apple systems too, so both backends can be
-/// built and tested on a Mac (`swift test --traits FFTW`).
+/// The real FFT uses vDSP on Apple systems and FFTW elsewhere. The `FFTW`
+/// trait also selects FFTW on Apple systems for backend testing.
 #if canImport(Darwin)
   let fftw: Target.Dependency = .target(name: "CFFTW", condition: .when(traits: ["FFTW"]))
-  let backendTargetName = "DSPCoreAudio"
   let products: [Product] = [
     .executable(name: "DSPMonitor", targets: ["DSPMonitor"]),
     .library(name: "DSPLib", targets: ["DSPLib"]),
+  ]
+  let libraryTargets: [Target] = [
+    .target(
+      name: "DSPLib",
+      dependencies: [
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio",
+        "DSPEngine", "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
+      ],
+      path: "Sources/DSPLib",
+      swiftSettings: libSettings
+    )
   ]
   let platformTargets: [Target] = [
     .target(
@@ -39,12 +48,46 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
   ]
   let testDependencies: [Target.Dependency] = ["DSPLib", "DSPMonitor"]
   let testExcludes: [String] = []
+#elseif os(Windows)
+  let fftw: Target.Dependency = "CFFTW"
+  let products: [Product] = [
+    .library(name: "DSPWindowsAPOCore", type: .dynamic, targets: ["DSPWindowsAPOCore"])
+  ]
+  let libraryTargets: [Target] = []
+  let platformTargets: [Target] = [
+    .target(
+      name: "DSPWindowsAPOCore",
+      dependencies: ["DSPConfig", "DSPAudio", "DSPPipeline"],
+      path: "Sources/Lib/WindowsAPO",
+      swiftSettings: libSettings
+    )
+  ]
+  let testDependencies: [Target.Dependency] = [
+    "DSPWindowsAPOCore", "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine",
+    "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
+  ]
+  let testExcludes: [String] = [
+    "EQAdvancedBandTests.swift",
+    "HotPathAllocationTests.swift",
+    "PipelineStageBuildTests.swift",
+    "RoomCorrection",
+  ]
 #else
   let fftw: Target.Dependency = "CFFTW"
-  let backendTargetName = "DSPPipeWire"
   let products: [Product] = [
     .executable(name: "dspmonitor", targets: ["DSPMonitorDaemon"]),
     .library(name: "DSPLib", targets: ["DSPLib"]),
+  ]
+  let libraryTargets: [Target] = [
+    .target(
+      name: "DSPLib",
+      dependencies: [
+        "DSPConfig", "DSPAudio", "DSPBackend", "DSPPipeWire",
+        "DSPEngine", "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
+      ],
+      path: "Sources/DSPLib",
+      swiftSettings: libSettings
+    )
   ]
   let platformTargets: [Target] = [
     .systemLibrary(
@@ -74,6 +117,17 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
   ]
 #endif
 
+#if os(Windows)
+let cfftwTarget: Target = .systemLibrary(name: "CFFTW", path: "Sources/CFFTW")
+#else
+let cfftwTarget: Target = .systemLibrary(
+  name: "CFFTW",
+  path: "Sources/CFFTW",
+  pkgConfig: "fftw3",
+  providers: [.brew(["fftw"]), .apt(["libfftw3-dev"])]
+)
+#endif
+
 let package = Package(
   name: "DSPMonitor",
   platforms: [.macOS(.v26)],
@@ -84,12 +138,7 @@ let package = Package(
   dependencies: [],
   targets: [
     // Core DSP Targets
-    .systemLibrary(
-      name: "CFFTW",
-      path: "Sources/CFFTW",
-      pkgConfig: "fftw3",
-      providers: [.brew(["fftw"]), .apt(["libfftw3-dev"])]
-    ),
+    cfftwTarget,
     .target(
       name: "DSPFFT",
       dependencies: [fftw],
@@ -146,22 +195,11 @@ let package = Package(
       swiftSettings: libSettings
     ),
 
-    // Library Target
-    .target(
-      name: "DSPLib",
-      dependencies: [
-        "DSPConfig", "DSPAudio", "DSPBackend", .byName(name: backendTargetName),
-        "DSPEngine", "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
-      ],
-      path: "Sources/DSPLib",
-      swiftSettings: libSettings
-    ),
-
     .testTarget(
       name: "DSPMonitorTests",
       dependencies: testDependencies,
       path: "Tests/DSPMonitorTests",
       exclude: testExcludes
     ),
-  ] + platformTargets
+  ] + libraryTargets + platformTargets
 )

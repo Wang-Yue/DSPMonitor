@@ -66,7 +66,7 @@ public enum ConfigLoader {
   }
 
   private static func validateTopLevelFields(_ config: DSPConfiguration) throws {
-    if config.devices.capture.type == .coreAudio {
+    if config.devices.capture.type != .pipeWire {
       guard config.devices.samplerate > 0 else {
         throw ConfigError.validationError("Sample rate must be positive")
       }
@@ -92,6 +92,18 @@ public enum ConfigLoader {
       guard config.devices.capture.channels == config.devices.playback.channels else {
         throw ConfigError.validationError(
           "CoreAudio loopback capture and playback channel counts must match")
+      }
+    }
+    if config.devices.capture.type == .windowsAPO || config.devices.playback.type == .windowsAPO {
+      guard config.devices.capture.type == .windowsAPO,
+        config.devices.playback.type == .windowsAPO
+      else {
+        throw ConfigError.validationError(
+          "Windows APO capture and playback must use the WindowsAPO backend")
+      }
+      guard config.devices.capture.channels == config.devices.playback.channels else {
+        throw ConfigError.validationError(
+          "Windows APO input and output channel counts must match")
       }
     }
   }
