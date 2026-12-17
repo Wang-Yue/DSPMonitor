@@ -3,23 +3,16 @@
 // Reads a JSON pipeline configuration (default: ~/.config/dspmonitor/config.json)
 // and runs it as a filter in front of the configured PipeWire sink (or the
 // default sink): WirePlumber routes everything played to that sink through
-// DSPMonitor. Reloads the configuration whenever the file changes, and
-// follows the sink's rate and channel count on its own.
+// DSPMonitor. Reloads the configuration as soon as the file changes (or on
+// SIGHUP), and follows the sink's rate and channel count on its own.
 
 import DSPConfig
 import DSPLib
 import DSPLogging
 import DSPPipeWire
 import Foundation
-import Glibc
-import Synchronization
 
 private let logger = Logger(label: "dsp.daemon")
-private let shouldStop = Atomic<Bool>(false)
-
-private let handleSignal: @convention(c) (Int32) -> Void = { _ in
-  shouldStop.store(true, ordering: .releasing)
-}
 
 private func defaultConfigURL() -> URL {
   let env = ProcessInfo.processInfo.environment
@@ -53,13 +46,6 @@ private func ensureConfigExists(at url: URL) throws {
   try fm.createDirectory(at: dir, withIntermediateDirectories: true)
   try starterConfigJSON.write(to: url, atomically: true, encoding: .utf8)
   logger.info("Created starter config at \(url.path)")
-}
-
-private func modificationStamp(of url: URL) -> Date? {
-  guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else {
-    return nil
-  }
-  return attrs[.modificationDate] as? Date
 }
 
 private func parseArgs() -> (configURL: URL, listDevices: Bool) {
@@ -103,9 +89,6 @@ struct DSPMonitorDaemon {
     Logger.setHandler { record in
       FileHandle.standardOutput.write(Data((record.formatted + "\n").utf8))
     }
-    signal(SIGINT, handleSignal)
-    signal(SIGTERM, handleSignal)
-
     let (configURL, listDevices) = parseArgs()
 
     if listDevices {
@@ -129,32 +112,44 @@ struct DSPMonitorDaemon {
       exit(1)
     }
 
-    var lastStamp: Date?
+    // Watch before the first read, so no edit can fall in between.
+    let events = DaemonEvents(watching: configURL)
+    /// The text last handed to the engine, applied or not: a directory
+    /// event for some other file, or a save without changes, is not a reload.
     var lastJson: String?
 
-    func loadAndApply() async {
+    func apply(force: Bool) async {
       guard let json = try? String(contentsOf: configURL, encoding: .utf8) else {
-        logger.error("Could not read config file: \(configURL.path)")
+        // Mid-save (the file is briefly missing) or deleted: keep running.
+        if lastJson != nil {
+          logger.warning("Cannot read \(configURL.path); keeping the running config")
+        }
+        lastJson = nil
         return
       }
-      if json == lastJson { return }
+      if json == lastJson && !force { return }
+      lastJson = json
       do {
         try await engine.start(configJson: json)
-        lastJson = json
         logger.info("Applied config from \(configURL.path)")
       } catch {
-        logger.error("Failed to apply config: \(error)")
+        logger.error("Config from \(configURL.path) not applied: \(error)")
       }
     }
 
-    lastStamp = modificationStamp(of: configURL)
-    await loadAndApply()
+    await apply(force: true)
 
-    while !shouldStop.load(ordering: .acquiring) {
-      try? await Task.sleep(for: .milliseconds(500))
-      if let stamp = modificationStamp(of: configURL), stamp != lastStamp {
-        lastStamp = stamp
-        await loadAndApply()
+    loop: for await event in events.stream {
+      switch event {
+      case .fileChanged:
+        // One save is several events; let it finish.
+        try? await Task.sleep(for: .milliseconds(100))
+        await apply(force: false)
+      case .reloadRequested:
+        logger.info("SIGHUP: reloading \(configURL.path)")
+        await apply(force: true)
+      case .stop:
+        break loop
       }
     }
 

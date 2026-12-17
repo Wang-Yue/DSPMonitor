@@ -133,9 +133,12 @@ sent to it through DSPMonitor first. The DAC keeps its own volume control, and
   - `~/.config/dspmonitor/config.json` (if not already present)
   and enables/starts `dspmonitor.service` via `systemctl --user`.
 - **Live config hot-reload**: Edit `~/.config/dspmonitor/config.json` and save.
-  `dspmonitor` watches the file and hot-reloads filter and pipeline changes
-  without restarting the audio streams (invalid or half-edited JSON is ignored
-  until it is valid).
+  `dspmonitor` watches the file with inotify (also through a symlink, and
+  however the editor saves) and applies the change at once: filter, mixer and
+  pipeline changes rebuild the pipeline while the streams keep running, and a
+  device change reopens the streams. Invalid or half-edited JSON is rejected
+  and the running configuration stays. `systemctl --user reload dspmonitor`
+  (SIGHUP) re-reads the file on demand.
 
 To record what actually reaches the DAC, link a recorder to the DAC's monitor
 ports by hand (for example with `pw-link`). A monitor capture that is left to
