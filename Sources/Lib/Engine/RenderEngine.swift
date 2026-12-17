@@ -12,10 +12,9 @@
 //
 //   * `state` — the pipeline and working buffers. Only the IO thread locks
 //     it while the engine runs.
-//   * `pending` / `retired` — single-slot mailboxes for hot-swapping the
-//     pipeline (`pendingSilence` travels with a pipeline built for a new
-//     sample rate). The control side holds them only to move a value in or
-//     out, and the old pipeline is freed on the control side.
+//   * `handoff` — hot-swaps the pipeline (see `PipelineHandoff`);
+//     `pendingSilence` travels with a pipeline built for a new sample rate.
+//     The old pipeline is freed on the control side.
 //   * `fault` — the first processing error, for the control side to report.
 //   * `telemetry` — levels and sample history for the UI, atomic cells the
 //     IO thread only stores into.
@@ -52,9 +51,8 @@ final class RenderEngine: Sendable {
   }
 
   private let state: Mutex<State>
-  private let pending = Mutex<Pipeline?>(nil)
+  private let handoff = PipelineHandoff()
   private let pendingSilence = Mutex<SilenceDetector?>(nil)
-  private let retired = Mutex<Pipeline?>(nil)
   private let fault = Mutex<PipelineError?>(nil)
 
   private let output: PlaybackQueue
@@ -150,26 +148,14 @@ final class RenderEngine: Sendable {
     if dropped > 0 { droppedFrames.wrappingAdd(dropped, ordering: .relaxed) }
   }
 
-  /// Swap in a pending pipeline, parking the old one in `retired` so it is
-  /// freed on the control side. A pipeline marked `inheritsState` first
-  /// takes over the running pipeline's filter state. Skipped (until the
-  /// next cycle) if the previous retiree has not been collected yet.
+  /// Swap in a pending pipeline (see `PipelineHandoff.adopt`) along with
+  /// the silence detector sent with it, if any.
   private func adoptPendingPipeline(_ state: inout State) {
-    _ = retired.withLockIfAvailable { retired in
-      guard retired == nil else { return }
-      _ = pending.withLockIfAvailable { pending in
-        guard var next = pending.take() else { return }
-        // Hand the filter state over now, while it is current: the old
-        // pipeline ran right up to this cycle.
-        if next.inheritsState { next.adoptState(from: state.pipeline) }
-        swap(&next, &state.pipeline)
-        // Set before the pipeline was queued, so it is here now if it was
-        // sent with it.
-        _ = pendingSilence.withLockIfAvailable { silence in
-          if let detector = silence.take() { state.silence = detector }
-        }
-        retired = consume next
-      }
+    guard handoff.adopt(into: &state.pipeline) else { return }
+    // Set before the pipeline was queued, so it is here now if it was sent
+    // with it.
+    _ = pendingSilence.withLockIfAvailable { silence in
+      if let detector = silence.take() { state.silence = detector }
     }
   }
 
@@ -179,19 +165,11 @@ final class RenderEngine: Sendable {
   /// along with a new silence detector if the sample rate changed.
   func install(_ pipeline: sending Pipeline, silence: SilenceDetector? = nil) {
     if let silence { pendingSilence.withLock { $0 = silence } }
-    let replaced = pending.withLock { pending in
-      let replaced = pending.take()
-      pending = pipeline
-      return replaced
-    }
-    _ = consume replaced
+    handoff.install(pipeline)
   }
 
   /// Free a pipeline the IO thread has swapped out, if any.
-  func collectRetired() {
-    let old = retired.withLock { $0.take() }
-    _ = consume old
-  }
+  func collectRetired() { handoff.collectRetired() }
 
   /// The first processing error since the last call.
   func takeFault() -> PipelineError? {
