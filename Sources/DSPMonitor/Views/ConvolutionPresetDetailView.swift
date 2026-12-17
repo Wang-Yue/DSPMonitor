@@ -157,7 +157,7 @@ struct ConvolutionPresetDetailView: View {
   /// Default `previewRate` to the engine's live capture rate, falling
   /// back to the closest available IR.
   private func syncPreviewRate() {
-    let liveRate = devices.playbackConfig.sampleRate
+    let liveRate = devices.sampleRate
     let available = preset.availableSampleRates
     if available.contains(liveRate) {
       previewRate = liveRate

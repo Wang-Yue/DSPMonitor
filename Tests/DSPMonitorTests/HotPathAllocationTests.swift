@@ -27,6 +27,8 @@ import Testing
 @testable import DSPMixer
 @testable import DSPPipeline
 
+private let stereo = StreamFormat(sampleRate: 48000, channels: 2)
+
 // MARK: - Allocation counter
 //
 // Per-thread heap allocation counter, used by the tests below to assert
@@ -328,10 +330,7 @@ struct HotPathAllocationTests {
 
   @Test func Pipeline_AllocationFree() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 48000, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 4)))
+      device: DeviceSettings(chunksize: 1024))
     var loudness = LoudnessParameters()
     loudness.referenceLevel = -25
     var gain = GainParameters()
@@ -360,7 +359,7 @@ struct HotPathAllocationTests {
     ]
     let params = ProcessingParameters()
     params.targetVolume = -30
-    var pipeline = try Pipeline(config: config, processingParams: params)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: params)
     let inputs = makeRandomChunks(count: 32, channels: 2, frames: 1024)
     var output = AudioChunk(frames: 1024, channels: 4)
 
@@ -374,10 +373,7 @@ struct HotPathAllocationTests {
   @Test func PipelineAdoptState_AllocationFree() throws {
     // The IO thread runs `adoptState` when it swaps in a rebuilt pipeline.
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 48000, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     var loudness = LoudnessParameters()
     loudness.referenceLevel = -25
     config.filters = [
@@ -388,9 +384,11 @@ struct HotPathAllocationTests {
     config.pipeline = [PipelineStep(type: .filter, names: ["lp", "peq", "loud"])]
     let params = ProcessingParameters()
     var registry = FilterSlotRegistry()
-    let old = try Pipeline(config: config, processingParams: params, registry: &registry)
+    let old = try Pipeline(
+      config: config, format: stereo, processingParams: params, registry: &registry)
     config.filters?["peq"] = .biquad(BiquadParameters(type: .peaking, freq: 1000, gain: 4, q: 1))
-    var next = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var next = try Pipeline(
+      config: config, format: stereo, processingParams: params, registry: &registry)
 
     assertAllocationFree(label: "Pipeline.adoptState") { _ in
       next.adoptState(from: old)

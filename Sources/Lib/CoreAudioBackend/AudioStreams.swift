@@ -8,8 +8,8 @@
 import CoreAudio
 import DSPAudio
 import DSPBackend
+import DSPConfig
 import DSPLogging
-import Synchronization
 
 private let logger = Logger(label: "dsp.backend")
 
@@ -41,105 +41,140 @@ public enum AudioDevices {
   }
 }
 
-/// Put `device` at `rate` and ask for `chunkSize`-frame IO buffers. A rate
-/// mismatch is fatal because the IOProc path does no rate conversion.
-private func configure(
-  _ device: AudioDeviceID, rate: Int, chunkSize: Int, scope: CoreAudioScope, role: String
-) throws(BackendError) {
-  guard CoreAudioDevice.setNominalSampleRate(device, Double(rate)) else {
-    let actual = CoreAudioDevice.nominalSampleRate(device).map { "\(Int($0)) Hz" } ?? "unknown"
-    throw .initializationFailed("\(role) device cannot run at \(rate) Hz (it is at \(actual))")
-  }
+/// Ask for `chunkSize`-frame IO buffers; the device may pick another size,
+/// which only changes latency.
+private func requestBufferSize(_ device: AudioDeviceID, _ chunkSize: Int, scope: CoreAudioScope) {
   if !CoreAudioDevice.setBufferFrameSize(device, chunkSize, scope: scope) {
-    logger.warning("\(role) device refused a buffer size of \(chunkSize) frames")
+    logger.warning("Device refused a buffer size of \(chunkSize) frames")
+  }
+}
+
+/// The format an output device runs at.
+func deviceFormat(of device: AudioDeviceID) -> StreamFormat? {
+  guard let rate = CoreAudioDevice.nominalSampleRate(device) else { return nil }
+  let format = StreamFormat(
+    sampleRate: Int(rate.rounded()),
+    channels: CoreAudioDevice.channelCount(of: device, scope: .output))
+  return format.isValid ? format : nil
+}
+
+// MARK: - Stream
+
+/// An output device processed in place: a process tap captures what the
+/// system plays to it, and a second IOProc plays the processed audio. The
+/// tap mutes the original, so only the processed signal is heard.
+///
+/// Both sides run at the device's own format; nothing here changes it.
+public final class CoreAudioStream: AudioStream {
+  public let format: StreamFormat
+  private let watcher: DeviceWatcher
+  // Capture is declared first so it is torn down first: nothing feeds a
+  // stopped playback.
+  private let capture: CaptureStream
+  private let playback: PlaybackStream
+
+  init(
+    deviceName: String?, format: StreamFormat, chunkSize: Int, output: PlaybackQueue,
+    onEvent: @escaping @Sendable () -> Void,
+    onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
+  ) throws(BackendError) {
+    guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
+      throw .deviceNotFound("Output device '\(deviceName ?? "default")' not found")
+    }
+    self.format = format
+    // Watch first, so a change during setup is not missed.
+    watcher = DeviceWatcher(device: device, onEvent: onEvent)
+    requestBufferSize(device, chunkSize, scope: .output)
+    playback = try PlaybackStream(device: device, output: output)
+    capture = try CaptureStream(
+      deviceName: deviceName, format: format, chunkSize: chunkSize, onInput: onInput)
+  }
+
+  deinit { stop() }
+
+  public var formatChange: StreamFormat? {
+    guard let current = watcher.currentFormat, current != format else { return nil }
+    return current
+  }
+
+  public var isAlive: Bool { watcher.isAlive }
+
+  /// Playback first, so the capture side never feeds a stopped consumer.
+  public func start() throws(BackendError) {
+    try playback.start()
+    try capture.start()
+  }
+
+  public func stop() {
+    capture.stop()
+    playback.stop()
+    watcher.dispose()
   }
 }
 
 // MARK: - Capture
 
 /// Captures what an output device is playing, through a process tap.
-public final class CaptureStream: AudioCaptureStream {
-  /// Watches the tapped output device.
-  public let deviceWatcher: DeviceWatcher
-  public var watcher: any AudioDeviceWatcher { deviceWatcher }
+final class CaptureStream {
   // Declared before `tap` so it is torn down first.
   private let ioProc: IOProc
   private let tap: CoreAudioTap
 
   /// - Parameter onInput: called on the IO thread with each cycle's tapped
   ///   channels, numbered from 0.
-  public init(
-    deviceName: String?, channels: Int, sampleRate: Int, chunkSize: Int,
-    onDeviceEvent: (@Sendable () -> Void)? = nil,
+  init(
+    deviceName: String?, format: StreamFormat, chunkSize: Int,
     onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
   ) throws(BackendError) {
-    guard let target = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
-      throw .deviceNotFound("Capture device '\(deviceName ?? "default")' not found")
-    }
-    try configure(target, rate: sampleRate, chunkSize: chunkSize, scope: .output, role: "Capture")
-
-    let tap = try CoreAudioTap(deviceName: deviceName, channels: channels)
+    let tap = try CoreAudioTap(deviceName: deviceName, channels: format.channels)
     let aggregate = tap.aggregateDeviceID
+    // The aggregate takes the tapped device's rate; there is no resampler
+    // between the two IOProcs, so they must agree.
+    let rate = Double(format.sampleRate)
     let rateMatches = CoreAudioDevice.waitFor(seconds: 0.5) {
-      CoreAudioDevice.nominalSampleRate(aggregate).map { abs($0 - Double(sampleRate)) < 0.5 }
-        ?? false
+      CoreAudioDevice.nominalSampleRate(aggregate).map { abs($0 - rate) < 0.5 } ?? false
     }
     guard rateMatches else {
-      throw .initializationFailed("Capture aggregate device did not switch to \(sampleRate) Hz")
+      throw .initializationFailed("Tap aggregate device did not run at \(format.sampleRate) Hz")
     }
-    CoreAudioDevice.setBufferFrameSize(aggregate, chunkSize, scope: .input)
-
-    let offset = tap.channelOffset
-    self.ioProc = try IOProc(device: aggregate, channelOffset: offset, input: onInput)
+    requestBufferSize(aggregate, chunkSize, scope: .input)
+    self.ioProc = try IOProc(device: aggregate, channelOffset: tap.channelOffset, input: onInput)
     self.tap = tap
-    self.deviceWatcher = DeviceWatcher(
-      device: target, expectedRate: Double(sampleRate), onEvent: onDeviceEvent)
   }
 
   deinit { stop() }
 
-  public func start() throws(BackendError) { try ioProc.start() }
+  func start() throws(BackendError) { try ioProc.start() }
 
   /// Stop capturing; `onInput` is not called again once this returns.
-  public func stop() {
-    ioProc.stop()
-    deviceWatcher.dispose()
-  }
+  func stop() { ioProc.stop() }
 }
 
 // MARK: - Playback
 
-/// Flags shared between the engine and the playback IO thread.
-public final class PlaybackState: AudioPlaybackState {
-  private let paused = Atomic<Bool>(false)
-  private let primed = Atomic<Bool>(false)
-  private let underruns = Atomic<Int>(0)
+/// Plays a `PlaybackQueue` on an output device.
+final class PlaybackStream {
+  private let ioProc: IOProc
 
-  public init() {}
-
-  /// While paused the device plays silence and queued audio is dropped.
-  public var isPaused: Bool {
-    get { paused.load(ordering: .relaxed) }
-    set { paused.store(newValue, ordering: .relaxed) }
+  init(device: AudioDeviceID, output: PlaybackQueue) throws(BackendError) {
+    self.ioProc = try IOProc(device: device) { buffers in
+      Self.render(buffers, from: output)
+    }
   }
 
-  /// Underruns since the last call.
-  public func takeUnderruns() -> Int { underruns.exchange(0, ordering: .relaxed) }
+  deinit { stop() }
 
-  fileprivate func render(_ output: borrowing OutputBuffers, from ring: SampleRing) {
+  func start() throws(BackendError) { try ioProc.start() }
+
+  func stop() { ioProc.stop() }
+
+  private static func render(_ output: borrowing OutputBuffers, from queue: PlaybackQueue) {
     let frames = output.frames
-    if isPaused {
-      ring.drain()
+    guard queue.beginCycle(frames: frames) else {
       output.silence()
       return
     }
-    // Play whole cycles only: a partial cycle would chop the waveform.
-    guard ring.availableToRead >= frames else {
-      if primed.load(ordering: .relaxed) { underruns.wrappingAdd(1, ordering: .relaxed) }
-      output.silence()
-      return
-    }
-    primed.store(true, ordering: .relaxed)
+    let ring = queue.ring
     let ringChannels = ring.channels
     output.forEach { samples, channels, firstChannel in
       let count = min(frames, samples.count / channels)
@@ -153,46 +188,5 @@ public final class PlaybackState: AudioPlaybackState {
       }
     }
     ring.consume(frames)
-  }
-}
-
-/// Plays the contents of a `SampleRing` on an output device.
-public final class PlaybackStream: AudioPlaybackStream {
-  public let deviceWatcher: DeviceWatcher
-  public var watcher: any AudioDeviceWatcher { deviceWatcher }
-  /// The FIFO the engine fills with processed audio.
-  public let ring: SampleRing
-  public let state = PlaybackState()
-  public var playbackState: any AudioPlaybackState { state }
-  private let ioProc: IOProc
-
-  public init(
-    deviceName: String?, channels: Int, sampleRate: Int, chunkSize: Int,
-    onDeviceEvent: (@Sendable () -> Void)? = nil
-  )
-    throws(BackendError)
-  {
-    guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
-      throw .deviceNotFound("Playback device '\(deviceName ?? "default")' not found")
-    }
-    try configure(device, rate: sampleRate, chunkSize: chunkSize, scope: .output, role: "Playback")
-
-    let ring = SampleRing(channels: channels, minimumFrames: chunkSize * 8)
-    let state = self.state
-    self.ring = ring
-    self.ioProc = try IOProc(device: device) { output in
-      state.render(output, from: ring)
-    }
-    self.deviceWatcher = DeviceWatcher(
-      device: device, expectedRate: Double(sampleRate), onEvent: onDeviceEvent)
-  }
-
-  deinit { stop() }
-
-  public func start() throws(BackendError) { try ioProc.start() }
-
-  public func stop() {
-    ioProc.stop()
-    deviceWatcher.dispose()
   }
 }

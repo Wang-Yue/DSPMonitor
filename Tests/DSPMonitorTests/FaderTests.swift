@@ -11,13 +11,11 @@ import Testing
 
 private let rate = 48000
 private let frames = 480  // 10 ms
+private let format = StreamFormat(sampleRate: rate, channels: 2)
 
 private func config(_ filters: [String: FilterConfig], channels: Int = 2) -> DSPConfiguration {
   var config = DSPConfiguration(
-    devices: DevicesConfig(
-      samplerate: rate, chunksize: frames,
-      capture: CaptureDeviceConfig(type: .coreAudio, channels: channels),
-      playback: PlaybackDeviceConfig(type: .coreAudio, channels: channels)))
+    device: DeviceSettings(chunksize: frames))
   config.filters = filters
   config.pipeline = [PipelineStep(type: .filter, names: filters.keys.sorted())]
   return config
@@ -87,7 +85,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     let params = ProcessingParameters()
     params.fader(.aux1).targetVolume = -6
     params.fader(.aux2).targetVolume = -20
-    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux1)]), processingParams: params)
+    var pipeline = try Pipeline(
+      config: config(["v": volume(fader: .aux1)]), format: format, processingParams: params)
     let out = try run(&pipeline)
     #expect(abs(out[0, 0] - PrcFmt.fromDB(-6)) < 1e-12)
     #expect(abs(out[1, frames - 1] - PrcFmt.fromDB(-6)) < 1e-12)
@@ -100,7 +99,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     let params = ProcessingParameters()
     params.targetVolume = -3
     params.fader(.aux2).targetVolume = -9
-    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params)
+    var pipeline = try Pipeline(
+      config: config(["v": volume(fader: .aux2)]), format: format, processingParams: params)
     let out = try run(&pipeline)
     #expect(abs(out[0, 10] - PrcFmt.fromDB(-12)) < 1e-12)
   }
@@ -108,7 +108,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
   @Test func limitCapsTheVolume() throws {
     let params = ProcessingParameters()
     params.fader(.aux1).targetVolume = 12
-    var pipeline = try Pipeline(config: config(["v": volume(limit: 3)]), processingParams: params)
+    var pipeline = try Pipeline(
+      config: config(["v": volume(limit: 3)]), format: format, processingParams: params)
     let out = try run(&pipeline)
     #expect(abs(out[0, 0] - PrcFmt.fromDB(3)) < 1e-12)
     #expect(params.fader(.aux1).currentVolume == 3)
@@ -118,7 +119,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     let params = ProcessingParameters()
     params.fader(.aux1).targetVolume = -20
     var pipeline = try Pipeline(
-      config: config(["v": volume(rampTime: 100)]), processingParams: params)
+      config: config(["v": volume(rampTime: 100)]), format: format, processingParams: params)
     let out = try run(&pipeline)
     #expect(abs(out[0, 0] - PrcFmt.fromDB(-20)) < 1e-12)
   }
@@ -127,7 +128,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     let params = ProcessingParameters()
     // 20 ms = two chunks.
     var pipeline = try Pipeline(
-      config: config(["v": volume(rampTime: 20)]), processingParams: params)
+      config: config(["v": volume(rampTime: 20)]), format: format, processingParams: params)
     _ = try run(&pipeline)
 
     params.fader(.aux1).targetVolume = -20
@@ -155,7 +156,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
   @Test func muteRampsToSilenceAndBack() throws {
     let params = ProcessingParameters()
     var pipeline = try Pipeline(
-      config: config(["v": volume(rampTime: 10)]), processingParams: params)
+      config: config(["v": volume(rampTime: 10)]), format: format, processingParams: params)
     _ = try run(&pipeline)
 
     params.fader(.aux1).isMuted = true
@@ -174,7 +175,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     let params = ProcessingParameters()
     var registry = FilterSlotRegistry()
     let original = config(["v": volume(rampTime: 40)])
-    var running = try Pipeline(config: original, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: original, format: format, processingParams: params, registry: &registry)
     _ = try run(&running)
     params.fader(.aux1).targetVolume = -20
     let before = try run(&running)
@@ -182,7 +184,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     // Change only the limit mid-ramp: the new pipeline picks up where the
     // ramp got to instead of jumping to the end or back to unity.
     var next = try Pipeline(
-      config: config(["v": volume(rampTime: 40, limit: 10)]), processingParams: params,
+      config: config(["v": volume(rampTime: 40, limit: 10)]), format: format,
+      processingParams: params,
       registry: &registry)
     next.adoptState(from: running)
     let after = try run(&next)
@@ -197,7 +200,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     let loud: FilterConfig = .loudness(
       LoudnessParameters(referenceLevel: -25, highBoost: 10, lowBoost: 10, fader: .aux1))
     var pipeline = try Pipeline(
-      config: config(["a_v": volume(fader: .aux1), "b_loud": loud]), processingParams: params)
+      config: config(["a_v": volume(fader: .aux1), "b_loud": loud]), format: format,
+      processingParams: params)
 
     // Aux 1 at 0 dB, above the reference: no boost, so DC passes untouched.
     params.targetVolume = -60  // main is ignored by this loudness filter
@@ -221,7 +225,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
   @Test func firstChunkStartsAtTheMainLevel() throws {
     let params = ProcessingParameters()
     params.targetVolume = -6
-    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params)
+    var pipeline = try Pipeline(
+      config: config(["v": volume(fader: .aux2)]), format: format, processingParams: params)
     let out = try run(&pipeline)
     #expect(abs(out[0, 0] - PrcFmt.fromDB(-6)) < 1e-9)
     #expect(abs(out[1, frames - 1] - PrcFmt.fromDB(-6)) < 1e-9)
@@ -229,7 +234,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
 
   @Test func mainChangesRampOnEveryChannelAlike() throws {
     let params = ProcessingParameters()
-    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params)
+    var pipeline = try Pipeline(
+      config: config(["v": volume(fader: .aux2)]), format: format, processingParams: params)
     _ = try run(&pipeline)
     params.targetVolume = -20
     let out = try run(&pipeline)
@@ -246,7 +252,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
 
   @Test func mainMuteRampsToSilence() throws {
     let params = ProcessingParameters()
-    var pipeline = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params)
+    var pipeline = try Pipeline(
+      config: config(["v": volume(fader: .aux2)]), format: format, processingParams: params)
     _ = try run(&pipeline)
     params.isMuted = true
     let fading = try run(&pipeline)
@@ -259,13 +266,16 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
   @Test func rebuildContinuesTheMainRamp() throws {
     let params = ProcessingParameters()
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config(["v": volume(fader: .aux2)]), processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config(["v": volume(fader: .aux2)]), format: format,
+      processingParams: params, registry: &registry)
     _ = try run(&running)
     params.targetVolume = -20
     let before = try run(&running)
 
     var next = try Pipeline(
-      config: config(["v": volume(fader: .aux2)]), processingParams: params, registry: &registry)
+      config: config(["v": volume(fader: .aux2)]), format: format,
+      processingParams: params, registry: &registry)
     next.adoptState(from: running)
     let after = try run(&next)
     let perSample = (1.0 - PrcFmt.fromDB(-20)) / PrcFmt(rampFrames)

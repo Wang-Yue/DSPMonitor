@@ -123,21 +123,19 @@ On Linux, `DSPPipeWire` replaces the macOS CoreAudio tap with a PipeWire virtual
 
 ```json
 {
-  "devices": {
-    "chunksize": 1024,
-    "capture": {
-      "type": "PipeWire",
-      "channels": 2
-    },
-    "playback": {
-      "type": "PipeWire",
-      "channels": 2
-    }
+  "device": {
+    "name": "USB DAC",
+    "chunksize": 1024
   },
   "filters": {},
   "pipeline": []
 }
 ```
+
+The `device` section names one output device (omit `name` for the system
+default) and the processing chunk size. Sample rate and channel count are not
+configured: they are read from the device, and the engine follows the device
+when either changes.
 
 ### FFT Backend
 
@@ -213,7 +211,7 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
                      SampleRing  (lock-free SPSC FIFO, 8 chunks)
                                    │
                                    ▼
- playback HAL IO thread   PlaybackState.render  ──▶ output device
+ playback HAL IO thread   PlaybackQueue → copy  ──▶ output device
 ```
 
 1. **Capture.** `CoreAudioTap` creates a private process tap on the selected
@@ -256,15 +254,18 @@ DSPMonitor empowers you to take full control of your audio experience with a sui
    silence detector reports silence, playback is paused: the ring is drained
    and the device outputs zeros.
 
-There is no sample-rate conversion. Both devices are set to the configured
-rate, and a rate change on either one ends the session (see *Monitoring*).
+There is no sample-rate conversion. The pipeline runs at the device's own
+rate and channel count, read when the session opens. DSPMonitor never sets
+the rate itself unless asked to (the app's Sample Rate picker); when the
+device changes format, the engine rebuilds for the new one (see *Session
+lifecycle and monitoring*).
 
 ### Threads and ownership
 
 | Context | Runs | Touches |
 |---|---|---|
 | Capture HAL IO thread | `RenderEngine.render`, the pipeline | render state (try-lock), ring producer side, atomics |
-| Playback HAL IO thread | `PlaybackState.render` | ring consumer side, atomics |
+| Playback HAL IO thread | `PlaybackStream` via `PlaybackQueue.beginCycle` | ring consumer side, atomics |
 | `SwiftDSPEngine` actor | start/stop, config reload, 100 ms monitor | `EngineSession`, the control side of every mailbox |
 | Main actor (app) | SwiftUI, `DSPEngineController`, `MonitoringController` | talks to the engine only through the `DSPEngine` actor facade |
 
@@ -318,18 +319,18 @@ The design enforces this as follows:
   pipeline starts at the faders' levels, and a rebuilt one continues the
   running ramps. Loudness follows the current volume of the fader its
   parameters name (Main by default).
-- **Configuration changes.** The app builds a `DSPConfiguration` (devices,
+- **Configuration changes.** The app builds a `DSPConfiguration` (device,
   filters, mixers, pipeline steps) and sends it
   as JSON.
   - If the device settings are unchanged, the engine builds a new `Pipeline`
     off the IO thread and posts it to a single-slot `pending` mailbox. At the
     start of a cycle, the IO thread swaps it in and parks the old pipeline in
-    a `retired` slot, which the control side frees later. The devices never
-    restart.
+    a `retired` slot, which the control side frees later. The device never
+    restarts.
   - If the device settings change, the session is torn down and reopened.
 - **Change classification.** `ConfigChange.between(old, new)` ranks the
   difference as `none`, `filterParameters`, `mixerParameters`, `pipeline` or
-  `devices`. Only `devices` restarts the session; everything else becomes a
+  `device`. Only `device` restarts the session; everything else becomes a
   pipeline swap.
 - **State carry-over.** `FilterSlotRegistry` gives every filter instance a
   stable ID derived from its name and position (each section of a combo
@@ -369,17 +370,31 @@ scopes and the VU ballistics, away from the audio threads.
 
 ### Session lifecycle and monitoring
 
-An `EngineSession` owns one run: the capture stream, the playback stream and
-the render engine between them. Playback starts before capture, and capture
-stops before playback, so the producer never feeds a stopped consumer.
+An `EngineSession` owns one run on one device format: the backend's
+`AudioStream` (on macOS the tap's capture IOProc and the device's playback
+IOProc), the `PlaybackQueue` between them, and the render engine. Playback
+starts before capture, and capture stops before playback, so the producer
+never feeds a stopped consumer.
+
+Opening a session is two-stage. `ConfigLoader.parse` checks everything that
+doesn't depend on the device; `ConfigLoader.validate(_:for:)` then walks the
+channel count from the device's channels through every step and requires it
+to end where it started, and `Pipeline(config:format:...)` checks the
+rate-dependent filter parameters.
 
 Every 100 ms, the `SwiftDSPEngine` actor checks the state the IO threads have
 published:
 
-- **Device watchers.** HAL property listeners on a private queue store into
-  atomics. A rate change ends the session with a format-change reason, and
-  the app restarts at the new rate. A disconnected device ends the session
-  with a capture or playback error.
+- **Format changes.** The stream reports the device's live format. When it
+  differs from the session's, the engine validates the configuration for
+  the new format and, if the backend can follow it in place (PipeWire, for a
+  rate change), swaps in a pipeline built for the new rate. Otherwise it
+  reopens the session. The stop reason and status carry the new format, so
+  the app follows along.
+- **Reconnect.** A disconnected device ends the session with a device
+  error. While a configuration is wanted but no session runs (device gone,
+  or a format the configuration can't handle), the engine retries about
+  once a second, skipping a format it has already failed at.
 - **Faults.** The first processing error from the IO thread ends the session.
 - **Stall watchdog.** If the capture IO cycle counter doesn't advance for
   500 ms, the engine reports `stalled` until data flows again.

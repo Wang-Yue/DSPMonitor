@@ -11,13 +11,11 @@ import Testing
 
 private let rate = 48000
 private let frames = 480
+private let format = StreamFormat(sampleRate: rate, channels: 1)
 
 private func config(_ filters: [String: FilterConfig], channels: Int = 1) -> DSPConfiguration {
   var config = DSPConfiguration(
-    devices: DevicesConfig(
-      samplerate: rate, chunksize: frames,
-      capture: CaptureDeviceConfig(type: .coreAudio, channels: channels),
-      playback: PlaybackDeviceConfig(type: .coreAudio, channels: channels)))
+    device: DeviceSettings(chunksize: frames))
   config.filters = filters
   config.pipeline = [PipelineStep(type: .filter, names: filters.keys.sorted())]
   return config
@@ -109,7 +107,7 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
   @Test func delaysByWholeSamplesAcrossChunks() throws {
     var pipeline = try Pipeline(
       config: config(["d": .delay(DelayParameters(delay: 600, delayUnit: .samples))]),
-      processingParams: ProcessingParameters())
+      format: format, processingParams: ProcessingParameters())
     let out = try run(&pipeline, impulse(frames * 3, at: 5))
     #expect(out[605] == 1)
     #expect(out.enumerated().allSatisfy { $0.offset == 605 || $0.element == 0 })
@@ -144,14 +142,14 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
     var registry = FilterSlotRegistry()
     var running = try Pipeline(
       config: config(["d": .delay(DelayParameters(delay: 600, delayUnit: .samples))]),
-      processingParams: params, registry: &registry)
+      format: format, processingParams: params, registry: &registry)
     _ = try run(&running, impulse(frames, at: 400))
 
     // Same length in another unit: a parameter change that keeps the line,
     // so the impulse still comes out 600 samples after it went in.
     var next = try Pipeline(
       config: config(["d": .delay(DelayParameters(delay: 12.5, delayUnit: .ms))]),
-      processingParams: params, registry: &registry)
+      format: format, processingParams: params, registry: &registry)
     next.adoptState(from: running)
     let out = try run(&next, [PrcFmt](repeating: 0, count: frames * 2))
     #expect(out[1000 - frames] == 1)
@@ -162,12 +160,12 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
     var registry = FilterSlotRegistry()
     var running = try Pipeline(
       config: config(["d": .delay(DelayParameters(delay: 600, delayUnit: .samples))]),
-      processingParams: params, registry: &registry)
+      format: format, processingParams: params, registry: &registry)
     _ = try run(&running, noise(frames))
 
     var next = try Pipeline(
       config: config(["d": .delay(DelayParameters(delay: 700, delayUnit: .samples))]),
-      processingParams: params, registry: &registry)
+      format: format, processingParams: params, registry: &registry)
     next.adoptState(from: running)
     let out = try run(&next, [PrcFmt](repeating: 0, count: frames * 2))
     #expect(out.allSatisfy { $0 == 0 })
@@ -245,7 +243,8 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
 
     let flat = BiquadComboParameters(type: .graphicEqualizer, gains: [0, 0, 0])
     var pipeline = try Pipeline(
-      config: config(["g": .biquadCombo(flat)]), processingParams: ProcessingParameters())
+      config: config(["g": .biquadCombo(flat)]), format: format,
+      processingParams: ProcessingParameters())
     let signal = noise(frames)
     #expect(try run(&pipeline, signal) == signal)
   }
@@ -330,7 +329,8 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
     #expect(sections.count == 5)
 
     var pipeline = try Pipeline(
-      config: config(["x": .biquadCombo(lr)]), processingParams: ProcessingParameters())
+      config: config(["x": .biquadCombo(lr)]), format: format,
+      processingParams: ProcessingParameters())
     let signal = noise(frames * 2)
     let out = try run(&pipeline, signal)
 

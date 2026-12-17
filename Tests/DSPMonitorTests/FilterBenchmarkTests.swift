@@ -148,7 +148,9 @@ import Testing
     rustArguments: [String]
   ) throws {
     let config = pipelineConfig(chunkSize: chunkSize, taps: taps)
-    var pipeline = try Pipeline(config: config, processingParams: ProcessingParameters())
+    var pipeline = try Pipeline(
+      config: config, format: StreamFormat(sampleRate: Self.sampleRate, channels: 4),
+      processingParams: ProcessingParameters())
     let input = makeInputChunk(frames: chunkSize, channels: 4)
     var output = AudioChunk(frames: chunkSize, channels: 2)
     let warmup = taps == nil ? 50 : 20
@@ -224,11 +226,7 @@ import Testing
           ]),
       ])
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: Self.sampleRate,
-        chunksize: chunkSize,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 4),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: chunkSize))
     config.filters = filters
     config.mixers = ["mix_4_to_2": mixer]
     config.pipeline = [

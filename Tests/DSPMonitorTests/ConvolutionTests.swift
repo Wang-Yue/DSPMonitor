@@ -10,6 +10,8 @@ import Testing
 @testable import DSPFilters
 @testable import DSPPipeline
 
+private let stereo = StreamFormat(sampleRate: 48000, channels: 2)
+
 private func noise(_ count: Int, seed: UInt64) -> [Double] {
   var state = seed
   return (0..<count).map { _ in
@@ -256,10 +258,7 @@ private func wav(format: UInt16, bits: Int, channels: Int, samples: [[UInt8]]) -
 
   private func pipelineConfig(_ taps: [Double], chunk: Int) -> DSPConfiguration {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 48000, chunksize: chunk,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: chunk))
     config.filters = ["fir": .conv(ConvParameters(type: .values, values: taps))]
     config.pipeline = [PipelineStep(type: .filter, names: ["fir"])]
     return config
@@ -291,12 +290,14 @@ private func wav(format: UInt16, bits: Int, channels: Int, samples: [[UInt8]]) -
     var registry = FilterSlotRegistry()
     let params = ProcessingParameters()
     var first = try Pipeline(
-      config: pipelineConfig(h, chunk: chunk), processingParams: params, registry: &registry)
+      config: pipelineConfig(h, chunk: chunk), format: stereo,
+      processingParams: params, registry: &registry)
     let head = try process(&first, Array(x.prefix(chunk * 5)), chunk: chunk)
 
     // Same response: the rebuilt filter continues seamlessly.
     var second = try Pipeline(
-      config: pipelineConfig(h, chunk: chunk), processingParams: params, registry: &registry)
+      config: pipelineConfig(h, chunk: chunk), format: stereo,
+      processingParams: params, registry: &registry)
     second.adoptState(from: first)
     let tail = try process(&second, Array(x.dropFirst(chunk * 5)), chunk: chunk)
     #expect(maxError(head + tail, directConvolution(x, h)) < 1e-9)

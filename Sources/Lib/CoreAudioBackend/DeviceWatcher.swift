@@ -1,78 +1,52 @@
-// HAL property listeners: the two device events that end a run (the
-// nominal sample rate changing, and the device disappearing), and the
-// system device list changing.
+// HAL property listeners: the processed device's format and liveness, and
+// the system device list.
 
 import CoreAudio
 import Dispatch
 import DSPBackend
-import Synchronization
+import DSPConfig
 
-/// Watches one device's nominal sample rate and "is alive" state.
+/// Watches one output device's format (nominal sample rate and output
+/// channel layout) and "is alive" state.
 ///
-/// The listener blocks run on a private serial queue (never the IO thread),
-/// store into atomics, and invoke `onEvent` when a rate change or disconnect
-/// occurs.
+/// The listeners only signal `onEvent` (on a private serial queue, never the
+/// IO thread); the current values are read on demand, so a change that
+/// happened between reading the format and installing the listeners is
+/// still seen.
 @safe
-public final class DeviceWatcher: AudioDeviceWatcher {
-  /// What the listeners have observed. Shared with the listener blocks.
-  private final class Observed: Sendable {
-    /// Latest observed rate as a bit pattern; `0` = no change seen.
-    let rateBits = Atomic<UInt64>(0)
-    let alive = Atomic<Bool>(true)
-  }
-
+public final class DeviceWatcher {
   private static let queue = DispatchQueue(label: "dsp.device-watcher")
 
   private let device: AudioDeviceID
-  private let expectedRate: Double
-  private let observed = Observed()
   private var listeners: [PropertyListener] = []
 
-  init(
-    device: AudioDeviceID,
-    expectedRate: Double,
-    onEvent: (@Sendable () -> Void)? = nil
-  ) {
+  init(device: AudioDeviceID, onEvent: @escaping @Sendable () -> Void) {
     self.device = device
-    self.expectedRate = expectedRate
-    let observed = self.observed
-
-    let rateAddress = CoreAudioDevice.address(kAudioDevicePropertyNominalSampleRate)
-    if CoreAudioDevice.hasProperty(device, rateAddress) {
-      add(rateAddress) {
-        if let rate = CoreAudioDevice.nominalSampleRate(device), rate > 0 {
-          observed.rateBits.store(rate.bitPattern, ordering: .releasing)
-          if abs(rate - expectedRate) >= 0.5 {
-            onEvent?()
-          }
-        }
-      }
+    for selector in [
+      kAudioDevicePropertyNominalSampleRate,
+      kAudioDevicePropertyDeviceIsAlive,
+    ] {
+      add(CoreAudioDevice.address(selector), onEvent)
     }
-    add(CoreAudioDevice.address(kAudioDevicePropertyDeviceIsAlive)) {
-      let alive = CoreAudioDevice.isAlive(device)
-      observed.alive.store(alive, ordering: .releasing)
-      if !alive {
-        onEvent?()
-      }
-    }
+    add(CoreAudioDevice.address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput), onEvent)
   }
 
   deinit { dispose() }
 
-  /// The device's new rate, if it moved away from the rate we configured.
-  public var rateChange: Double? {
-    let bits = observed.rateBits.load(ordering: .acquiring)
-    guard bits != 0 else { return nil }
-    let rate = Double(bitPattern: bits)
-    return abs(rate - expectedRate) < 0.5 ? nil : rate
+  /// The device's format now, or `nil` while it reports an unusable one
+  /// (mid-reconfiguration) or is gone.
+  var currentFormat: StreamFormat? {
+    guard isAlive else { return nil }
+    return deviceFormat(of: device)
   }
 
-  public var isAlive: Bool { observed.alive.load(ordering: .acquiring) }
+  var isAlive: Bool { CoreAudioDevice.isAlive(device) }
 
   /// Remove the listeners. Idempotent.
-  public func dispose() { listeners.removeAll() }
+  func dispose() { listeners.removeAll() }
 
   private func add(_ address: AudioObjectPropertyAddress, _ handler: @escaping @Sendable () -> Void) {
+    guard CoreAudioDevice.hasProperty(device, address) else { return }
     if let listener = PropertyListener(object: device, address: address, queue: Self.queue, handler) {
       listeners.append(listener)
     }

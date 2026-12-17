@@ -89,8 +89,7 @@ final class AppState {
     settings.loadPreferences()
 
     // Wire callbacks after all objects exist.
-    settings.onChanged = { [weak devices, weak dsp] in
-      devices?.validateSampleRates()
+    settings.onChanged = { [weak dsp] in
       dsp?.applyConfig()
     }
     devices.onConfigChanged = { [weak dsp] in
@@ -104,8 +103,7 @@ final class AppState {
     pipeline.loadPipelineStages()
 
     Task {
-      await devices.fetchDevices()  // internally calls refreshDeviceCapabilities()
-      devices.validateSampleRates()
+      await devices.fetchDevices()
     }
   }
 

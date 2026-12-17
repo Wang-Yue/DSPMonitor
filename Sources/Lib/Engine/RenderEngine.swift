@@ -1,9 +1,9 @@
 // The real-time half of the engine.
 //
-// `RenderEngine.render(_:)` runs on the capture device's IO thread, once per
-// IO cycle. It gathers the tapped channels into a chunk, and for every full
+// `RenderEngine.render(_:)` runs on the device's input IO thread, once per
+// IO cycle. It gathers the input channels into a chunk, and for every full
 // chunk runs silence detection and the pipeline and queues the result for
-// the playback IOProc.
+// the device's output callback.
 //
 // Real-time rules on that thread: no allocation, no blocking, no logging,
 // no system calls. Every piece of shared state is therefore either atomic
@@ -13,7 +13,8 @@
 //   * `state` — the pipeline and working buffers. Only the IO thread locks
 //     it while the engine runs.
 //   * `pending` / `retired` — single-slot mailboxes for hot-swapping the
-//     pipeline. The control side holds them only to move a value in or
+//     pipeline (`pendingSilence` travels with a pipeline built for a new
+//     sample rate). The control side holds them only to move a value in or
 //     out, and the old pipeline is freed on the control side.
 //   * `fault` — the first processing error, for the control side to report.
 //   * `telemetry` — levels and sample history for the UI, atomic cells the
@@ -52,12 +53,12 @@ final class RenderEngine: Sendable {
 
   private let state: Mutex<State>
   private let pending = Mutex<Pipeline?>(nil)
+  private let pendingSilence = Mutex<SilenceDetector?>(nil)
   private let retired = Mutex<Pipeline?>(nil)
   private let fault = Mutex<PipelineError?>(nil)
 
-  private let ring: SampleRing
+  private let output: PlaybackQueue
   let telemetry: Telemetry
-  private let playback: any AudioPlaybackState
   private let chunkSize: Int
   private let channels: Int
 
@@ -66,18 +67,14 @@ final class RenderEngine: Sendable {
   private let skippedCycles = Atomic<Int>(0)
   private let paused = Atomic<Bool>(false)
 
-  init(
-    pipeline: Pipeline, ring: SampleRing, playback: any AudioPlaybackState,
-    silence: SilenceDetector
-  ) {
+  init(pipeline: Pipeline, output: PlaybackQueue, silence: SilenceDetector) {
     let chunkSize = pipeline.framesPerChunk
     self.chunkSize = chunkSize
     self.channels = pipeline.inputChannels
-    self.ring = ring
+    self.output = output
     self.telemetry = Telemetry(
       captureChannels: pipeline.inputChannels, playbackChannels: pipeline.outputChannels,
       chunkSize: chunkSize)
-    self.playback = playback
     self.state = Mutex(
       State(
         pipeline: pipeline,
@@ -88,7 +85,7 @@ final class RenderEngine: Sendable {
 
   // MARK: IO thread
 
-  /// Process one capture IO cycle.
+  /// Process one input IO cycle.
   func render(_ input: borrowing InputBuffers) {
     cycleCount.wrappingAdd(1, ordering: .relaxed)
     let done: Void? = state.withLockIfAvailable { state in
@@ -130,7 +127,7 @@ final class RenderEngine: Sendable {
   private func processChunk(_ state: inout State) {
     let silent = state.silence.isSilent(afterPeakDb: state.input.peakDB())
     paused.store(silent, ordering: .relaxed)
-    playback.isPaused = silent
+    output.isPaused = silent
     telemetry.captureLevels.update(state.input)
     telemetry.captureHistory.write(state.input)
     if silent {
@@ -149,7 +146,7 @@ final class RenderEngine: Sendable {
     }
     telemetry.playbackLevels.update(state.output)
     telemetry.playbackHistory.write(state.output)
-    let dropped = ring.write(state.output)
+    let dropped = output.ring.write(state.output)
     if dropped > 0 { droppedFrames.wrappingAdd(dropped, ordering: .relaxed) }
   }
 
@@ -166,6 +163,11 @@ final class RenderEngine: Sendable {
         // pipeline ran right up to this cycle.
         if next.inheritsState { next.adoptState(from: state.pipeline) }
         swap(&next, &state.pipeline)
+        // Set before the pipeline was queued, so it is here now if it was
+        // sent with it.
+        _ = pendingSilence.withLockIfAvailable { silence in
+          if let detector = silence.take() { state.silence = detector }
+        }
         retired = consume next
       }
     }
@@ -173,8 +175,10 @@ final class RenderEngine: Sendable {
 
   // MARK: Control side
 
-  /// Queue `pipeline` to replace the running one at the next IO cycle.
-  func install(_ pipeline: sending Pipeline) {
+  /// Queue `pipeline` to replace the running one at the next IO cycle,
+  /// along with a new silence detector if the sample rate changed.
+  func install(_ pipeline: sending Pipeline, silence: SilenceDetector? = nil) {
+    if let silence { pendingSilence.withLock { $0 = silence } }
     let replaced = pending.withLock { pending in
       let replaced = pending.take()
       pending = pipeline
@@ -200,7 +204,7 @@ final class RenderEngine: Sendable {
   /// Whether the last chunk was judged silent (output paused).
   var isPaused: Bool { paused.load(ordering: .relaxed) }
 
-  /// Frames dropped because the playback FIFO was full, since the last call.
+  /// Frames dropped because the output queue was full, since the last call.
   func takeDroppedFrames() -> Int { droppedFrames.exchange(0, ordering: .relaxed) }
 
   /// IO cycles skipped because the state was busy, since the last call.

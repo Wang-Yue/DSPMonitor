@@ -91,7 +91,7 @@ struct ChannelCountWarning: View {
   @Environment(PipelineStore.self) var pipeline
 
   var body: some View {
-    let deviceChannels = devices.playbackConfig.channels
+    let deviceChannels = devices.channels
     let outChannels = pipeline.outputChannelCount(captureChannels: deviceChannels)
     if outChannels != deviceChannels {
       Label(
@@ -118,7 +118,7 @@ struct StageChannelSelector: View {
   var body: some View {
     let index = pipeline.stages.firstIndex(where: { $0.id == stage.id }) ?? 0
     let incomingChannels = pipeline.channelCount(
-      beforeStageAtIndex: index, captureChannels: devices.playbackConfig.channels)
+      beforeStageAtIndex: index, captureChannels: devices.channels)
 
     GroupBox("Target Channels") {
       VStack(alignment: .leading, spacing: 10) {
@@ -498,7 +498,7 @@ struct EQOptions: View {
             Spacer()
           }
           if let preset = pipeline.eqPresets.first(where: { $0.id == stage.eqPresetID }) {
-            EQSummaryCard(preset: preset, sampleRate: devices.playbackConfig.sampleRate)
+            EQSummaryCard(preset: preset, sampleRate: devices.sampleRate)
           }
         }
       }
@@ -784,7 +784,7 @@ struct MatrixMixerOptions: View {
   var body: some View {
     let index = pipeline.stages.firstIndex(where: { $0.id == stage.id }) ?? 0
     let incomingChannels = pipeline.channelCount(
-      beforeStageAtIndex: index, captureChannels: devices.playbackConfig.channels)
+      beforeStageAtIndex: index, captureChannels: devices.channels)
 
     VStack(alignment: .leading, spacing: 16) {
       HStack(spacing: 24) {

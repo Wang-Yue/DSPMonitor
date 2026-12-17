@@ -1,8 +1,9 @@
 // The control side of the engine.
 //
-// All lifecycle decisions happen here, on the actor: starting and stopping
-// sessions, hot-reloading pipelines, reacting to push-based device watcher
-// events, and a ~500 ms housekeeping timer that turns the atomics published by
+// All lifecycle decisions happen here, on the actor: opening the device at
+// its own format, hot-reloading pipelines, following the device when its
+// format changes, reopening it when it comes back, and a ~500 ms
+// housekeeping timer that turns the atomics published by
 // the IO threads (render heartbeat, faults, counters) into state changes and
 // log lines.
 
@@ -20,16 +21,25 @@ public actor SwiftDSPEngine {
   private let processingParams = ProcessingParameters()
   private static let monitorInterval: Duration = .milliseconds(500)
   private static let monitorLeeway: Duration = .milliseconds(50)
+  /// How often to look for the device again while waiting for it.
+  private static let reopenInterval: Duration = .seconds(1)
 
+  /// The configuration the engine was asked to run, until `stop()`. Kept
+  /// while there is no session (device gone, or at a format the
+  /// configuration does not fit), so the engine can reopen by itself.
+  private var wanted: DSPConfiguration?
   private var session: EngineSession?
-  private var autoSampleRate = false
   private var lastStopReason: ProcessingStopReason?
+  /// The device format `wanted` last failed to open at: not retried until
+  /// the device moves to another format.
+  private var failedFormat: StreamFormat?
+  private var lastReopen = ContinuousClock.now
   private var monitorTask: Task<Void, Never>?
   /// One per side, so each keeps its FFT setup and binning plan.
   private let captureAnalyzer = SpectrumAnalyzer()
   private let playbackAnalyzer = SpectrumAnalyzer()
 
-  // Stall watchdog: no capture IO cycle for `stallTimeout` means stalled.
+  // Stall watchdog: no input IO cycle for `stallTimeout` means stalled.
   private static let stallTimeout: Duration = .milliseconds(500)
   private var stalled = false
   private var lastCycles = 0
@@ -47,11 +57,16 @@ public actor SwiftDSPEngine {
 
   // MARK: Configuration
 
+  /// Run `json` on its device, or apply it to the running session.
+  ///
+  /// An invalid configuration is rejected without touching a running
+  /// session: with live editing, a half-typed value must not cut the audio.
+  /// A valid one that cannot open now (device missing, or a format it does
+  /// not fit) still throws, but the engine keeps it and opens it as soon as
+  /// the device allows.
   public func setConfig(json: String) async throws {
     logger.info("Set config: \(json)")
     let parsed: DSPConfiguration
-    // An invalid config is rejected without touching a running session:
-    // with live editing, a half-typed value must not cut the audio.
     do {
       parsed = try ConfigLoader.parse(json: json)
     } catch {
@@ -59,57 +74,38 @@ public actor SwiftDSPEngine {
       throw AudioBackendError.configParse(message: "\(error)")
     }
 
-    let isAutoRate = parsed.devices.samplerate == 0
-    var effectiveConfig = parsed
-    if isAutoRate {
-      effectiveConfig.devices.samplerate = session?.config.devices.samplerate ?? 48000
-    }
-
-    if let session, isAutoRate == autoSampleRate {
-      let change = ConfigChange.between(session.config, effectiveConfig)
+    if let session {
+      let change = ConfigChange.between(session.config, parsed)
       if change == .none {
         logger.info("No changes in config")
         return
       }
-      if change < .devices {
+      if change < .device {
         do {
-          try session.reload(effectiveConfig, change: change)
-          logger.info("Config change (\(change)): pipeline rebuilt without audio-device restart")
+          try ConfigLoader.validate(parsed, for: session.format)
+          try session.reload(parsed, change: change)
         } catch {
           logger.error("Rejected config: \(error)")
           throw AudioBackendError.configParse(message: "\(error)")
         }
+        wanted = parsed
+        logger.info("Config change (\(change)): pipeline rebuilt without restarting the device")
         return
       }
-      logger.info("Config change (devices): restarting session")
+      logger.info("Config change (device): restarting session")
     }
 
-    self.autoSampleRate = isAutoRate
-    end(.none)
-    do {
-      session = try EngineSession(
-        backend: backend,
-        config: effectiveConfig,
-        processingParams: processingParams,
-        autoSampleRate: isAutoRate,
-        onDeviceEvent: { [weak self] in
-          Task { await self?.poll() }
-        })
-    } catch {
-      throw AudioBackendError.commandSend(message: "\(error)")
-    }
-    lastStopReason = nil
-    stalled = false
-    lastCycles = 0
-    lastProgress = .now
+    wanted = parsed
     startMonitor()
-    logger.info(
-      "DSP engine started: \(effectiveConfig.devices.samplerate)Hz\(isAutoRate ? " (auto)" : ""), chunk=\(effectiveConfig.devices.chunksize)"
-    )
+    try open(parsed)
   }
 
+  /// Stop processing and forget the configuration.
   public func stop() {
-    if session != nil { end(.none) }
+    wanted = nil
+    monitorTask?.cancel()
+    monitorTask = nil
+    end(.none)
   }
 
   // MARK: Controls
@@ -138,20 +134,35 @@ public actor SwiftDSPEngine {
     }
     let state: ProcessingState =
       stalled ? .stalled : session.render.isPaused ? .paused : .running
-    return StateUpdate(state: state, stopReason: .none)
+    return StateUpdate(state: state, stopReason: .none, format: session.format)
   }
 
-  public func getAvailableDevices(backend: String, input: Bool) -> [AudioDevice] {
-    guard backend.lowercased() == self.backend.name.lowercased() else { return [] }
-    // Capture taps an output device, so both lists are output devices.
-    return self.backend.outputDeviceNames().map(AudioDevice.init(name:))
+  // MARK: Devices
+
+  public func outputDevices() -> [AudioDevice] {
+    backend.outputDeviceNames().map(AudioDevice.init(name:))
   }
 
-  public func getDeviceCapabilities(backend: String, device: String, isCapture: Bool)
-    -> AudioDeviceDescriptor?
-  {
-    guard backend.lowercased() == self.backend.name.lowercased() else { return nil }
-    return self.backend.describeDevice(name: device, isCapture: isCapture)
+  public func deviceCapabilities(name: String) -> AudioDeviceDescriptor? {
+    backend.describeDevice(name: name)
+  }
+
+  /// The format `name` (`nil` = default output) runs at now.
+  public func deviceFormat(name: String?) throws -> StreamFormat {
+    do {
+      return try backend.currentFormat(deviceName: name)
+    } catch {
+      throw AudioBackendError.device(message: error.description)
+    }
+  }
+
+  /// Switch the device's sample rate. A running session follows.
+  public func setDeviceSampleRate(_ sampleRate: Int, name: String?) throws {
+    do {
+      try backend.setSampleRate(sampleRate, deviceName: name)
+    } catch {
+      throw AudioBackendError.device(message: error.description)
+    }
   }
 
   // MARK: Telemetry
@@ -179,7 +190,7 @@ public actor SwiftDSPEngine {
     return try analyzer.compute(
       history: isCapture ? telemetry.captureHistory : telemetry.playbackHistory,
       channel: channel.map(Int.init), minFreq: minFreq, maxFreq: maxFreq,
-      bins: Int(nBins), sampleRate: session.config.devices.samplerate)
+      bins: Int(nBins), sampleRate: session.format.sampleRate)
   }
 
   /// Up to the latest `nFrames` frames of every capture or playback channel.
@@ -193,10 +204,62 @@ public actor SwiftDSPEngine {
 
   // MARK: Lifecycle
 
-  /// Tear down the running session (if any) and remember why.
+  /// Open `config` on its device at the device's current format, replacing
+  /// any running session. On failure the engine is left without a session,
+  /// waiting (see `reopenIfDue`).
+  private func open(_ config: DSPConfiguration) throws {
+    end(.none)
+    lastReopen = .now
+    let format: StreamFormat
+    do {
+      format = try backend.currentFormat(deviceName: config.device.name)
+    } catch {
+      logger.error("Cannot open device: \(error)")
+      lastStopReason = .deviceError(error.description)
+      failedFormat = nil
+      throw AudioBackendError.device(message: error.description)
+    }
+
+    do {
+      try ConfigLoader.validate(config, for: format)
+      session = try EngineSession(
+        backend: backend, config: config, format: format, processingParams: processingParams,
+        onEvent: { [weak self] in
+          Task { await self?.poll() }
+        })
+    } catch let error as EngineSession.OpenError {
+      try failed(at: format, error)
+    } catch {
+      try failed(at: format, .configuration(error))
+    }
+
+    failedFormat = nil
+    lastStopReason = nil
+    stalled = false
+    lastCycles = 0
+    lastProgress = .now
+    logger.info(
+      "DSP engine started on \(config.device.name ?? "default output") at \(format), chunk=\(config.device.chunksize)"
+    )
+  }
+
+  private func failed(at format: StreamFormat, _ error: EngineSession.OpenError) throws -> Never {
+    failedFormat = format
+    switch error {
+    case .configuration(let cause):
+      logger.error("Config does not fit the device at \(format): \(cause)")
+      lastStopReason = .formatChange(format)
+      throw AudioBackendError.configParse(message: "\(cause)")
+    case .device(let cause):
+      logger.error("Cannot start device at \(format): \(cause)")
+      lastStopReason = .deviceError(cause.description)
+      throw AudioBackendError.device(message: cause.description)
+    }
+  }
+
+  /// Tear down the running session (if any) and remember why. `wanted`
+  /// stays, so the monitor can reopen it.
   private func end(_ reason: ProcessingStopReason) {
-    monitorTask?.cancel()
-    monitorTask = nil
     guard let session else { return }
     logger.info("Stopping engine: \(reason)")
     session.stop()
@@ -208,7 +271,7 @@ public actor SwiftDSPEngine {
   }
 
   private func startMonitor() {
-    monitorTask?.cancel()
+    guard monitorTask == nil else { return }
     monitorTask = Task.detached(priority: .utility) { [weak self] in
       while !Task.isCancelled {
         do {
@@ -223,54 +286,21 @@ public actor SwiftDSPEngine {
     }
   }
 
-  /// One monitor tick: react to device events, faults, and stalls.
+  /// One monitor tick: follow the device's format, and react to
+  /// disconnects, faults and stalls.
   private func poll() {
-    guard let session else { return }
+    guard let session else { return reopenIfDue() }
 
-    if let rate = session.capture.watcher.rateChange {
-      let newRate = Int(rate.rounded())
-      if autoSampleRate && newRate > 0 {
-        logger.info("Capture rate changed to \(newRate) Hz; adapting DSP pipeline and playback")
-        var updated = session.config
-        updated.devices.samplerate = newRate
-        end(.none)
-        do {
-          self.session = try EngineSession(
-            backend: backend,
-            config: updated,
-            processingParams: processingParams,
-            autoSampleRate: true,
-            onDeviceEvent: { [weak self] in
-              Task { await self?.poll() }
-            })
-          lastStopReason = nil
-          stalled = false
-          lastCycles = 0
-          lastProgress = .now
-          startMonitor()
-        } catch {
-          logger.error("Failed to switch sample rate to \(newRate) Hz: \(error)")
-          end(.captureFormatChange(newRate))
-        }
-        return
-      }
-      logger.info("Capture device rate changed to \(rate) Hz; stopping engine")
-      return end(.captureFormatChange(newRate))
+    if let newFormat = session.stream.formatChange {
+      return adapt(session, to: newFormat)
     }
-    if let rate = session.playback.watcher.rateChange {
-      logger.info("Playback device rate changed to \(rate) Hz; stopping engine")
-      return end(.playbackFormatChange(Int(rate.rounded())))
-    }
-    if !session.capture.watcher.isAlive {
-      logger.error("Capture device disconnected")
-      return end(.captureError("Capture device disconnected"))
-    }
-    if !session.playback.watcher.isAlive {
-      logger.error("Playback device disconnected")
-      return end(.playbackError("Playback device disconnected"))
+    if !session.stream.isAlive {
+      logger.error("Device disconnected")
+      return end(.deviceError("Device disconnected"))
     }
     if let fault = session.render.takeFault() {
       logger.error("Processing error: \(fault)")
+      wanted = nil
       return end(.unknownError(fault.description))
     }
 
@@ -279,6 +309,34 @@ public actor SwiftDSPEngine {
     logCounters(session)
   }
 
+  /// The device moved to `newFormat`: follow it in place if the backend can
+  /// and only the rate changed, else reopen at the new format.
+  private func adapt(_ session: EngineSession, to newFormat: StreamFormat) {
+    logger.info("Device format changed from \(session.format) to \(newFormat)")
+    do {
+      try ConfigLoader.validate(session.config, for: newFormat)
+      if try session.follow(newFormat) {
+        logger.info("Pipeline rebuilt for \(newFormat); device kept running")
+        return
+      }
+    } catch {
+      // Reopening reports it, as a format the config does not fit.
+    }
+    try? open(session.config)
+  }
+
+  /// Without a session but with a configuration to run, look for the
+  /// device about once a second and open it once its format is one the
+  /// configuration has not already failed at.
+  private func reopenIfDue() {
+    guard let wanted, ContinuousClock.now - lastReopen >= Self.reopenInterval else { return }
+    lastReopen = .now
+    guard let format = try? backend.currentFormat(deviceName: wanted.device.name),
+      format != failedFormat
+    else { return }
+    logger.info("Device available at \(format); reopening")
+    try? open(wanted)
+  }
   private func checkStall(cycles: Int) {
     let now = ContinuousClock.now
     if cycles != lastCycles {
@@ -286,17 +344,17 @@ public actor SwiftDSPEngine {
       lastProgress = now
       if stalled {
         stalled = false
-        logger.info("Capture recovered from stall")
+        logger.info("Device recovered from stall")
       }
     } else if !stalled, now - lastProgress >= Self.stallTimeout {
       stalled = true
-      logger.warning("Capture device stalled — no data for \(Self.stallTimeout)")
+      logger.warning("Device stalled — no input for \(Self.stallTimeout)")
     }
   }
 
   /// Log non-zero glitch counters at most once a second.
   private func logCounters(_ session: EngineSession) {
-    underruns += session.playback.playbackState.takeUnderruns()
+    underruns += session.output.takeUnderruns()
     droppedFrames += session.render.takeDroppedFrames()
     skippedCycles += session.render.takeSkippedCycles()
     let now = ContinuousClock.now
@@ -306,10 +364,10 @@ public actor SwiftDSPEngine {
       logger.warning("Playback underrun: \(underruns) cycle(s) filled with silence")
     }
     if droppedFrames > 0 {
-      logger.warning("Playback FIFO full: dropped \(droppedFrames) frame(s)")
+      logger.warning("Output queue full: dropped \(droppedFrames) frame(s)")
     }
     if skippedCycles > 0 {
-      logger.warning("Render state busy: skipped \(skippedCycles) capture cycle(s)")
+      logger.warning("Render state busy: skipped \(skippedCycles) input cycle(s)")
     }
     underruns = 0
     droppedFrames = 0

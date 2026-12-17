@@ -24,7 +24,7 @@ struct MiniPipelineOverview: View {
           Image(systemName: "chevron.right").foregroundStyle(.tertiary).font(.caption)
         }
         StageChip(
-          icon: "hifispeaker", label: devices.playbackConfig.deviceName ?? "Output",
+          icon: "hifispeaker", label: devices.deviceName ?? "Output",
           color: .green, isActive: dsp.status == .running, compact: true)
       }.padding(.vertical, 4)
     }
@@ -110,9 +110,9 @@ struct PipelineOverviewCard: View {
   @State private var hoveredChannel: Int? = nil
 
   // The capture tap runs at the playback device's format.
-  private var captureChannels: Int { devices.playbackConfig.channels }
-  private var playbackChannels: Int { devices.playbackConfig.channels }
-  private var sampleRate: Int { devices.playbackConfig.sampleRate }
+  private var captureChannels: Int { devices.channels }
+  private var playbackChannels: Int { devices.channels }
+  private var sampleRate: Int { devices.sampleRate }
 
   private var finalPipelineOutputChannels: Int {
     pipeline.outputChannelCount(captureChannels: captureChannels)
@@ -263,7 +263,7 @@ struct PipelineOverviewCard: View {
   private var captureNodeView: some View {
     GraphNodeCard(
       title: "Input (Tap)",
-      subtitle: devices.playbackConfig.deviceName ?? "System Default",
+      subtitle: devices.deviceName ?? "System Default",
       icon: "waveform",
       color: .blue,
       isActive: dsp.status == .running
@@ -473,7 +473,7 @@ struct PipelineOverviewCard: View {
   private var playbackNodeView: some View {
     GraphNodeCard(
       title: "Output (Playback)",
-      subtitle: devices.playbackConfig.deviceName ?? "CoreAudio Output",
+      subtitle: devices.deviceName ?? "CoreAudio Output",
       icon: isOutputChannelMismatch ? "exclamationmark.triangle.fill" : "hifispeaker.fill",
       color: isOutputChannelMismatch ? .orange : .green,
       isActive: dsp.status == .running,

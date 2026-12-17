@@ -12,34 +12,40 @@ public struct CoreAudioBackend: AudioBackend {
     AudioDevices.outputDeviceNames()
   }
 
-  public func describeDevice(name: String, isCapture: Bool) -> AudioDeviceDescriptor? {
-    CoreAudioCapabilities.describe(deviceName: name, isCapture: isCapture)
+  public func describeDevice(name: String) -> AudioDeviceDescriptor? {
+    CoreAudioCapabilities.describe(deviceName: name, isCapture: false)
   }
 
-  public func makeCaptureStream(
+  public func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat {
+    guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
+      throw .deviceNotFound("Output device '\(deviceName ?? "default")' not found")
+    }
+    guard let format = deviceFormat(of: device) else {
+      throw .initializationFailed("Output device '\(deviceName ?? "default")' reports no usable format")
+    }
+    return format
+  }
+
+  public func setSampleRate(_ sampleRate: Int, deviceName: String?) throws(BackendError) {
+    guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
+      throw .deviceNotFound("Output device '\(deviceName ?? "default")' not found")
+    }
+    guard CoreAudioDevice.setNominalSampleRate(device, Double(sampleRate)) else {
+      throw .initializationFailed("Output device cannot run at \(sampleRate) Hz")
+    }
+  }
+
+  public func openStream(
     deviceName: String?,
-    channels: Int,
-    sampleRate: Int,
-    autoSampleRate: Bool = false,
+    format: StreamFormat,
     chunkSize: Int,
-    onDeviceEvent: (@Sendable () -> Void)?,
+    output: PlaybackQueue,
+    onEvent: @escaping @Sendable () -> Void,
     onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
-  ) throws(BackendError) -> any AudioCaptureStream {
-    try CaptureStream(
-      deviceName: deviceName, channels: channels, sampleRate: sampleRate, chunkSize: chunkSize,
-      onDeviceEvent: onDeviceEvent, onInput: onInput)
-  }
-
-  public func makePlaybackStream(
-    deviceName: String?,
-    channels: Int,
-    sampleRate: Int,
-    chunkSize: Int,
-    onDeviceEvent: (@Sendable () -> Void)?
-  ) throws(BackendError) -> any AudioPlaybackStream {
-    try PlaybackStream(
-      deviceName: deviceName, channels: channels, sampleRate: sampleRate, chunkSize: chunkSize,
-      onDeviceEvent: onDeviceEvent)
+  ) throws(BackendError) -> any AudioStream {
+    try CoreAudioStream(
+      deviceName: deviceName, format: format, chunkSize: chunkSize, output: output,
+      onEvent: onEvent, onInput: onInput)
   }
 
   public func makeDeviceListWatcher(

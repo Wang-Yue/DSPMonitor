@@ -4,7 +4,7 @@
 // The checks run from the most to the least disruptive kind of change, and
 // the first match wins:
 //
-//   1. Devices differ                          -> `.devices`
+//   1. Device settings differ                  -> `.device`
 //   2. Pipeline steps differ, or a filter
 //      keeps its name but changes type         -> `.pipeline`
 //   3. A mixer was added, removed or changed   -> `.mixerParameters`
@@ -24,7 +24,7 @@ public enum ConfigChange: Int, Comparable, Sendable, CustomStringConvertible {
   /// The step list changed, or a filter changed type.
   case pipeline
   /// The device settings changed: the session must restart.
-  case devices
+  case device
 
   public static func < (lhs: ConfigChange, rhs: ConfigChange) -> Bool {
     lhs.rawValue < rhs.rawValue
@@ -36,7 +36,7 @@ public enum ConfigChange: Int, Comparable, Sendable, CustomStringConvertible {
     case .filterParameters: "filter parameters"
     case .mixerParameters: "mixer parameters"
     case .pipeline: "pipeline"
-    case .devices: "devices"
+    case .device: "device"
     }
   }
 
@@ -44,7 +44,7 @@ public enum ConfigChange: Int, Comparable, Sendable, CustomStringConvertible {
   public static func between(_ current: DSPConfiguration, _ new: DSPConfiguration)
     -> ConfigChange
   {
-    if current.devices != new.devices { return .devices }
+    if current.device != new.device { return .device }
     if (current.pipeline ?? []) != (new.pipeline ?? []) { return .pipeline }
 
     let oldFilters = current.filters ?? [:]

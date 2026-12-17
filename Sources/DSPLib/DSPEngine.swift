@@ -77,16 +77,25 @@ public actor DSPEngine {
     try await engine.getSamples(isCapture: isCapture, nFrames: nFrames)
   }
 
-  public func getAvailableDevices(backend: String, input: Bool) async -> [AudioDevice] {
-    await engine.getAvailableDevices(backend: backend, input: input)
+  // MARK: Devices
+
+  /// Output devices that can be processed.
+  public func outputDevices() async -> [AudioDevice] {
+    await engine.outputDevices()
   }
 
-  public func getDeviceCapabilities(
-    backend: String,
-    device: String,
-    isCapture: Bool
-  ) async -> AudioDeviceDescriptor? {
-    await engine.getDeviceCapabilities(
-      backend: backend, device: device, isCapture: isCapture)
+  /// Supported channel counts and sample rates of `name`.
+  public func deviceCapabilities(name: String) async -> AudioDeviceDescriptor? {
+    await engine.deviceCapabilities(name: name)
+  }
+
+  /// The format `name` (`nil` = default output) runs at now.
+  public func deviceFormat(name: String?) async throws -> StreamFormat {
+    try await engine.deviceFormat(name: name)
+  }
+
+  /// Switch the device's sample rate; a running engine follows.
+  public func setDeviceSampleRate(_ sampleRate: Int, name: String?) async throws {
+    try await engine.setDeviceSampleRate(sampleRate, name: name)
   }
 }

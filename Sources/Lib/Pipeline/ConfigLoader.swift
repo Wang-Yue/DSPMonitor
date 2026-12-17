@@ -1,26 +1,25 @@
 // JSON loader and cross-component validator for `DSPConfiguration`.
 //
-// Per-domain validation (filter parameters, mixer mappings) lives next
-// to the validated types — see `BiquadParameters.validate(sampleRate:)`,
-// `GainParameters.validate()`, `LoudnessParameters.validate()`, and
-// `MixerConfig.validate()`. This file owns only:
-//   1. JSON → `DSPConfiguration` decoding.
-//   2. Top-level field checks (samplerate, chunksize, channel counts).
-//   3. The pipeline walk that ties filters/mixers to the device channel
-//      counts.
+// Validation runs in two stages, because the configuration does not know
+// the format it will run at:
 //
-// DSPMonitor only ever sends JSON over the actor's
-// `start(configJson:)` boundary, so the loader is JSON-only; the
-// upstream YAML pathway and Yams dependency have been pruned.
+//   1. `parse(json:)` decodes and checks everything that holds for any
+//      device: chunk size, silence settings, every filter and mixer on its
+//      own, and that the pipeline only names defined filters and mixers.
+//   2. `validate(_:for:)` checks the configuration against the format the
+//      device is running at: the pipeline's channel walk must start and end
+//      at the device's channel count. Rate-dependent filter limits (a
+//      biquad below Nyquist, a delay within range) are checked when the
+//      pipeline is built for that rate.
+//
+// Per-domain checks live next to the validated types (see
+// `BiquadParameters.validate(sampleRate:)`, `MixerConfig.validate()`).
 
 import DSPConfig
-import DSPLogging
 import Foundation
 
 public enum ConfigLoader {
-  private static let logger = Logger(label: "dsp.config")
-
-  /// Parse a DSP configuration from JSON and run full validation.
+  /// Decode a configuration and run the format-independent checks.
   public static func parse(json: String) throws -> DSPConfiguration {
     guard let data = json.data(using: .utf8) else {
       throw ConfigError.parseError("JSON config is not valid UTF-8")
@@ -29,150 +28,136 @@ public enum ConfigLoader {
     do {
       config = try JSONDecoder().decode(DSPConfiguration.self, from: data)
     } catch let error as DecodingError {
-      throw ConfigError.parseError("\(error)")
+      throw ConfigError.parseError(describe(error))
     }
     try validate(config)
     return config
   }
 
-  /// Validate a parsed configuration. Top-level field checks first,
-  /// then per-component validation, then the pipeline walk.
+  /// Checks that hold whatever format the device runs at.
   public static func validate(_ config: DSPConfiguration) throws {
-    try validateTopLevelFields(config)
+    try validateDeviceSettings(config.device)
 
-    if let filters = config.filters {
-      for (name, filterConfig) in filters {
-        do {
-          try filterConfig.validate()
-        } catch {
-          throw ConfigError.invalidFilter("Filter '\(name)': \(error)")
-        }
+    for (name, filterConfig) in config.filters ?? [:] {
+      do {
+        try filterConfig.validate()
+      } catch {
+        throw ConfigError.invalidFilter("Filter '\(name)': \(error)")
       }
     }
-
-    if let mixers = config.mixers {
-      for (name, mixerConfig) in mixers {
-        do {
-          try mixerConfig.validate()
-        } catch {
-          throw ConfigError.invalidMixer("Mixer '\(name)': \(error)")
-        }
+    for (name, mixerConfig) in config.mixers ?? [:] {
+      do {
+        try mixerConfig.validate()
+      } catch {
+        throw ConfigError.invalidMixer("Mixer '\(name)': \(error)")
       }
     }
-
-    try validatePipeline(config)
-
-    logger.info("Configuration validated successfully")
+    try validateSteps(config)
   }
 
-  private static func validateTopLevelFields(_ config: DSPConfiguration) throws {
-    if config.devices.capture.type != .pipeWire {
-      guard config.devices.samplerate > 0 else {
-        throw ConfigError.validationError("Sample rate must be positive")
-      }
-    } else {
-      guard config.devices.samplerate >= 0 else {
-        throw ConfigError.validationError("Sample rate must be non-negative")
-      }
+  /// Check that `config` can run at `format`. Call `validate(_:)` (or
+  /// `parse(json:)`) first.
+  public static func validate(_ config: DSPConfiguration, for format: StreamFormat) throws {
+    guard format.isValid else {
+      throw ConfigError.validationError("Device format \(format) is not usable")
     }
-    guard config.devices.chunksize > 0 else {
+    try validateChannelWalk(config, channels: format.channels)
+  }
+
+  private static func validateDeviceSettings(_ device: DeviceSettings) throws {
+    guard device.chunksize > 0 else {
       throw ConfigError.validationError("Chunk size must be positive")
     }
-    guard config.devices.capture.channels > 0 else {
-      throw ConfigError.validationError("Capture channels must be positive")
-    }
-    guard config.devices.playback.channels > 0 else {
-      throw ConfigError.validationError("Playback channels must be positive")
-    }
-    if config.devices.capture.type == .coreAudio {
-      guard config.devices.capture.device == config.devices.playback.device else {
-        throw ConfigError.validationError(
-          "CoreAudio loopback capture must use the playback device")
-      }
-      guard config.devices.capture.channels == config.devices.playback.channels else {
-        throw ConfigError.validationError(
-          "CoreAudio loopback capture and playback channel counts must match")
+    if let timeout = device.silenceTimeout {
+      guard timeout.isFinite, timeout >= 0 else {
+        throw ConfigError.validationError("Silence timeout must be zero or positive")
       }
     }
-    if config.devices.capture.type == .windowsAPO || config.devices.playback.type == .windowsAPO {
-      guard config.devices.capture.type == .windowsAPO,
-        config.devices.playback.type == .windowsAPO
-      else {
-        throw ConfigError.validationError(
-          "Windows APO capture and playback must use the WindowsAPO backend")
-      }
-      guard config.devices.capture.channels == config.devices.playback.channels else {
-        throw ConfigError.validationError(
-          "Windows APO input and output channel counts must match")
+    if let threshold = device.silenceThreshold {
+      guard threshold.isFinite else {
+        throw ConfigError.validationError("Silence threshold must be a finite number")
       }
     }
   }
 
-  /// Walk the pipeline tracking the channel count through each step.
-  /// Mirrors the logic in the Rust `config::utils::validate_config`
-  /// pipeline walk:
-  ///   - Filter step: all channel indices must be < current count;
-  ///     count is unchanged.
-  ///   - Mixer step: `channelsIn` must match current count; count
-  ///     becomes `channelsOut`.
-  /// After the walk, the count must equal the playback channel count.
-  private static func validatePipeline(_ config: DSPConfiguration) throws {
-    var numChannels = config.devices.capture.channels
+  /// Every step is well-formed and names defined filters and mixers.
+  private static func validateSteps(_ config: DSPConfiguration) throws {
+    for (i, step) in (config.pipeline ?? []).enumerated() {
+      switch step.type {
+      case .filter:
+        guard let names = step.names, !names.isEmpty else {
+          throw ConfigError.invalidPipeline("Filter step \(i) must have 'names'")
+        }
+        for name in names where config.filters?[name] == nil {
+          throw ConfigError.invalidPipeline(
+            "Filter '\(name)' referenced in pipeline but not defined")
+        }
+        if let channels = step.channels ?? step.channel.map({ [$0] }) {
+          for channel in channels where channel < 0 {
+            throw ConfigError.invalidPipeline("Filter step \(i) has negative channel \(channel)")
+          }
+        }
 
-    if let pipeline = config.pipeline {
-      for (i, step) in pipeline.enumerated() {
-        // A bypassed step is skipped during processing and does not
-        // affect channel counts.
-        if step.bypassed == true { continue }
-
-        switch step.type {
-        case .filter:
-          guard let names = step.names, !names.isEmpty else {
-            throw ConfigError.invalidPipeline("Filter step \(i) must have 'names'")
-          }
-          guard step.channel != nil || step.channels != nil else {
-            throw ConfigError.invalidPipeline("Filter step \(i) must have 'channel' or 'channels'")
-          }
-          for name in names {
-            guard config.filters?[name] != nil else {
-              throw ConfigError.invalidPipeline(
-                "Filter '\(name)' referenced in pipeline but not defined")
-            }
-          }
-          var channelIndices: [Int] = []
-          if let ch = step.channel { channelIndices = [ch] }
-          if let chs = step.channels { channelIndices = chs }
-          for ch in channelIndices {
-            guard ch < numChannels else {
-              throw ConfigError.invalidPipeline(
-                "Filter step \(i) references channel \(ch) but pipeline only has \(numChannels) channel(s) at this point"
-              )
-            }
-          }
-
-        case .mixer:
-          guard let name = step.name else {
-            throw ConfigError.invalidPipeline("Mixer step \(i) must have 'name'")
-          }
-          guard let mixerConfig = config.mixers?[name] else {
-            throw ConfigError.invalidPipeline(
-              "Mixer '\(name)' referenced in pipeline but not defined")
-          }
-          guard mixerConfig.channelsIn == numChannels else {
-            throw ConfigError.invalidPipeline(
-              "Mixer '\(name)' expects \(mixerConfig.channelsIn) input channel(s) but pipeline has \(numChannels) at this point"
-            )
-          }
-          numChannels = mixerConfig.channelsOut
+      case .mixer:
+        guard let name = step.name else {
+          throw ConfigError.invalidPipeline("Mixer step \(i) must have 'name'")
+        }
+        guard config.mixers?[name] != nil else {
+          throw ConfigError.invalidPipeline(
+            "Mixer '\(name)' referenced in pipeline but not defined")
         }
       }
     }
+  }
 
-    let playbackChannels = config.devices.playback.channels
-    guard numChannels == playbackChannels else {
+  /// Walk the pipeline tracking the channel count through each step:
+  ///   - Filter step: every channel index must be below the current count;
+  ///     a step without channels applies to all of them.
+  ///   - Mixer step: `channelsIn` must match the current count, which then
+  ///     becomes `channelsOut`.
+  /// The device is both source and sink, so the walk must end where it
+  /// started. Bypassed steps are skipped, as they are when processing.
+  private static func validateChannelWalk(_ config: DSPConfiguration, channels: Int) throws {
+    var numChannels = channels
+    for (i, step) in (config.pipeline ?? []).enumerated() where step.bypassed != true {
+      switch step.type {
+      case .filter:
+        for ch in step.channels ?? step.channel.map({ [$0] }) ?? [] where ch >= numChannels {
+          throw ConfigError.invalidPipeline(
+            "Filter step \(i) references channel \(ch) but pipeline only has \(numChannels) channel(s) at this point"
+          )
+        }
+      case .mixer:
+        guard let name = step.name, let mixer = config.mixers?[name] else { continue }
+        guard mixer.channelsIn == numChannels else {
+          throw ConfigError.invalidPipeline(
+            "Mixer '\(name)' expects \(mixer.channelsIn) input channel(s) but pipeline has \(numChannels) at this point"
+          )
+        }
+        numChannels = mixer.channelsOut
+      }
+    }
+    guard numChannels == channels else {
       throw ConfigError.invalidPipeline(
-        "Pipeline outputs \(numChannels) channel(s) but playback device expects \(playbackChannels)"
-      )
+        "Pipeline outputs \(numChannels) channel(s) but the device has \(channels)")
+    }
+  }
+
+  /// A one-line description of a decoding error, naming the offending key.
+  private static func describe(_ error: DecodingError) -> String {
+    func path(_ context: DecodingError.Context) -> String {
+      let keys = context.codingPath.map { $0.intValue.map(String.init) ?? $0.stringValue }
+      return keys.isEmpty ? "" : " at '\(keys.joined(separator: "."))'"
+    }
+    switch error {
+    case .dataCorrupted(let context):
+      return context.debugDescription + path(context)
+    case .keyNotFound(let key, let context):
+      return "Missing '\(key.stringValue)'\(path(context))"
+    case .typeMismatch(_, let context), .valueNotFound(_, let context):
+      return context.debugDescription + path(context)
+    @unknown default:
+      return "\(error)"
     }
   }
 }

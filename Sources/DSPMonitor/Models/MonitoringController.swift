@@ -27,14 +27,15 @@ final class MonitoringController {
 
   /// Fired with the new ProcessingState whenever DSP engine reports a state change.
   var onStatusChange: ((ProcessingState) -> Void)?
-  /// Fired when a CaptureFormatChange stop reason requires restarting the engine.
+  /// Fired when the engine stopped because the config no longer fits the
+  /// device's format, and the config was rebuilt for the new one.
   var onRestartEngine: (() -> Void)?
 
   /// Current status to avoid late updates during inactive state.
   private var currentStatus: ProcessingState = .inactive
 
   /// Capture and playback share the device's channel count.
-  private var channels: Int { devices.playbackConfig.channels }
+  private var channels: Int { devices.channels }
 
   private var isProducing: Bool { currentStatus != .inactive && currentStatus != .paused }
 
@@ -75,6 +76,9 @@ final class MonitoringController {
 
   private func poll() async {
     let update = await engine.getStatus()
+    // The engine follows the device's format by itself; the config has to
+    // follow too (rate-dependent stages, channel layout).
+    if let format = update.format { devices.adopt(format) }
     handleStateUpdate(state: update.state, stopReason: update.stopReason)
 
     await pollLevels()
@@ -128,8 +132,7 @@ final class MonitoringController {
       return
     }
     do {
-      // Capture runs at the playback rate: there is no resampler.
-      let sampleRate = Double(devices.playbackConfig.sampleRate)
+      let sampleRate = Double(devices.sampleRate)
       let samples = try await engine.getSamples(
         isCapture: vectorscope.isCapture,
         nFrames: vectorscope.framesToFetch(sampleRate: sampleRate))
@@ -172,18 +175,16 @@ final class MonitoringController {
       break
     case .done:
       break
-    case .captureError(let message):
-      log.error("Capture error: \(message)")
-    case .playbackError(let message):
-      log.error("Playback error: \(message)")
-    case .captureFormatChange(let newRate):
-      log.info("Capture format change detected, switching to \(newRate) Hz")
-      devices.playbackConfig.sampleRate = newRate
-      onRestartEngine?()
-    case .playbackFormatChange(let newRate):
-      log.info("Playback format change detected, switching to \(newRate) Hz")
-      devices.playbackConfig.sampleRate = newRate
-      onRestartEngine?()
+    case .deviceError(let message):
+      log.error("Device error: \(message)")
+    case .formatChange(let format):
+      // Restart with a config rebuilt for the new format. Only once per
+      // format, so a config that cannot fit it does not loop.
+      if format != devices.format {
+        log.info("Device moved to \(format); rebuilding the config")
+        devices.adopt(format)
+        onRestartEngine?()
+      }
     case .unknownError(let message):
       log.error("Unknown error: \(message)")
     }

@@ -15,20 +15,25 @@ public enum ProcessingState: String, Codable, Sendable, Equatable {
 public enum ProcessingStopReason: Sendable, Equatable {
   case none
   case done
-  case captureError(String)
-  case playbackError(String)
-  case captureFormatChange(Int)
-  case playbackFormatChange(Int)
+  /// The device failed or disappeared.
+  case deviceError(String)
+  /// The device switched to a format the configuration cannot run at
+  /// (typically a channel count its mixers do not fit). Rebuild the
+  /// configuration for the new format and start again.
+  case formatChange(StreamFormat)
   case unknownError(String)
 }
 
 public struct StateUpdate: Sendable {
   public let state: ProcessingState
   public let stopReason: ProcessingStopReason
+  /// The format the engine is processing at (nil while inactive).
+  public let format: StreamFormat?
 
-  public init(state: ProcessingState, stopReason: ProcessingStopReason) {
+  public init(state: ProcessingState, stopReason: ProcessingStopReason, format: StreamFormat? = nil) {
     self.state = state
     self.stopReason = stopReason
+    self.format = format
   }
 }
 
@@ -40,8 +45,7 @@ public struct AudioDevice: Identifiable, Sendable, Equatable {
 
 public enum AudioBackendError: Error, LocalizedError, Sendable {
   case configParse(message: String)
-  case commandSend(message: String)
-  case invalidSamplerate(message: String)
+  case device(message: String)
   case spectrumCompute(message: String)
   case engineNotRunning
   case bufferEmpty
@@ -49,8 +53,7 @@ public enum AudioBackendError: Error, LocalizedError, Sendable {
   public var errorDescription: String? {
     switch self {
     case .configParse(let m): return "Config parse error: \(m)"
-    case .commandSend(let m): return "Command send error: \(m)"
-    case .invalidSamplerate(let m): return "Invalid samplerate: \(m)"
+    case .device(let m): return "Device error: \(m)"
     case .spectrumCompute(let m): return "Spectrum compute error: \(m)"
     case .engineNotRunning: return "Engine not running"
     case .bufferEmpty: return "Audio history buffer is empty"
@@ -147,93 +150,71 @@ public struct AudioDeviceDescriptor: Codable, Sendable, Equatable {
   }
 }
 
-// MARK: - Device Config Models
+// MARK: - Device settings
 
-/// Audio I/O backend.
-public enum AudioBackendType: String, Codable, Equatable, Sendable {
-  case coreAudio = "CoreAudio"
-  case pipeWire = "PipeWire"
-  case windowsAPO = "WindowsAPO"
-}
-
-public struct CaptureDeviceConfig: Codable, Equatable, Sendable {
-  public var type: AudioBackendType
+/// The sample rate and channel count audio runs at. It always comes from the
+/// device (or, for the Windows APO, from the audio engine); it is never part
+/// of the configuration.
+public struct StreamFormat: Codable, Hashable, Sendable, CustomStringConvertible {
+  public var sampleRate: Int
   public var channels: Int
-  public var device: String?
-  public var loopback: Bool { true }
+
+  public init(sampleRate: Int, channels: Int) {
+    self.sampleRate = sampleRate
+    self.channels = channels
+  }
+
+  /// Both values are positive. A device in the middle of reconfiguring can
+  /// briefly report zero for either.
+  public var isValid: Bool { sampleRate > 0 && channels > 0 }
+
+  public var description: String { "\(sampleRate) Hz, \(channels) ch" }
 
   enum CodingKeys: String, CodingKey {
-    case type, channels, device, loopback
-  }
-
-  public init(type: AudioBackendType, channels: Int, device: String? = nil) {
-    self.type = type
-    self.channels = channels
-    self.device = device
-  }
-
-  public init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    type = try container.decode(AudioBackendType.self, forKey: .type)
-    channels = try container.decode(Int.self, forKey: .channels)
-    device = try container.decodeIfPresent(String.self, forKey: .device)
-  }
-
-  public func encode(to encoder: Encoder) throws {
-    var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encode(type, forKey: .type)
-    try container.encode(channels, forKey: .channels)
-    try container.encodeIfPresent(device, forKey: .device)
-    try container.encode(true, forKey: .loopback)
+    case sampleRate = "samplerate"
+    case channels
   }
 }
 
-public struct PlaybackDeviceConfig: Codable, Equatable, Sendable {
-  public var type: AudioBackendType
-  public var channels: Int
-  public var device: String?
+/// Which device to process and how. Everything is optional: an empty
+/// section processes the system's default output device.
+///
+/// On macOS the device is tapped and processed in place; on Linux the
+/// engine inserts itself in front of it. The Windows APO is loaded by the
+/// audio engine for one endpoint and ignores `name`.
+public struct DeviceSettings: Codable, Equatable, Sendable {
+  public static let defaultChunkSize = 1024
 
-  enum CodingKeys: String, CodingKey {
-    case type, channels, device
-  }
-  public init(type: AudioBackendType, channels: Int, device: String? = nil) {
-    self.type = type
-    self.channels = channels
-    self.device = device
-  }
-}
-
-public struct DevicesConfig: Codable, Equatable, Sendable {
-  public var samplerate: Int
+  /// Output device name; `nil` for the system default.
+  public var name: String?
+  /// Frames per processing chunk.
   public var chunksize: Int
-  public var capture: CaptureDeviceConfig
-  public var playback: PlaybackDeviceConfig
-  /// Silence detection threshold (dB). 0 = disabled.
+  /// Silence detection threshold (dB). Used only with a timeout.
   public var silenceThreshold: Double?
-  /// Silence detection timeout (seconds). 0 = disabled.
+  /// Seconds below the threshold before output pauses. 0 or nil = never.
   public var silenceTimeout: Double?
 
   enum CodingKeys: String, CodingKey {
-    case samplerate, chunksize, capture, playback
+    case name, chunksize
     case silenceThreshold = "silence_threshold"
     case silenceTimeout = "silence_timeout"
   }
 
   public init(
-    samplerate: Int = 0, chunksize: Int, capture: CaptureDeviceConfig, playback: PlaybackDeviceConfig
+    name: String? = nil, chunksize: Int = DeviceSettings.defaultChunkSize,
+    silenceThreshold: Double? = nil, silenceTimeout: Double? = nil
   ) {
-    self.samplerate = samplerate
+    self.name = name
     self.chunksize = chunksize
-    self.capture = capture
-    self.playback = playback
+    self.silenceThreshold = silenceThreshold
+    self.silenceTimeout = silenceTimeout
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    samplerate = try container.decodeIfPresent(Int.self, forKey: .samplerate) ?? 0
-    chunksize = try container.decode(Int.self, forKey: .chunksize)
-    capture = try container.decode(CaptureDeviceConfig.self, forKey: .capture)
-    playback = try container.decode(PlaybackDeviceConfig.self, forKey: .playback)
+    let name = try container.decodeIfPresent(String.self, forKey: .name)
+    self.name = name?.isEmpty == true ? nil : name
+    chunksize = try container.decodeIfPresent(Int.self, forKey: .chunksize) ?? Self.defaultChunkSize
     silenceThreshold = try container.decodeIfPresent(Double.self, forKey: .silenceThreshold)
     silenceTimeout = try container.decodeIfPresent(Double.self, forKey: .silenceTimeout)
   }

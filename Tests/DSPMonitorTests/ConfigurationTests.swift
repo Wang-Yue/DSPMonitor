@@ -5,411 +5,205 @@ import Testing
 @testable import DSPConfig
 @testable import DSPPipeline
 
+private let stereo = StreamFormat(sampleRate: 48000, channels: 2)
+
+private func expectError(
+  _ body: () throws -> Void, sourceLocation: SourceLocation = #_sourceLocation,
+  _ check: (ConfigError) -> Bool
+) {
+  do {
+    try body()
+    Issue.record("Expected an error", sourceLocation: sourceLocation)
+  } catch let error as ConfigError {
+    #expect(check(error), "unexpected \(error)", sourceLocation: sourceLocation)
+  } catch {
+    Issue.record("Expected ConfigError, got \(error)", sourceLocation: sourceLocation)
+  }
+}
+
+private func pipelineError(_ text: String) -> (ConfigError) -> Bool {
+  { if case .invalidPipeline(let msg) = $0 { msg.contains(text) } else { false } }
+}
+
+private func validationError(_ text: String) -> (ConfigError) -> Bool {
+  { if case .validationError(let msg) = $0 { msg.contains(text) } else { false } }
+}
+
+private func config(
+  filters: [String: FilterConfig]? = nil, mixers: [String: MixerConfig]? = nil,
+  pipeline: [DSPConfig.PipelineStep]
+) -> DSPConfiguration {
+  DSPConfiguration(filters: filters, mixers: mixers, pipeline: pipeline)
+}
+
 @Suite struct ConfigurationTests {
 
-  @Test func ParseValidConfig() throws {
-    let json = """
-      {
-          "devices": {
-              "samplerate": 44100,
-              "chunksize": 1024,
-              "capture": {
-                  "type": "CoreAudio",
-                  "channels": 2
-              },
-              "playback": {
-                  "type": "CoreAudio",
-                  "channels": 2
-              }
+  // MARK: - Device section
+
+  @Test func parsesDeviceSection() throws {
+    let config = try ConfigLoader.parse(
+      json: #"""
+        {
+          "device": {
+            "name": "USB DAC", "chunksize": 512,
+            "silence_threshold": -70, "silence_timeout": 3
           }
-      }
-      """
-    let config = try ConfigLoader.parse(json: json)
-    #expect(config.devices.samplerate == 44100)
-    #expect(config.devices.chunksize == 1024)
-    #expect(config.devices.capture.channels == 2)
-    #expect(config.devices.playback.channels == 2)
+        }
+        """#)
+    #expect(config.device.name == "USB DAC")
+    #expect(config.device.chunksize == 512)
+    #expect(config.device.silenceThreshold == -70)
+    #expect(config.device.silenceTimeout == 3)
   }
 
-  @Test func ParsePipeWireAutoSamplerateConfig() throws {
-    let json = """
-      {
-          "devices": {
-              "chunksize": 1024,
-              "capture": {
-                  "type": "PipeWire",
-                  "channels": 2
-              },
-              "playback": {
-                  "type": "PipeWire",
-                  "channels": 2
-              }
-          }
-      }
-      """
-    let config = try ConfigLoader.parse(json: json)
-    #expect(config.devices.samplerate == 0)
-    #expect(config.devices.chunksize == 1024)
-    #expect(config.devices.capture.type == .pipeWire)
+  @Test func deviceSectionIsOptional() throws {
+    let config = try ConfigLoader.parse(json: "{}")
+    #expect(config.device == DeviceSettings())
+    #expect(config.device.name == nil)
+    #expect(config.device.chunksize == DeviceSettings.defaultChunkSize)
   }
 
-  @Test func coreAudioCaptureConfigAlwaysUsesLoopback() throws {
-    let capture = CaptureDeviceConfig(
-      type: .coreAudio, channels: 2, device: "Built-in Output")
-    let data = try JSONEncoder().encode(capture)
-    let decoded = try JSONDecoder().decode(CaptureDeviceConfig.self, from: data)
-    #expect(decoded.loopback)
-
-    let legacyData = Data(#"{"type":"CoreAudio","channels":2}"#.utf8)
-    let legacy = try JSONDecoder().decode(CaptureDeviceConfig.self, from: legacyData)
-    #expect(legacy.loopback)
-
-    let nonLoopbackData = Data(#"{"type":"CoreAudio","channels":2,"loopback":false}"#.utf8)
-    let nonLoopback = try JSONDecoder().decode(CaptureDeviceConfig.self, from: nonLoopbackData)
-    #expect(nonLoopback.loopback)
+  @Test func emptyDeviceNameMeansDefaultDevice() throws {
+    let config = try ConfigLoader.parse(json: #"{ "device": { "name": "" } }"#)
+    #expect(config.device.name == nil)
   }
 
-  @Test func playbackConfigIgnoresLegacyExclusiveSetting() throws {
-    let legacyData = Data(
-      #"{"type":"CoreAudio","channels":2,"device":"Built-in Output","exclusive":true}"#.utf8)
-    let playback = try JSONDecoder().decode(PlaybackDeviceConfig.self, from: legacyData)
-    let encoded = try JSONEncoder().encode(playback)
-    let json = String(decoding: encoded, as: UTF8.self)
-
-    #expect(playback.device == "Built-in Output")
-    #expect(!json.contains("exclusive"))
-  }
-
-  @Test func ParseInvalidJSON() {
-    let json = """
-      {
-          "devices": {
-              "samplerate": 44100,
-              "chunksize": 1024,
-              "capture": {
-                  "type": "CoreAudio",
-                  "channels": 2
-      """  // Missing closing braces
-    do {
-      _ = try ConfigLoader.parse(json: json)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      if case ConfigError.parseError = error {
-        // OK
-      } else {
-        Issue.record("Expected parseError, got \(error)")
-      }
-
+  @Test func legacyDevicesSectionIsRejected() {
+    expectError({
+      _ = try ConfigLoader.parse(
+        json: #"{ "devices": { "samplerate": 44100, "chunksize": 1024 } }"#)
+    }) {
+      if case .parseError(let msg) = $0 { msg.contains("device") } else { false }
     }
   }
 
-  @Test func ValidateSampleRate() {
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 0, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    do {
-      _ = try ConfigLoader.validate(config)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.validationError(let msg) = error else {
-        Issue.record("Expected validationError, got \(error)")
-        return
-      }
-      #expect(msg.contains("Sample rate must be positive"))
+  @Test func deviceSettingsRoundTrip() throws {
+    var original = DSPConfiguration(device: DeviceSettings(name: "DAC", chunksize: 256))
+    original.pipeline = []
+    let data = try JSONEncoder().encode(original)
+    let decoded = try JSONDecoder().decode(DSPConfiguration.self, from: data)
+    #expect(decoded.device == original.device)
+    #expect(!String(decoding: data, as: UTF8.self).contains("samplerate"))
+  }
 
+  @Test func ParseInvalidJSON() {
+    expectError({ _ = try ConfigLoader.parse(json: #"{ "device": { "chunksize": 1024 "#) }) {
+      if case .parseError = $0 { true } else { false }
     }
   }
 
   @Test func ValidateChunkSize() {
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 0,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    do {
-      _ = try ConfigLoader.validate(config)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.validationError(let msg) = error else {
-        Issue.record("Expected validationError, got \(error)")
-        return
-      }
-      #expect(msg.contains("Chunk size must be positive"))
-
-    }
+    expectError({
+      try ConfigLoader.validate(DSPConfiguration(device: DeviceSettings(chunksize: 0)))
+    }, validationError("Chunk size must be positive"))
   }
 
-  @Test func ValidateChannels() {
-    var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 0),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    do {
-      _ = try ConfigLoader.validate(config)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.validationError(let msg) = error else {
-        Issue.record("Expected validationError, got \(error)")
-        return
-      }
-      #expect(msg.contains("Capture channels must be positive"))
-
-    }
-
-    config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 0)))
-    do {
-      _ = try ConfigLoader.validate(config)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.validationError(let msg) = error else {
-        Issue.record("Expected validationError, got \(error)")
-        return
-      }
-      #expect(msg.contains("Playback channels must be positive"))
-
-    }
+  @Test func ValidateSilenceTimeout() {
+    expectError({
+      try ConfigLoader.validate(
+        DSPConfiguration(device: DeviceSettings(silenceThreshold: -60, silenceTimeout: -1)))
+    }, validationError("Silence timeout"))
   }
 
-  @Test func ValidateLoopbackDeviceMatchesPlayback() {
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(
-          type: .coreAudio, channels: 2, device: "Built-in Microphone"),
-        playback: PlaybackDeviceConfig(
-          type: .coreAudio, channels: 2, device: "Built-in Output")))
-    do {
-      try ConfigLoader.validate(config)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.validationError(let message) = error else {
-        Issue.record("Expected validationError, got \(error)")
-        return
-      }
-      #expect(message.contains("capture must use the playback device"))
-    }
+  @Test func ValidateDeviceFormat() {
+    expectError({
+      try ConfigLoader.validate(
+        DSPConfiguration(), for: StreamFormat(sampleRate: 0, channels: 2))
+    }, validationError("not usable"))
+    expectError({
+      try ConfigLoader.validate(
+        DSPConfiguration(), for: StreamFormat(sampleRate: 48000, channels: 0))
+    }, validationError("not usable"))
   }
 
-  @Test func ValidateLoopbackChannelsMatchPlayback() {
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 1, device: "Built-in Output"),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2, device: "Built-in Output")))
-    do {
-      try ConfigLoader.validate(config)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.validationError(let message) = error else {
-        Issue.record("Expected validationError, got \(error)")
-        return
-      }
-      #expect(message.contains("channel counts must match"))
-    }
-  }
+  // MARK: - Pipeline steps (format independent)
 
   @Test func ValidatePipelineFilterMissingNames() {
-    let step = PipelineStep(type: .filter, channel: 0)
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("must have 'names'"))
-
-    }
+    expectError({
+      try ConfigLoader.validate(config(pipeline: [PipelineStep(type: .filter, channel: 0)]))
+    }, pipelineError("must have 'names'"))
   }
 
-  @Test func ValidatePipelineFilterMissingChannels() {
-    let step = PipelineStep(type: .filter, names: ["myfilter"])
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("must have 'channel' or 'channels'"))
-
-    }
+  @Test func filterStepWithoutChannelsAppliesToAll() throws {
+    let c = config(
+      filters: ["g": .gain(GainParameters())],
+      pipeline: [PipelineStep(type: .filter, names: ["g"])])
+    try ConfigLoader.validate(c)
+    try ConfigLoader.validate(c, for: StreamFormat(sampleRate: 44100, channels: 6))
   }
 
   @Test func ValidatePipelineFilterUndefined() {
-    let step = PipelineStep(type: .filter, channel: 0, names: ["undefined_filter"])
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("referenced in pipeline but not defined"))
-
-    }
-  }
-
-  @Test func ValidatePipelineFilterChannelOutOfRange() {
-    let filter = FilterConfig.gain(GainParameters())
-    let step = PipelineStep(type: .filter, channel: 2, names: ["myfilter"])  // Only 2 channels (0, 1)
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.filters = ["myfilter": filter]
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("references channel 2 but pipeline only has 2"))
-
-    }
+    expectError({
+      try ConfigLoader.validate(
+        config(pipeline: [PipelineStep(type: .filter, channel: 0, names: ["undefined_filter"])]))
+    }, pipelineError("referenced in pipeline but not defined"))
   }
 
   @Test func ValidatePipelineMixerMissingName() {
-    let step = PipelineStep(type: .mixer)
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("must have 'name'"))
-
-    }
+    expectError({
+      try ConfigLoader.validate(config(pipeline: [PipelineStep(type: .mixer)]))
+    }, pipelineError("must have 'name'"))
   }
 
   @Test func ValidatePipelineMixerUndefined() {
-    let step = PipelineStep(type: .mixer, name: "undefined_mixer")
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("referenced in pipeline but not defined"))
+    expectError({
+      try ConfigLoader.validate(
+        config(pipeline: [PipelineStep(type: .mixer, name: "undefined_mixer")]))
+    }, pipelineError("referenced in pipeline but not defined"))
+  }
 
-    }
+  // MARK: - Channel walk (against the device format)
+
+  @Test func channelCountIsOnlyCheckedAgainstADevice() throws {
+    let c = config(
+      filters: ["g": .gain(GainParameters())],
+      pipeline: [PipelineStep(type: .filter, channel: 2, names: ["g"])])
+    try ConfigLoader.validate(c)
+    try ConfigLoader.validate(c, for: StreamFormat(sampleRate: 48000, channels: 4))
+    expectError({ try ConfigLoader.validate(c, for: stereo) },
+      pipelineError("references channel 2 but pipeline only has 2"))
   }
 
   @Test func ValidatePipelineMixerInputMismatch() {
-    let mixer = MixerConfig(channelsIn: 3, channelsOut: 2, mapping: [])  // Expects 3, but capture has 2
-    let step = PipelineStep(type: .mixer, name: "mymixer")
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.mixers = ["mymixer": mixer]
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("expects 3 input channel(s) but pipeline has 2"))
-
-    }
+    let c = config(
+      mixers: ["m": MixerConfig(channelsIn: 3, channelsOut: 2, mapping: [])],
+      pipeline: [PipelineStep(type: .mixer, name: "m")])
+    expectError({ try ConfigLoader.validate(c, for: stereo) },
+      pipelineError("expects 3 input channel(s) but pipeline has 2"))
   }
 
   @Test func ValidatePipelineOutputMismatch() {
-    let mixer = MixerConfig(channelsIn: 2, channelsOut: 3, mapping: [])  // Outputs 3
-    let step = PipelineStep(type: .mixer, name: "mymixer")
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))  // Playback expects 2
-    var fullConfig = config
-    fullConfig.mixers = ["mymixer": mixer]
-    fullConfig.pipeline = [step]
-    do {
-      _ = try ConfigLoader.validate(fullConfig)
-      Issue.record("Expected error to be thrown")
-    } catch {
-      guard case ConfigError.invalidPipeline(let msg) = error else {
-        Issue.record("Expected invalidPipeline, got \(error)")
-        return
-      }
-      #expect(msg.contains("outputs 3 channel(s) but playback device expects 2"))
+    let c = config(
+      mixers: ["m": MixerConfig(channelsIn: 2, channelsOut: 3, mapping: [])],
+      pipeline: [PipelineStep(type: .mixer, name: "m")])
+    expectError({ try ConfigLoader.validate(c, for: stereo) },
+      pipelineError("outputs 3 channel(s) but the device has 2"))
+  }
 
-    }
+  @Test func mixerRoundTripBackToDeviceChannels() throws {
+    let up = MixerConfig(
+      channelsIn: 2, channelsOut: 4,
+      mapping: (0..<4).map { MixerMapping(dest: $0, sources: [MixerSource(channel: $0 % 2)]) })
+    let down = MixerConfig(
+      channelsIn: 4, channelsOut: 2,
+      mapping: (0..<2).map { MixerMapping(dest: $0, sources: [MixerSource(channel: $0)]) })
+    let c = config(
+      filters: ["g": .gain(GainParameters())],
+      mixers: ["up": up, "down": down],
+      pipeline: [
+        PipelineStep(type: .mixer, name: "up"),
+        PipelineStep(type: .filter, channel: 3, names: ["g"]),
+        PipelineStep(type: .mixer, name: "down"),
+      ])
+    try ConfigLoader.validate(c, for: stereo)
   }
 
   @Test func ValidatePipelineBypassedStep() throws {
-    let filter = FilterConfig.gain(GainParameters())
-    let step = PipelineStep(type: .filter, channel: 2, names: ["myfilter"], bypassed: true)  // Channel 2 is out of range, but step is bypassed!
-    let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
-    var fullConfig = config
-    fullConfig.filters = ["myfilter": filter]
-    fullConfig.pipeline = [step]
-    // Should NOT throw because the step is bypassed!
-    try ConfigLoader.validate(fullConfig)
+    // Channel 2 is out of range, but the step is bypassed.
+    let c = config(
+      filters: ["g": .gain(GainParameters())],
+      pipeline: [PipelineStep(type: .filter, channel: 2, names: ["g"], bypassed: true)])
+    try ConfigLoader.validate(c, for: stereo)
   }
 
   @Test func ConfigErrorDescription() {
@@ -493,10 +287,7 @@ import Testing
     params.gain = 200.0  // Invalid (>150)
     let filter = FilterConfig.gain(params)
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     var fullConfig = config
     fullConfig.filters = ["mygain": filter]
     do {
@@ -516,10 +307,7 @@ import Testing
     let mapping = MixerMapping(dest: 5, sources: [])  // Invalid (dest >= channelsOut)
     let mixer = MixerConfig(channelsIn: 2, channelsOut: 2, mapping: [mapping])
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     var fullConfig = config
     fullConfig.mixers = ["mymixer": mixer]
     do {

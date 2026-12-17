@@ -1,12 +1,17 @@
 // Abstract audio backend interface.
 //
 // `DSPBackend` is platform-independent so `DSPEngine` can be built and
-// tested without linking Apple's `CoreAudio` or `AudioToolbox`. Concrete
-// backends (such as `DSPCoreAudio`) implement these protocols for a
-// specific OS audio API.
+// tested without linking any OS audio API. A backend processes one output
+// device: it delivers what is about to be played on it to the engine
+// (`onInput`) and plays what the engine queued (`PlaybackQueue`) in its
+// place, at the device's own format. How it gets there is the backend's
+// business: CoreAudio taps the device and plays to it from a second IOProc;
+// PipeWire runs a filter node in front of it, where input and output
+// arrive in the same graph cycle.
 
 import DSPAudio
 import DSPConfig
+import Synchronization
 
 /// Non-copyable, zero-allocation view of one capture IO cycle's input buffers.
 ///
@@ -50,39 +55,80 @@ public struct InputBuffers: ~Copyable {
   }
 }
 
-/// Shared state between the engine and the playback IO thread.
-public protocol AudioPlaybackState: AnyObject, Sendable {
+/// Processed audio waiting to be played, and the playback flags the
+/// engine shares with the device's IO thread.
+///
+/// The engine's render thread writes `ring`; the backend's output callback
+/// calls `beginCycle(frames:)` and, when it returns `true`, reads exactly
+/// `frames` frames of every channel and consumes them.
+public final class PlaybackQueue: Sendable {
+  public let ring: SampleRing
+  private let paused = Atomic<Bool>(false)
+  private let primed = Atomic<Bool>(false)
+  private let underruns = Atomic<Int>(0)
+
+  /// Room for 8 chunks: a full chunk can land while the device is still
+  /// playing the previous ones.
+  public init(channels: Int, chunkSize: Int) {
+    ring = SampleRing(channels: channels, minimumFrames: chunkSize * 8)
+  }
+
   /// While paused the device plays silence and queued audio is dropped.
-  var isPaused: Bool { get set }
+  public var isPaused: Bool {
+    get { paused.load(ordering: .relaxed) }
+    set { paused.store(newValue, ordering: .relaxed) }
+  }
 
   /// Underruns since the last call.
-  func takeUnderruns() -> Int
+  public func takeUnderruns() -> Int { underruns.exchange(0, ordering: .relaxed) }
+
+  /// IO thread: whether this cycle can be played from the ring. `false`
+  /// means play silence. Whole cycles only: a partial cycle would chop the
+  /// waveform. An empty ring before the first full cycle is the queue
+  /// filling up, not an underrun.
+  public func beginCycle(frames: Int) -> Bool {
+    if isPaused {
+      ring.drain()
+      return false
+    }
+    guard ring.availableToRead >= frames else {
+      if primed.load(ordering: .relaxed) { underruns.wrappingAdd(1, ordering: .relaxed) }
+      return false
+    }
+    primed.store(true, ordering: .relaxed)
+    return true
+  }
 }
 
-/// Watches a running audio device for sample-rate changes or disconnects.
-public protocol AudioDeviceWatcher: AnyObject {
-  /// New sample rate if the device switched away from its expected rate.
-  var rateChange: Double? { get }
+/// One output device opened for processing.
+///
+/// Created stopped. All members are called from the engine's actor; only
+/// the closures handed to `AudioBackend.openStream` run on IO threads.
+public protocol AudioStream: AnyObject {
+  /// The format the stream was opened at, or last moved to with `follow`.
+  var format: StreamFormat { get }
 
-  /// `false` once the device has been disconnected.
+  /// The device's current format, if it moved away from `format`. Polled
+  /// by the engine; `onEvent` asks for an early poll.
+  var formatChange: StreamFormat? { get }
+
+  /// `false` once the device is gone (unplugged, or the node removed).
   var isAlive: Bool { get }
+
+  func start() throws(BackendError)
+
+  /// Stop audio; no IO callback runs once this returns. Idempotent.
+  func stop()
+
+  /// Keep running at `newFormat` (from `formatChange`) without reopening
+  /// the device, if the backend can. The engine then feeds the stream a
+  /// pipeline built for the new rate. Returns `false` if the stream must be
+  /// reopened instead.
+  func follow(_ newFormat: StreamFormat) -> Bool
 }
 
-/// Captures audio from an output/loopback device and delivers each cycle's
-/// frames to an IO callback.
-public protocol AudioCaptureStream: AnyObject {
-  var watcher: any AudioDeviceWatcher { get }
-  func start() throws(BackendError)
-  func stop()
-}
-
-/// Plays processed audio from `ring` onto an output device.
-public protocol AudioPlaybackStream: AnyObject {
-  var watcher: any AudioDeviceWatcher { get }
-  var ring: SampleRing { get }
-  var playbackState: any AudioPlaybackState { get }
-  func start() throws(BackendError)
-  func stop()
+extension AudioStream {
+  public func follow(_ newFormat: StreamFormat) -> Bool { false }
 }
 
 /// Opaque handle for a system audio device list change subscription.
@@ -90,34 +136,46 @@ public protocol AudioDeviceListWatcher: AnyObject, Sendable {}
 
 /// Platform-specific audio I/O backend used by `SwiftDSPEngine`.
 public protocol AudioBackend: Sendable {
-  /// Identifier matched against configuration backend names (e.g. `"coreaudio"`).
+  /// Short identifier, for logs (e.g. `"coreaudio"`).
   var name: String { get }
 
-  /// Names of available output devices.
+  /// Names of the output devices that can be processed.
   func outputDeviceNames() -> [String]
 
-  /// Capabilities (channel count, supported sample rates) of `deviceName`.
-  func describeDevice(name: String, isCapture: Bool) -> AudioDeviceDescriptor?
+  /// Channel counts and sample rates `deviceName` supports.
+  func describeDevice(name: String) -> AudioDeviceDescriptor?
 
-  func makeCaptureStream(
+  /// The format `deviceName` (`nil` = default output) runs at now.
+  func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat
+
+  /// Ask the device to run at `sampleRate`. A running stream notices the
+  /// change like any other and the engine follows.
+  func setSampleRate(_ sampleRate: Int, deviceName: String?) throws(BackendError)
+
+  /// Open `deviceName` for processing at `format` (from `currentFormat`).
+  ///
+  /// - Parameters:
+  ///   - output: where the engine queues processed audio.
+  ///   - onEvent: called (on any thread) when the device format or
+  ///     liveness may have changed.
+  ///   - onInput: called on the IO thread with each cycle's input, before
+  ///     that cycle's output is taken from `output`.
+  func openStream(
     deviceName: String?,
-    channels: Int,
-    sampleRate: Int,
-    autoSampleRate: Bool,
+    format: StreamFormat,
     chunkSize: Int,
-    onDeviceEvent: (@Sendable () -> Void)?,
+    output: PlaybackQueue,
+    onEvent: @escaping @Sendable () -> Void,
     onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
-  ) throws(BackendError) -> any AudioCaptureStream
-
-  func makePlaybackStream(
-    deviceName: String?,
-    channels: Int,
-    sampleRate: Int,
-    chunkSize: Int,
-    onDeviceEvent: (@Sendable () -> Void)?
-  ) throws(BackendError) -> any AudioPlaybackStream
+  ) throws(BackendError) -> any AudioStream
 
   func makeDeviceListWatcher(
     _ handler: @escaping @Sendable () -> Void
   ) -> any AudioDeviceListWatcher
+}
+
+extension AudioBackend {
+  public func setSampleRate(_ sampleRate: Int, deviceName: String?) throws(BackendError) {
+    throw .unsupported("\(name) cannot change the device sample rate")
+  }
 }

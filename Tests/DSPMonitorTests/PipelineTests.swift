@@ -6,26 +6,22 @@ import Testing
 @testable import DSPFilters
 @testable import DSPPipeline
 
+private let stereo = StreamFormat(sampleRate: 44100, channels: 2)
+
 @Suite struct PipelineTests {
 
   @Test func PipelineInitEmpty() throws {
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     let params = ProcessingParameters()
-    _ = try Pipeline(config: config, processingParams: params)
+    _ = try Pipeline(config: config, format: stereo, processingParams: params)
   }
 
   @Test func PipelineProcessPassthrough() throws {
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     let params = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: params)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: params)
 
     var chunk = AudioChunk(frames: 1024, channels: 2)
     // Fill with sine wave
@@ -45,10 +41,7 @@ import Testing
 
   @Test func PipelineWithFilter() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
 
     // Create a gain filter (-6dB)
     var params = GainParameters()
@@ -62,7 +55,7 @@ import Testing
     config.pipeline = [step]
 
     let procParams = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: procParams)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: procParams)
 
     var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
@@ -82,10 +75,7 @@ import Testing
 
   @Test func PipelineWithMixer() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
 
     // Create a mixer that swaps channels 0 and 1
     let map0 = MixerMapping(dest: 0, sources: [MixerSource(channel: 1)])
@@ -97,7 +87,7 @@ import Testing
     config.pipeline = [step]
 
     let params = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: params)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: params)
 
     var chunk = AudioChunk(frames: 1024, channels: 2)
     // Fill channel 0 with 1.0, channel 1 with 2.0
@@ -116,10 +106,7 @@ import Testing
 
   @Test func PipelineBypassedFilter() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
 
     var params = GainParameters()
     params.gain = -6.0
@@ -132,7 +119,7 @@ import Testing
     config.pipeline = [step]
 
     let procParams = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: procParams)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: procParams)
 
     var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
@@ -150,10 +137,7 @@ import Testing
 
   @Test func PipelineFilterChannelOutOfBounds() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
 
     var params = GainParameters()
     params.gain = -6.0
@@ -168,7 +152,7 @@ import Testing
 
     let procParams = ProcessingParameters()
     // Pipeline init doesn't validate channel bounds against chunk at runtime, it trusts config.
-    var pipeline = try Pipeline(config: config, processingParams: procParams)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: procParams)
 
     var chunk = AudioChunk(frames: 1024, channels: 2)
     for ch in 0..<2 {
@@ -187,12 +171,9 @@ import Testing
 
   @Test func PipelineVolumeChange() throws {
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     let params = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: params)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: params)
 
     // Set target volume to -10dB
     params.targetVolume = -10.0
@@ -214,12 +195,9 @@ import Testing
 
   @Test func PipelineMute() throws {
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     let params = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: params)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: params)
 
     // Mute!
     params.isMuted = true
@@ -242,15 +220,12 @@ import Testing
   @Test func PipelineInitFilterMissingNames() {
     let step = PipelineStep(type: .filter, channel: 0)  // names is nil
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     var fullConfig = config
     fullConfig.pipeline = [step]
     let procParams = ProcessingParameters()
     do {
-      _ = try Pipeline(config: fullConfig, processingParams: procParams)
+      _ = try Pipeline(config: fullConfig, format: stereo, processingParams: procParams)
       Issue.record("Expected error to be thrown")
     } catch {
       guard case ConfigError.invalidPipeline(let msg) = error else {
@@ -268,14 +243,11 @@ import Testing
     let filter = FilterConfig.gain(params)
     let step = PipelineStep(type: .filter, channels: [0, 1], names: ["mygain"])
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     config.filters = ["mygain": filter]
     config.pipeline = [step]
     let procParams = ProcessingParameters()
-    _ = try Pipeline(config: config, processingParams: procParams)
+    _ = try Pipeline(config: config, format: stereo, processingParams: procParams)
   }
 
   @Test func PipelineInitFilterAllChannels() throws {
@@ -284,27 +256,21 @@ import Testing
     let filter = FilterConfig.gain(params)
     let step = PipelineStep(type: .filter, names: ["mygain"])  // No channel, no channels
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     config.filters = ["mygain": filter]
     config.pipeline = [step]
     let procParams = ProcessingParameters()
-    _ = try Pipeline(config: config, processingParams: procParams)
+    _ = try Pipeline(config: config, format: stereo, processingParams: procParams)
   }
 
   @Test func PipelineInitFilterUndefined() {
     let step = PipelineStep(type: .filter, channel: 0, names: ["undefined_filter"])
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     config.pipeline = [step]
     let procParams = ProcessingParameters()
     do {
-      _ = try Pipeline(config: config, processingParams: procParams)
+      _ = try Pipeline(config: config, format: stereo, processingParams: procParams)
       Issue.record("Expected error to be thrown")
     } catch {
       guard case ConfigError.invalidPipeline(let msg) = error else {
@@ -319,15 +285,12 @@ import Testing
   @Test func PipelineInitMixerMissingName() {
     let step = PipelineStep(type: .mixer)  // name is nil
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     var fullConfig = config
     fullConfig.pipeline = [step]
     let procParams = ProcessingParameters()
     do {
-      _ = try Pipeline(config: fullConfig, processingParams: procParams)
+      _ = try Pipeline(config: fullConfig, format: stereo, processingParams: procParams)
       Issue.record("Expected error to be thrown")
     } catch {
       guard case ConfigError.invalidPipeline(let msg) = error else {
@@ -341,10 +304,7 @@ import Testing
 
   @Test func PipelineWithLoudnessFilters() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     var loudParams = LoudnessParameters()
     loudParams.referenceLevel = -20.0
     let loudConfig = FilterConfig.loudness(loudParams)
@@ -358,7 +318,7 @@ import Testing
     func gainDb(atVolume volume: PrcFmt) throws -> PrcFmt {
       let procParams = ProcessingParameters()
       procParams.targetVolume = volume
-      var pipeline = try Pipeline(config: config, processingParams: procParams)
+      var pipeline = try Pipeline(config: config, format: stereo, processingParams: procParams)
       var output = AudioChunk(frames: 1024, channels: 2)
       var result: PrcFmt = 0
       for block in 0..<8 {
@@ -385,10 +345,7 @@ import Testing
 
   @Test func PipelineSequentialMixersZeroAllocationRecovery() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
 
     // 1. Create a 2to4 mixer
     let map2to4 = [
@@ -413,7 +370,7 @@ import Testing
     ]
 
     let procParams = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: procParams)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: procParams)
 
     // Run multiple audio blocks sequential to ensure self-healing and permutation restores perfect shape
     var chunk = AudioChunk(frames: 1024, channels: 2)
@@ -443,12 +400,9 @@ import Testing
 
   @Test func PipelineProcessValidationThrows() throws {
     let config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 44100, chunksize: 1024,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 1024))
     let procParams = ProcessingParameters()
-    var pipeline = try Pipeline(config: config, processingParams: procParams)
+    var pipeline = try Pipeline(config: config, format: stereo, processingParams: procParams)
 
     // 1. Test inputSizeMismatch
     let tooLargeInput = AudioChunk(frames: 2048, channels: 2)
@@ -520,10 +474,7 @@ import Testing
   // running every filter separately, in config order.
   @Test func FilterStepsMergeIntoCascades() throws {
     var config = DSPConfiguration(
-      devices: DevicesConfig(
-        samplerate: 48000, chunksize: 128,
-        capture: CaptureDeviceConfig(type: .coreAudio, channels: 2),
-        playback: PlaybackDeviceConfig(type: .coreAudio, channels: 2)))
+      device: DeviceSettings(chunksize: 128))
     let biquads: [String: BiquadParameters] = [
       "lp": BiquadParameters(type: .lowpass, freq: 9000, q: 0.7),
       "hp": BiquadParameters(type: .highpass, freq: 25, q: 0.6),
@@ -548,7 +499,9 @@ import Testing
       PipelineStep(type: .filter, channels: [0], names: ["pk2"]),
     ]
 
-    var pipeline = try Pipeline(config: config, processingParams: ProcessingParameters())
+    var pipeline = try Pipeline(
+      config: config, format: StreamFormat(sampleRate: 48000, channels: 2),
+      processingParams: ProcessingParameters())
 
     func shape(_ chain: [AnyFilter]) -> [Int] {
       chain.map { if case .biquads(let c) = $0 { c.count } else { 0 } }

@@ -43,7 +43,7 @@ struct ConvolutionOptions: View {
     }
   }
 
-  private var liveRate: Int { devices.playbackConfig.sampleRate }
+  private var liveRate: Int { devices.sampleRate }
 }
 
 struct ConvolutionSummaryCard: View {

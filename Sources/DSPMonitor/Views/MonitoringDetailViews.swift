@@ -111,7 +111,7 @@ struct SpectrumDetailView: View {
 
   var body: some View {
     @Bindable var spectrum = spectrum
-    let channelCount = devices.playbackConfig.channels
+    let channelCount = devices.channels
     VStack(spacing: 0) {
       ScrollView {
         SpectrumCard()
@@ -192,7 +192,7 @@ struct SpectroscopeDetailView: View {
 
   var body: some View {
     @Bindable var spectroscope = spectroscope
-    let channelCount = devices.playbackConfig.channels
+    let channelCount = devices.channels
     VStack(spacing: 0) {
       ScrollView {
         SpectrogramCard()

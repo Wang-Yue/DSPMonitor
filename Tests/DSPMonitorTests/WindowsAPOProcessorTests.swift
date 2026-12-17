@@ -1,3 +1,4 @@
+#if os(Windows)
 import DSPPipeline
 import Foundation
 import Testing
@@ -99,3 +100,4 @@ import Testing
     }
   }
 }
+#endif

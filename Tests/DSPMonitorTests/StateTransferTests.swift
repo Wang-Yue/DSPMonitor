@@ -11,13 +11,11 @@ import Testing
 
 private let rate = 44100
 private let frames = 512
+private let format = StreamFormat(sampleRate: rate, channels: 2)
 
 private func baseConfig(channels: Int = 2) -> DSPConfiguration {
   DSPConfiguration(
-    devices: DevicesConfig(
-      samplerate: rate, chunksize: frames,
-      capture: CaptureDeviceConfig(type: .coreAudio, channels: channels),
-      playback: PlaybackDeviceConfig(type: .coreAudio, channels: channels)))
+    device: DeviceSettings(chunksize: frames))
 }
 
 private func peaking(gain: Double, freq: Double = 1000) -> FilterConfig {
@@ -122,16 +120,16 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
 
   @Test func deviceChangeWins() {
     var new = config()
-    new.devices.samplerate = 48000
+    new.device.chunksize = 256
     new.pipeline = []
-    #expect(ConfigChange.between(config(), new) == .devices)
+    #expect(ConfigChange.between(config(), new) == .device)
   }
 
   @Test func ordering() {
     #expect(ConfigChange.none < .filterParameters)
     #expect(ConfigChange.filterParameters < .mixerParameters)
     #expect(ConfigChange.mixerParameters < .pipeline)
-    #expect(ConfigChange.pipeline < .devices)
+    #expect(ConfigChange.pipeline < .device)
   }
 }
 
@@ -205,7 +203,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
   private func rebuild(
     _ config: DSPConfiguration, from running: Pipeline, registry: inout FilterSlotRegistry
   ) throws -> Pipeline {
-    var next = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var next = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     next.adoptState(from: running)
     return next
   }
@@ -221,7 +220,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     ]
     config.pipeline = [PipelineStep(type: .filter, names: ["hp", "peq", "loud"])]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
     var next = try rebuild(config, from: running, registry: &registry)
@@ -239,12 +239,13 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     config.filters = ["peq": peaking(gain: 6)]
     config.pipeline = [PipelineStep(type: .filter, names: ["peq"])]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
     config.filters?["peq"] = peaking(gain: 7)
     var adopted = try rebuild(config, from: running, registry: &registry)
-    var fresh = try Pipeline(config: config, processingParams: params)
+    var fresh = try Pipeline(config: config, format: format, processingParams: params)
     let adoptedOut = try run(&adopted, chunk: 5)
     let freshOut = try run(&fresh, chunk: 5)
 
@@ -290,7 +291,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
       PipelineStep(type: .mixer, name: "m"),
     ]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
     let before = config
@@ -311,7 +313,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     ]
     config.pipeline = [PipelineStep(type: .filter, names: ["peq"])]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
     // A new stage in front: `peq` moves from section 0 to section 1 of
@@ -339,7 +342,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     ]
     config.pipeline = [PipelineStep(type: .filter, names: ["hp", "peq"])]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
     config.pipeline = [PipelineStep(type: .filter, names: ["peq"])]
@@ -356,7 +360,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     config.filters = ["peq": peaking(gain: 6)]
     config.pipeline = [PipelineStep(type: .filter, names: ["peq", "peq"])]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     #expect(running.slotCount == 4)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
@@ -375,7 +380,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     config.filters = ["peq": peaking(gain: 6)]
     config.pipeline = [PipelineStep(type: .filter, channel: 0, names: ["peq"])]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
     config.pipeline = [PipelineStep(type: .filter, channel: 1, names: ["peq"])]
@@ -389,7 +395,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     config.filters = ["x": peaking(gain: 6)]
     config.pipeline = [PipelineStep(type: .filter, names: ["x"])]
     var registry = FilterSlotRegistry()
-    var running = try Pipeline(config: config, processingParams: params, registry: &registry)
+    var running = try Pipeline(
+      config: config, format: format, processingParams: params, registry: &registry)
     for i in 0..<5 { _ = try run(&running, chunk: i) }
 
     var loudness = LoudnessParameters()

@@ -6,14 +6,54 @@
 import Foundation
 
 /// Top-level configuration consumed by the DSP engine.
+///
+/// The configuration never states a sample rate or channel count: those are
+/// the device's, and the engine validates the configuration against them
+/// when it opens the device (`ConfigLoader.validate(_:for:)`).
 public struct DSPConfiguration: Codable, Equatable, Sendable {
-
-  public var devices: DevicesConfig
+  public var device: DeviceSettings
   public var filters: [String: FilterConfig]?
   public var mixers: [String: MixerConfig]?
   public var pipeline: [PipelineStep]?
 
-  public init(devices: DevicesConfig) { self.devices = devices }
+  public init(
+    device: DeviceSettings = DeviceSettings(), filters: [String: FilterConfig]? = nil,
+    mixers: [String: MixerConfig]? = nil, pipeline: [PipelineStep]? = nil
+  ) {
+    self.device = device
+    self.filters = filters
+    self.mixers = mixers
+    self.pipeline = pipeline
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case device, filters, mixers, pipeline
+    /// The old capture/playback section, rejected with a pointer to `device`.
+    case devices
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    if container.contains(.devices) {
+      throw DecodingError.dataCorruptedError(
+        forKey: .devices, in: container,
+        debugDescription:
+          "'devices' is no longer supported: use a 'device' section with an optional 'name' and 'chunksize'. Sample rate and channel count come from the device."
+      )
+    }
+    device = try container.decodeIfPresent(DeviceSettings.self, forKey: .device) ?? DeviceSettings()
+    filters = try container.decodeIfPresent([String: FilterConfig].self, forKey: .filters)
+    mixers = try container.decodeIfPresent([String: MixerConfig].self, forKey: .mixers)
+    pipeline = try container.decodeIfPresent([PipelineStep].self, forKey: .pipeline)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(device, forKey: .device)
+    try container.encodeIfPresent(filters, forKey: .filters)
+    try container.encodeIfPresent(mixers, forKey: .mixers)
+    try container.encodeIfPresent(pipeline, forKey: .pipeline)
+  }
 }
 
 /// One step in the user-defined processing pipeline. Either a named

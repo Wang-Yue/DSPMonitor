@@ -88,43 +88,20 @@ final class DSPEngineController {
 
   // MARK: - Config Building
 
+  /// The config for the selected device at the format it runs at.
   func buildConfig() -> DSPConfiguration {
-    let captureConfig = CaptureDeviceConfig(
-      type: .coreAudio,
-      channels: devices.playbackConfig.channels,
-      device: devices.playbackConfig.deviceName
-    )
-
-    let playbackConfig = PlaybackDeviceConfig(
-      type: .coreAudio,
-      channels: devices.playbackConfig.channels,
-      device: devices.playbackConfig.deviceName
-    )
-
-    var devicesConfig = DevicesConfig(
-      samplerate: devices.playbackConfig.sampleRate,
-      chunksize: settings.chunkSize,
-      capture: captureConfig,
-      playback: playbackConfig
-    )
-
+    var device = DeviceSettings(name: devices.deviceName, chunksize: settings.chunkSize)
     if settings.silenceTimeout > 0 {
-      devicesConfig.silenceThreshold = Double(settings.silenceThreshold)
-      devicesConfig.silenceTimeout = Double(settings.silenceTimeout)
+      device.silenceThreshold = Double(settings.silenceThreshold)
+      device.silenceTimeout = Double(settings.silenceTimeout)
     }
 
-    let built = pipeline.build(
-      channels: devices.playbackConfig.channels, sampleRate: devices.playbackConfig.sampleRate)
-    let filters = built.filters
-    let mixers = built.mixers
-    let pipelineSteps = built.steps
-
-    var config = DSPConfiguration(devices: devicesConfig)
-    if !filters.isEmpty { config.filters = filters }
-    if !mixers.isEmpty { config.mixers = mixers }
-    if !pipelineSteps.isEmpty { config.pipeline = pipelineSteps }
-
-    return config
+    let built = pipeline.build(channels: devices.channels, sampleRate: devices.sampleRate)
+    return DSPConfiguration(
+      device: device,
+      filters: built.filters.isEmpty ? nil : built.filters,
+      mixers: built.mixers.isEmpty ? nil : built.mixers,
+      pipeline: built.steps.isEmpty ? nil : built.steps)
   }
 
   // MARK: - Private
@@ -159,7 +136,7 @@ final class DSPEngineController {
         await engine.setFaderVolume(fader, settings.volume(for: fader))
       }
 
-      if devices.playbackConfig.channels < 1 {
+      if devices.channels < 1 {
         throw AudioBackendError.configParse(
           message: "The selected CoreAudio output has no channels.")
       }

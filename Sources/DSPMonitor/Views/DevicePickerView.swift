@@ -18,44 +18,45 @@ struct DevicePickerView: View {
           icon: "hifispeaker.2.fill",
           iconColor: .green,
           devices: bindableDevices.playbackDevices,
-          selectedDevice: Binding(
-            get: { bindableDevices.playbackConfig.deviceName },
-            set: { bindableDevices.playbackConfig.deviceName = $0 }),
-          channels: $bindableDevices.playbackConfig.channels,
-          supportedChannels: bindableDevices.playbackConfig.supportedChannels
+          selectedDevice: $bindableDevices.deviceName
         ) {
           VStack(alignment: .leading, spacing: 8) {
             HStack {
-              Text("Sample Rate")
+              Text("Channels")
                 .frame(width: 100, alignment: .leading)
-              Picker("", selection: $bindableDevices.playbackConfig.sampleRate) {
-                ForEach(bindableDevices.playbackRateOptions, id: \.self) { rate in
-                  Text(formatRate(rate)).tag(rate)
-                }
-              }
-              .labelsHidden()
+              Text("\(devices.channels)")
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
             }
 
             HStack {
-              Text("Format")
+              Text("Sample Rate")
                 .frame(width: 100, alignment: .leading)
-              if bindableDevices.playbackConfig.supportedFormats.isEmpty {
-                Text(bindableDevices.playbackConfig.format)
-                  .font(.system(.body, design: .monospaced))
-                  .foregroundStyle(.secondary)
-              } else {
-                Picker("", selection: $bindableDevices.playbackConfig.format) {
-                  ForEach(bindableDevices.playbackConfig.supportedFormats, id: \.self) { fmt in
-                    Text(fmt).tag(fmt)
+              if devices.rateOptions.count > 1 {
+                Picker(
+                  "",
+                  selection: Binding(
+                    get: { devices.sampleRate },
+                    set: { devices.setSampleRate($0) })
+                ) {
+                  ForEach(devices.rateOptions, id: \.self) { rate in
+                    Text(formatRate(rate)).tag(rate)
                   }
                 }
                 .labelsHidden()
+              } else {
+                Text(formatRate(devices.sampleRate))
+                  .font(.system(.body, design: .monospaced))
+                  .foregroundStyle(.secondary)
               }
             }
 
-            Text("Input is captured from this output using CoreAudio Tap.")
-              .font(.caption)
-              .foregroundStyle(.secondary)
+            Text(
+              "Input is captured from this output using a CoreAudio tap. Processing follows the device's own sample rate and channel count; changing the rate here switches the device."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
           }
         }
 
@@ -108,14 +109,11 @@ struct DeviceSection<ExtraContent: View>: View {
   let iconColor: Color
   let devices: [AudioDevice]
   @Binding var selectedDevice: String?
-  @Binding var channels: Int
-  let supportedChannels: [Int]
   let extraContent: ExtraContent
 
   init(
     title: String, icon: String, iconColor: Color, devices: [AudioDevice],
-    selectedDevice: Binding<String?>, channels: Binding<Int>,
-    supportedChannels: [Int] = [],
+    selectedDevice: Binding<String?>,
     @ViewBuilder extraContent: () -> ExtraContent
   ) {
     self.title = title
@@ -123,8 +121,6 @@ struct DeviceSection<ExtraContent: View>: View {
     self.iconColor = iconColor
     self.devices = devices
     self._selectedDevice = selectedDevice
-    self._channels = channels
-    self.supportedChannels = supportedChannels
     self.extraContent = extraContent()
   }
 
@@ -159,22 +155,6 @@ struct DeviceSection<ExtraContent: View>: View {
                 onSelect: { selectedDevice = device.name }
               )
             }
-          }
-        }
-
-        HStack {
-          Text("Channels")
-            .frame(width: 100, alignment: .leading)
-          if supportedChannels.isEmpty {
-            Stepper("\(channels)", value: $channels, in: 1...32)
-              .frame(width: 120)
-          } else {
-            Picker("", selection: $channels) {
-              ForEach(supportedChannels, id: \.self) { ch in
-                Text("\(ch)").tag(ch)
-              }
-            }
-            .labelsHidden()
           }
         }
 

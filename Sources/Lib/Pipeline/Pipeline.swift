@@ -103,31 +103,33 @@ public struct Pipeline: Sendable {
 
   public init(
     config: DSPConfiguration,
-    processingParams: ProcessingParameters,
-    explicitChunkSize: Int? = nil
+    format: StreamFormat,
+    processingParams: ProcessingParameters
   ) throws {
     var registry = FilterSlotRegistry()
     try self.init(
-      config: config, processingParams: processingParams,
-      explicitChunkSize: explicitChunkSize, registry: &registry)
+      config: config, format: format, processingParams: processingParams, registry: &registry)
   }
 
   /// Build a pipeline whose filter instances are identified through
   /// `registry`. Pipelines built from one registry can hand filter state to
   /// each other with `adoptState(from:)`.
+  ///
+  /// `format` is the device's: the pipeline takes and produces
+  /// `format.channels` channels at `format.sampleRate`.
   public init(
     config: DSPConfiguration,
+    format: StreamFormat,
     processingParams: ProcessingParameters,
-    explicitChunkSize: Int? = nil,
     registry: inout FilterSlotRegistry
   ) throws {
-    let frames = explicitChunkSize ?? config.devices.chunksize
-    let rate = config.devices.samplerate
+    let frames = config.device.chunksize
+    let rate = format.sampleRate
     framesPerChunk = frames
     masterVolume = VolumeFilter(
       processingParameters: processingParams, rampTime: VolumeFilter.defaultRampTime,
       sampleRate: rate)
-    inputChannels = config.devices.capture.channels
+    inputChannels = format.channels
 
     var steps: [PipelineStep] = []
     var chains: [[AnyFilter]] = []

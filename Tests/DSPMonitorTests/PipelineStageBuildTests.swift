@@ -12,17 +12,10 @@ import DSPFilters
 private let rate = 48000
 private let frames = 1024
 
-private func deviceConfig(_ channels: Int) -> DevicesConfig {
-  DevicesConfig(
-    samplerate: rate, chunksize: frames,
-    capture: CaptureDeviceConfig(type: .coreAudio, channels: channels),
-    playback: PlaybackDeviceConfig(type: .coreAudio, channels: channels))
-}
-
 @MainActor
 private func config(_ store: PipelineStore, channels: Int) -> DSPConfiguration {
   let built = store.build(channels: channels)
-  var config = DSPConfiguration(devices: deviceConfig(channels))
+  var config = DSPConfiguration(device: DeviceSettings(chunksize: frames))
   if !built.filters.isEmpty { config.filters = built.filters }
   if !built.mixers.isEmpty { config.mixers = built.mixers }
   if !built.steps.isEmpty { config.pipeline = built.steps }
@@ -80,8 +73,10 @@ private func sineChunk(_ index: Int, freqs: [Double]) -> AudioChunk {
 private func run(_ config: DSPConfiguration, freqs: [Double], chunks: Int = 8) throws
   -> (input: AudioChunk, output: AudioChunk)
 {
-  try ConfigLoader.validate(config)
-  var pipeline = try Pipeline(config: config, processingParams: ProcessingParameters())
+  let format = StreamFormat(sampleRate: rate, channels: freqs.count)
+  try ConfigLoader.validate(config, for: format)
+  var pipeline = try Pipeline(
+    config: config, format: format, processingParams: ProcessingParameters())
   var input = sineChunk(0, freqs: freqs)
   var output = AudioChunk(frames: frames, channels: pipeline.outputChannels)
   for i in 0..<chunks {
@@ -450,7 +445,8 @@ private func everyStage(
     let params = ProcessingParameters()
     params.fader(.aux3).targetVolume = -12
     params.fader(.aux1).targetVolume = -40
-    var pipeline = try Pipeline(config: config, processingParams: params)
+    var pipeline = try Pipeline(
+      config: config, format: StreamFormat(sampleRate: rate, channels: 2), processingParams: params)
     var input = AudioChunk(frames: frames, channels: 2)
     for ch in 0..<2 { for t in 0..<frames { input[ch, t] = 1 } }
     var output = AudioChunk(frames: frames, channels: 2)

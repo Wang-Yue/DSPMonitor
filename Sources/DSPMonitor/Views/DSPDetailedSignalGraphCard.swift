@@ -12,8 +12,8 @@ struct DSPDetailedSignalGraphCard: View {
 
   // The tap captures what the output device plays, so both ends of the
   // chain have the playback device's channel count.
-  private var captureChannels: Int { max(1, devices.playbackConfig.channels) }
-  private var playbackChannels: Int { max(1, devices.playbackConfig.channels) }
+  private var captureChannels: Int { max(1, devices.channels) }
+  private var playbackChannels: Int { max(1, devices.channels) }
 
   // MARK: - Interactive Drag & Custom Positions State
 
@@ -174,7 +174,7 @@ struct DSPDetailedSignalGraphCard: View {
       captureStageChannels.append([b])
     }
 
-    let captureName = "Tap: " + (devices.playbackConfig.deviceName ?? "Output")
+    let captureName = "Tap: " + (devices.deviceName ?? "Output")
     boxes.append(
       makeContainerBox(
         id: "box_input",
@@ -190,7 +190,7 @@ struct DSPDetailedSignalGraphCard: View {
     // that fits the chain to the device when the channel counts differ.
     var parts: [(stage: PipelineStage?, build: StageBuild)] = []
     var running = captureChannels
-    let rate = devices.playbackConfig.sampleRate
+    let rate = devices.sampleRate
     for stage in pipeline.stages {
       let part = stage.build(
         channels: running, eqPresets: pipeline.eqPresets, convPresets: pipeline.convPresets,
@@ -416,7 +416,7 @@ struct DSPDetailedSignalGraphCard: View {
       }
     }
 
-    let playName = devices.playbackConfig.deviceName ?? "Playback Output"
+    let playName = devices.deviceName ?? "Playback Output"
     boxes.append(
       makeContainerBox(
         id: "box_output",

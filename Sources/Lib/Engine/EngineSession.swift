@@ -1,5 +1,5 @@
-// One run of the engine: the devices, opened for a given configuration,
-// and the render core between them.
+// One run of the engine: the device, opened at its current format for a
+// given configuration, and the render core in front of it.
 
 import DSPAudio
 import DSPBackend
@@ -7,63 +7,80 @@ import DSPConfig
 import DSPPipeline
 
 /// Owned by the `SwiftDSPEngine` actor; never shared across threads (the IO
-/// threads only see the `Sendable` render core and playback state).
+/// threads only see the `Sendable` render core and output queue).
 final class EngineSession {
   private(set) var config: DSPConfiguration
+  /// The format the pipeline is built for: the device's.
+  private(set) var format: StreamFormat
   let render: RenderEngine
-  let capture: any AudioCaptureStream
-  let playback: any AudioPlaybackStream
+  let output: PlaybackQueue
+  let stream: any AudioStream
   private let processingParams: ProcessingParameters
   /// Filter identities for every pipeline built in this session, so a
   /// rebuilt pipeline can take over the running one's filter state.
   private var registry = FilterSlotRegistry()
 
-  /// Open both devices and start audio. Playback starts first so the
-  /// capture side never feeds a stopped consumer.
+  /// Why opening a session failed: the configuration cannot run at the
+  /// device's format, or the device itself failed.
+  enum OpenError: Error, CustomStringConvertible {
+    case configuration(any Error)
+    case device(BackendError)
+
+    var description: String {
+      switch self {
+      case .configuration(let error): "\(error)"
+      case .device(let error): error.description
+      }
+    }
+  }
+
+  /// Build the pipeline for `format` and start audio on the device.
+  /// `config` must already be validated for `format`.
   init(
     backend: any AudioBackend,
     config: DSPConfiguration,
+    format: StreamFormat,
     processingParams: ProcessingParameters,
-    autoSampleRate: Bool = false,
-    onDeviceEvent: (@Sendable () -> Void)? = nil
-  ) throws {
-    let devices = config.devices
+    onEvent: @escaping @Sendable () -> Void
+  ) throws(OpenError) {
+    let device = config.device
     var registry = FilterSlotRegistry()
-    let pipeline = try Pipeline(
-      config: config, processingParams: processingParams,
-      explicitChunkSize: devices.chunksize, registry: &registry)
+    let pipeline: Pipeline
+    do {
+      pipeline = try Pipeline(
+        config: config, format: format, processingParams: processingParams, registry: &registry)
+    } catch {
+      throw .configuration(error)
+    }
 
-    let playback = try backend.makePlaybackStream(
-      deviceName: devices.playback.device, channels: devices.playback.channels,
-      sampleRate: devices.samplerate, chunkSize: devices.chunksize,
-      onDeviceEvent: onDeviceEvent)
+    let output = PlaybackQueue(channels: format.channels, chunkSize: device.chunksize)
     let render = RenderEngine(
-      pipeline: pipeline, ring: playback.ring, playback: playback.playbackState,
-      silence: SilenceDetector(
-        thresholdDb: devices.silenceThreshold ?? 0,
-        timeoutSeconds: devices.silenceTimeout ?? 0,
-        samplerate: devices.samplerate, chunksize: devices.chunksize))
-    let capture = try backend.makeCaptureStream(
-      deviceName: devices.capture.device, channels: devices.capture.channels,
-      sampleRate: devices.samplerate, autoSampleRate: autoSampleRate, chunkSize: devices.chunksize,
-      onDeviceEvent: onDeviceEvent,
-      onInput: { input in render.render(input) })
+      pipeline: pipeline, output: output,
+      silence: Self.silenceDetector(device, sampleRate: format.sampleRate))
+    let stream: any AudioStream
+    do throws(BackendError) {
+      stream = try backend.openStream(
+        deviceName: device.name, format: format, chunkSize: device.chunksize, output: output,
+        onEvent: onEvent, onInput: { input in render.render(input) })
+      try stream.start()
+    } catch {
+      throw .device(error)
+    }
 
     self.config = config
+    self.format = format
     self.processingParams = processingParams
     self.registry = registry
     self.render = render
-    self.capture = capture
-    self.playback = playback
-
-    try playback.start()
-    try capture.start()
+    self.output = output
+    self.stream = stream
   }
 
   deinit { stop() }
 
-  /// Rebuild the pipeline for `newConfig` without touching the audio
-  /// devices. `change` must be below `.devices` (see `ConfigChange`).
+  /// Rebuild the pipeline for `newConfig` without touching the device.
+  /// `change` must be below `.device` (see `ConfigChange`), and `newConfig`
+  /// already validated for `format`.
   ///
   /// The new pipeline continues from the running one's filter state for
   /// every kind of change, not only `.filterParameters`. Filters are
@@ -74,20 +91,41 @@ final class EngineSession {
   /// balance slider is a mixer change; adding a stage is a pipeline
   /// change).
   func reload(_ newConfig: DSPConfiguration, change: ConfigChange) throws {
-    precondition(change < .devices, "a device change needs a new session")
+    precondition(change < .device, "a device change needs a new session")
     var pipeline = try Pipeline(
-      config: newConfig, processingParams: processingParams,
-      explicitChunkSize: config.devices.chunksize, registry: &registry)
+      config: newConfig, format: format, processingParams: processingParams, registry: &registry)
     pipeline.inheritsState = true
     render.collectRetired()
     render.install(pipeline)
     config = newConfig
   }
 
-  /// Stop both devices (capture first, so nothing feeds a stopped
-  /// playback). Idempotent.
+  /// Move to `newFormat` without reopening the device, if only the rate
+  /// changed and the stream can follow (see `AudioStream.follow`). The
+  /// filters restart from silence: their state belongs to the old rate.
+  /// `config` must already be validated for `newFormat`.
+  func follow(_ newFormat: StreamFormat) throws -> Bool {
+    guard newFormat.channels == format.channels else { return false }
+    let pipeline = try Pipeline(
+      config: config, format: newFormat, processingParams: processingParams, registry: &registry)
+    guard stream.follow(newFormat) else { return false }
+    render.collectRetired()
+    render.install(
+      pipeline, silence: Self.silenceDetector(config.device, sampleRate: newFormat.sampleRate))
+    format = newFormat
+    return true
+  }
+
+  /// Stop audio. Idempotent.
   func stop() {
-    capture.stop()
-    playback.stop()
+    stream.stop()
+  }
+
+  private static func silenceDetector(_ device: DeviceSettings, sampleRate: Int)
+    -> SilenceDetector
+  {
+    SilenceDetector(
+      thresholdDb: device.silenceThreshold ?? 0, timeoutSeconds: device.silenceTimeout ?? 0,
+      samplerate: sampleRate, chunksize: device.chunksize)
   }
 }

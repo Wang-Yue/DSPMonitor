@@ -105,7 +105,7 @@ struct ToolbarView: ToolbarContent {
         }
       }
 
-      Text("\(devices.playbackConfig.sampleRate) Hz")
+      Text("\(devices.sampleRate) Hz")
         .font(.system(.body, design: .monospaced))
         .foregroundStyle(.secondary)
         .padding(.trailing, 8)
