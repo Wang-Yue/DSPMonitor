@@ -34,10 +34,12 @@ From a PowerShell terminal in the repository:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1        # add -Test to run the tests too
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Arch x64   # or -Arch arm64: cross-compile
 ```
 
 This builds one self-contained `DSPMonitorAPO.dll` (static Swift runtime and
-FFTW) and stages a package in `dist\DSPMonitor-windows-<arch>` plus a zip of it.
+FFTW) for this PC's architecture, or the one `-Arch` names, and stages a
+package in `dist\DSPMonitor-windows-<arch>` plus a zip of it.
 Copy the package to the target machine and double-click `Install.cmd`. It asks
 for administrator rights, lists your playback devices and installs DSPMonitor
 on the one you pick (`Install.cmd -Device Speakers` skips the question,

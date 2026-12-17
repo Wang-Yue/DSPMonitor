@@ -11,14 +11,24 @@ Copy the folder or zip to any PC and run Install.cmd there.
 vcpkg is looked for in VCPKG_ROOT, on PATH, and in %USERPROFILE%\vcpkg;
 without one, a private copy is set up in .build\vcpkg (needs git).
 
+.PARAMETER Arch
+The Windows to build for: arm64 or x64. Defaults to this PC's Swift
+target; the other one is cross-compiled (the toolchain ships both SDKs).
+
 .PARAMETER Test
-Also run the Swift test suite.
+Also run the Swift test suite (only for this PC's own architecture).
 
 .EXAMPLE
 .\packaging\windows\build.ps1
+
+.EXAMPLE
+.\packaging\windows\build.ps1 -Arch x64
 #>
 [CmdletBinding()]
-param([switch]$Test)
+param(
+  [ValidateSet('arm64', 'x64')][string]$Arch,
+  [switch]$Test
+)
 
 Set-StrictMode -Version 3
 $ErrorActionPreference = 'Stop'
@@ -55,11 +65,20 @@ if (-not (Get-Command swift.exe -ErrorAction SilentlyContinue)) {
   throw 'Swift was not found. Install it from https://www.swift.org/install/windows/ and open a new terminal.'
 }
 
-$triple = (& swift.exe -print-target-info | ConvertFrom-Json).target.triple
-$arch = switch -Wildcard ($triple) {
+$hostTriple = (& swift.exe -print-target-info | ConvertFrom-Json).target.triple
+$hostArch = switch -Wildcard ($hostTriple) {
   'aarch64-*' { 'arm64' }
   'x86_64-*' { 'x64' }
-  default { throw "Unsupported Swift target $triple." }
+  default { throw "Unsupported Swift target $hostTriple." }
+}
+$arch = if ($Arch) { $Arch } else { $hostArch }
+if ($Test -and $arch -ne $hostArch) {
+  throw "Tests run only for this PC's architecture ($hostArch), not $arch."
+}
+$targetFlags = @()
+if ($arch -ne $hostArch) {
+  $cpu = if ($arch -eq 'arm64') { 'aarch64' } else { 'x86_64' }
+  $targetFlags = @('--arch', $cpu)
 }
 
 # Static FFTW against the shared C runtime, as Swift links: the APO must be
@@ -72,12 +91,12 @@ if (-not (Test-Path -LiteralPath (Join-Path $fftw 'lib\fftw3f.lib'))) {
   Invoke-Checked 'Installing FFTW' { & (Join-Path $vcpkg 'vcpkg.exe') install "fftw3:$triplet" }
 }
 
-$swiftFlags = @('-c', 'release', '--static-swift-stdlib',
+$swiftFlags = @('-c', 'release', '--static-swift-stdlib') + $targetFlags + @(
   '-Xcc', "-I$fftw\include", '-Xlinker', "/LIBPATH:$fftw\lib")
 
 Push-Location $repository
 try {
-  Write-Host 'Building DSPMonitorAPO.dll...'
+  Write-Host "Building DSPMonitorAPO.dll for $arch..."
   Invoke-Checked 'swift build' { swift build @swiftFlags --product DSPMonitorAPO }
   if ($Test) {
     Write-Host 'Running tests...'
