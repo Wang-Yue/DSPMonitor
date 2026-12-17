@@ -1,13 +1,15 @@
 // Linux PipeWire DSP daemon for DSPMonitor.
 //
-// Reads a JSON pipeline configuration (default: ~/.config/dspmonitor/config.json),
-// creates a PipeWire virtual sink ("DSPMonitor") that processes application audio
-// and sends it to the configured (or default) hardware output device, and
-// hot-reloads the pipeline whenever the config file is modified.
+// Reads a JSON pipeline configuration (default: ~/.config/dspmonitor/config.json)
+// and runs it as a filter in front of the configured PipeWire sink (or the
+// default sink): WirePlumber routes everything played to that sink through
+// DSPMonitor. Reloads the configuration whenever the file changes, and
+// follows the sink's rate and channel count on its own.
 
 import DSPConfig
 import DSPLib
 import DSPLogging
+import DSPPipeWire
 import Foundation
 import Glibc
 import Synchronization
@@ -33,18 +35,11 @@ private func defaultConfigURL() -> URL {
     .appendingPathComponent("config.json", isDirectory: false)
 }
 
+/// Filters the default sink and does nothing to the signal yet.
 private let starterConfigJSON = """
   {
-    "devices": {
-      "chunksize": 1024,
-      "capture": {
-        "type": "PipeWire",
-        "channels": 2
-      },
-      "playback": {
-        "type": "PipeWire",
-        "channels": 2
-      }
+    "device": {
+      "chunksize": 1024
     },
     "filters": {},
     "pipeline": []
@@ -88,7 +83,7 @@ private func parseArgs() -> (configURL: URL, listDevices: Bool) {
 
         Options:
           -c, --config <path>   Path to JSON config (default: ~/.config/dspmonitor/config.json)
-              --list-devices    List available PipeWire output sinks and exit
+              --list-devices    List the PipeWire sinks that can be filtered and exit
           -h, --help            Show this help message
         """)
       exit(0)
@@ -103,23 +98,29 @@ private func parseArgs() -> (configURL: URL, listDevices: Bool) {
 @main
 struct DSPMonitorDaemon {
   static func main() async {
+    // One unbuffered write per line: under systemd stdout is a pipe, which
+    // `print` would block-buffer.
+    Logger.setHandler { record in
+      FileHandle.standardOutput.write(Data((record.formatted + "\n").utf8))
+    }
     signal(SIGINT, handleSignal)
     signal(SIGTERM, handleSignal)
 
     let (configURL, listDevices) = parseArgs()
-    let engine = DSPEngine()
 
     if listDevices {
-      let devices = await engine.getAvailableDevices(backend: "pipewire", input: false)
-      if devices.isEmpty {
-        print("No PipeWire output sinks found (is PipeWire running?).")
-      } else {
-        for dev in devices {
-          print(dev.name)
-        }
+      do {
+        let sinks = try PipeWireBackend.sinks()
+        if sinks.isEmpty { print("No PipeWire sinks found.") }
+        for sink in sinks { print("\(sink.description)\n    device.name: \(sink.name)") }
+      } catch {
+        print("Cannot list PipeWire sinks: \(error)")
+        exit(1)
       }
       return
     }
+
+    let engine = DSPEngine()
 
     do {
       try ensureConfigExists(at: configURL)

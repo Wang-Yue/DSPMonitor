@@ -104,7 +104,7 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
     ),
     .executableTarget(
       name: "DSPMonitorDaemon",
-      dependencies: ["DSPLib", "DSPConfig", "DSPLogging"],
+      dependencies: ["DSPLib", "DSPConfig", "DSPLogging", "DSPPipeWire"],
       path: "Sources/DSPMonitorDaemon",
       swiftSettings: libSettings
     ),

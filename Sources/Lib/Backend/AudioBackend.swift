@@ -115,6 +115,10 @@ public protocol AudioStream: AnyObject {
   /// `false` once the device is gone (unplugged, or the node removed).
   var isAlive: Bool { get }
 
+  /// `true` while no IO cycles are expected (e.g. the device is suspended
+  /// because nothing plays), so their absence is not a stall.
+  var isIdle: Bool { get }
+
   func start() throws(BackendError)
 
   /// Stop audio; no IO callback runs once this returns. Idempotent.
@@ -128,6 +132,8 @@ public protocol AudioStream: AnyObject {
 }
 
 extension AudioStream {
+  public var isIdle: Bool { false }
+
   public func follow(_ newFormat: StreamFormat) -> Bool { false }
 }
 

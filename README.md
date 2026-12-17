@@ -1,6 +1,6 @@
 # DSPMonitor
 
-DSPMonitor is a digital signal processing engine for macOS (CoreAudio), Linux (PipeWire), and Windows (Audio Processing Object). On macOS, it provides a native SwiftUI app that captures a CoreAudio output device with a Process Tap, runs the audio through the DSP pipeline, and sends the processed audio to the output. On Linux, it runs as a headless PipeWire virtual sink daemon (`dspmonitor`) that automatically processes application audio and forwards it to your hardware output device. On Windows, an endpoint effects APO processes shared-mode playback on a selected render endpoint.
+DSPMonitor is a digital signal processing engine for macOS (CoreAudio), Linux (PipeWire), and Windows (Audio Processing Object). On macOS, it provides a native SwiftUI app that captures a CoreAudio output device with a Process Tap, runs the audio through the DSP pipeline, and sends the processed audio to the output. On Linux, it runs as a headless daemon (`dspmonitor`) that WirePlumber inserts as a filter in front of your output device, so everything played on that device is processed. On Windows, an endpoint effects APO processes shared-mode playback on a selected render endpoint.
 
 
 ## Requirements
@@ -96,28 +96,51 @@ make clean                    # Removes all build artifacts
 
 ## Linux PipeWire Backend
 
-On Linux, `DSPPipeWire` replaces the macOS CoreAudio tap with a PipeWire virtual sink:
+On Linux, `dspmonitor` runs as a WirePlumber *smart filter* on one output
+device (a USB DAC, say). There is no extra device to pick: you choose the DAC
+in your desktop's Sound Settings as usual, and WirePlumber routes everything
+sent to it through DSPMonitor first. The DAC keeps its own volume control, and
+`wpctl status` lists DSPMonitor under *Filters*.
 
 ```
- apps ──▶ PipeWire virtual sink ("DSPMonitor")
-                 │
-                 ▼  capture pw_stream (Audio/Sink)
-          RenderEngine.render ──▶ Pipeline.process ──▶ SampleRing
-                                                            │
-                                                            ▼  playback pw_stream
-                                                  hardware output sink
+ apps ──▶ USB DAC (as chosen in Sound Settings)
+             │  WirePlumber inserts the filter in front of the DAC
+             ▼
+   capture pw_stream (Audio/Sink, filter.smart)
+             │  RenderEngine.render ──▶ Pipeline.process ──▶ SampleRing
+             ▼
+   playback pw_stream (passive, triggered by the capture side)
+             │
+             ▼
+          USB DAC
 ```
 
-- **Transparent sample rate**: By default (`"samplerate"` omitted or `0`), `DSPPipeWire` advertises any sample rate and automatically switches the DSP pipeline and playback stream to match whatever rate the active application prefers (e.g. 44.1 kHz for one app, then 48 kHz when another opens). You can still set `"samplerate"` explicitly if you want to lock it.
-- **No feedback loops**: When `playback.device` is omitted (or `"default"`), `DSPPipeWire` automatically targets the first non-`dspmonitor` hardware `Audio/Sink`, so `DSPMonitor` can safely be set as your system's default output device.
+- **Which device**: `device.name` is matched against a sink's description (as
+  shown in Sound Settings) or its `node.name`; `dspmonitor --list-devices`
+  prints both. Without a name, the filter follows the default sink and moves
+  when the default changes.
+- **Format follows the graph**: the filter has the DAC's channel count and
+  channel positions, and runs at whatever rate the PipeWire graph runs at.
+  When the rate changes (for example, PipeWire switches to 44.1 kHz for a
+  44.1 kHz stream, or `clock.force-rate` is set), the pipeline is rebuilt for
+  the new rate while the streams keep running. When the channel count changes
+  (a new card profile, say), the streams are reopened.
+- **Hot-plug**: if the DAC goes away, the engine retries about once a second
+  and starts again when the DAC comes back.
 - **Automatic startup**: `make install` installs:
   - `~/.local/bin/dspmonitor`
   - `~/.config/systemd/user/dspmonitor.service`
   - `~/.config/dspmonitor/config.json` (if not already present)
   and enables/starts `dspmonitor.service` via `systemctl --user`.
-- **GUI routing**: Open your desktop **Sound Settings** (GNOME, KDE Plasma, or `pavucontrol`) and select **DSPMonitor** as your output device. PipeWire/WirePlumber remembers this selection across reboots.
-- **Live config hot-reload**: Edit `~/.config/dspmonitor/config.json` in any text editor and save. `dspmonitor` watches the file and hot-reloads filter and pipeline changes without restarting the audio streams or dropping audio (invalid/half-edited JSON is ignored until valid).
-- **Listing hardware sinks**: Run `dspmonitor --list-devices` to see available PipeWire `Audio/Sink` names if you want to pin `playback.device` to a specific DAC.
+- **Live config hot-reload**: Edit `~/.config/dspmonitor/config.json` and save.
+  `dspmonitor` watches the file and hot-reloads filter and pipeline changes
+  without restarting the audio streams (invalid or half-edited JSON is ignored
+  until it is valid).
+
+To record what actually reaches the DAC, link a recorder to the DAC's monitor
+ports by hand (for example with `pw-link`). A monitor capture that is left to
+WirePlumber is redirected to the filter's own monitor, which carries the
+unprocessed signal.
 
 ### Minimal Linux Config (`~/.config/dspmonitor/config.json`)
 
@@ -280,8 +303,10 @@ lifecycle and monitoring*).
 Everything the IO threads see is `Sendable`, and the package builds in Swift 6
 language mode with strict memory safety. There is no `@unchecked Sendable` and
 no `Unmanaged`. Unsafe code is acknowledged with `unsafe` and confined to the
-CoreAudio boundary: `IOProc.swift`, `CoreAudioDevice.swift`,
-`CoreAudioTap.swift` and `DeviceWatcher.swift`. The raw `AudioBufferList`
+platform boundaries: on macOS `IOProc.swift`, `CoreAudioDevice.swift`,
+`CoreAudioTap.swift` and `DeviceWatcher.swift`; on Linux
+`PipeWireConnection.swift` and `PipeWireFilterStream.swift`, over the small C
+shim in `Sources/CPipeWire`. The raw `AudioBufferList`
 pointers are wrapped in non-copyable `InputBuffers` and `OutputBuffers` views
 that expose bounds-checked spans and can't outlive the IO cycle.
 

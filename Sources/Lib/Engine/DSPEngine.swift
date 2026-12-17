@@ -305,7 +305,7 @@ public actor SwiftDSPEngine {
     }
 
     session.render.collectRetired()
-    checkStall(cycles: session.render.cycles)
+    checkStall(cycles: session.render.cycles, idle: session.stream.isIdle)
     logCounters(session)
   }
 
@@ -337,9 +337,9 @@ public actor SwiftDSPEngine {
     logger.info("Device available at \(format); reopening")
     try? open(wanted)
   }
-  private func checkStall(cycles: Int) {
+  private func checkStall(cycles: Int, idle: Bool) {
     let now = ContinuousClock.now
-    if cycles != lastCycles {
+    if cycles != lastCycles || idle {
       lastCycles = cycles
       lastProgress = now
       if stalled {
