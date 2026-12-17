@@ -8,7 +8,9 @@
 //      own, and that the pipeline only names defined filters and mixers.
 //   2. `validate(_:for:)` checks the configuration against the format the
 //      device is running at: the pipeline's channel walk must start and end
-//      at the device's channel count. Rate-dependent filter limits (a
+//      at the device's channel count, after `$samplerate$` / `$channels$`
+//      tokens in names and filenames are replaced with the format's values
+//      (see ConfigTokens.swift). Rate-dependent filter limits (a
 //      biquad below Nyquist, a delay within range) are checked when the
 //      pipeline is built for that rate.
 //
@@ -61,7 +63,13 @@ public enum ConfigLoader {
     guard format.isValid else {
       throw ConfigError.validationError("Device format \(format) is not usable")
     }
-    try validateChannelWalk(config, channels: format.channels)
+    let resolved = try config.resolvingTokens(for: format)
+    if config.usesFormatTokens {
+      // Resolved names may refer to filters or mixers that only exist for
+      // other formats.
+      try validateSteps(resolved)
+    }
+    try validateChannelWalk(resolved, channels: format.channels)
   }
 
   private static func validateDeviceSettings(_ device: DeviceSettings) throws {

@@ -116,13 +116,15 @@ public struct Pipeline: Sendable {
   /// each other with `adoptState(from:)`.
   ///
   /// `format` is the device's: the pipeline takes and produces
-  /// `format.channels` channels at `format.sampleRate`.
+  /// `format.channels` channels at `format.sampleRate`. Format tokens in
+  /// `config` are resolved for it first.
   public init(
     config: DSPConfiguration,
     format: StreamFormat,
     processingParams: ProcessingParameters,
     registry: inout FilterSlotRegistry
   ) throws {
+    let config = try config.resolvingTokens(for: format)
     let frames = config.device.chunksize
     let rate = format.sampleRate
     framesPerChunk = frames

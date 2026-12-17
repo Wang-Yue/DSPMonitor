@@ -137,6 +137,14 @@ default) and the processing chunk size. Sample rate and channel count are not
 configured: they are read from the device, and the engine follows the device
 when either changes.
 
+Because the format is only known at run time, filter names, mixer names (and
+the step names that refer to them) and conv filenames may contain the tokens
+`$samplerate$` and `$channels$`. They are replaced with the device's values
+whenever the configuration is checked against and built for a format, so
+`fir_$samplerate$` becomes `fir_44100` and `/path/to/filter_$samplerate$.raw`
+becomes `/path/to/filter_44100.raw`. After a format change the configuration
+is resolved again and picks up the files for the new rate.
+
 ### FFT Backend
 
 The library's real FFT (`DSPFFT`) comes in double precision (`RealFFT<Double>`, used by convolution) and single precision (`RealFFT<Float>`, used by the spectrum analyzer). It uses vDSP from Accelerate on Apple platforms. On systems without Accelerate it uses [FFTW](https://www.fftw.org), linking both `libfftw3` and `libfftw3f` (`brew install fftw` or `apt install libfftw3-dev`). To build or test with FFTW on macOS, enable the `FFTW` package trait:
