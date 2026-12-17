@@ -51,19 +51,25 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
 #elseif os(Windows)
   let fftw: Target.Dependency = "CFFTW"
   let products: [Product] = [
-    .library(name: "DSPWindowsAPOCore", type: .dynamic, targets: ["DSPWindowsAPOCore"])
+    .library(name: "DSPMonitorAPO", type: .dynamic, targets: ["DSPMonitorAPO"])
   ]
   let libraryTargets: [Target] = []
   let platformTargets: [Target] = [
+    // The COM ABI (object layout, vtables, reference counts, DLL exports).
     .target(
-      name: "DSPWindowsAPOCore",
-      dependencies: ["DSPConfig", "DSPAudio", "DSPPipeline"],
-      path: "Sources/Lib/WindowsAPO",
+      name: "CDSPMonitorAPO",
+      path: "Sources/CDSPMonitorAPO",
+      linkerSettings: [.linkedLibrary("ole32")]
+    ),
+    .target(
+      name: "DSPMonitorAPO",
+      dependencies: ["CDSPMonitorAPO", "DSPWindowsAPO", "DSPConfig", "DSPLogging"],
+      path: "Sources/DSPMonitorAPO",
       swiftSettings: libSettings
-    )
+    ),
   ]
   let testDependencies: [Target.Dependency] = [
-    "DSPWindowsAPOCore", "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine",
+    "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine",
     "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
   ]
   let testExcludes: [String] = [
@@ -195,9 +201,18 @@ let package = Package(
       swiftSettings: libSettings
     ),
 
+    // The Windows APO's processing, kept free of COM so it is tested on
+    // every platform.
+    .target(
+      name: "DSPWindowsAPO",
+      dependencies: ["DSPConfig", "DSPAudio", "DSPPipeline"],
+      path: "Sources/Lib/WindowsAPO",
+      swiftSettings: libSettings
+    ),
+
     .testTarget(
       name: "DSPMonitorTests",
-      dependencies: testDependencies,
+      dependencies: testDependencies + ["DSPWindowsAPO"],
       path: "Tests/DSPMonitorTests",
       exclude: testExcludes
     ),

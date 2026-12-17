@@ -113,3 +113,6 @@ RustBridge/Cargo.lock
 # custom $TMPDIR pointing inside the repo, ignore the staging files here too.
 /tmp/cdsp_*.raw
 cdsp_*.raw
+
+# Windows package staged by windows/build.ps1
+/dist/

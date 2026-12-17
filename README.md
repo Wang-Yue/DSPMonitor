@@ -15,11 +15,12 @@ DSPMonitor is a digital signal processing engine for macOS (CoreAudio), Linux (P
 - PipeWire (`libpipewire-0.3-dev` / `pipewire-devel`) and WirePlumber
 - FFTW (`libfftw3-dev` / `fftw-devel`)
 
-### Windows (ARM64 development)
-- Swift 6.2 or later for `aarch64-unknown-windows-msvc`
-- Visual Studio C++ tools and the Windows SDK
-- FFTW from vcpkg (`fftw3:arm64-windows`)
-- The Microsoft Visual C++ ARM64 runtime
+### Windows
+- Windows 10 version 1803 or later (x64 or ARM64)
+- To build: Swift 6.2 or later, Visual Studio C++ tools and the Windows SDK,
+  and git (the build script fetches vcpkg and FFTW if needed)
+- To run: the Microsoft Visual C++ runtime for your architecture
+
 
 ## Building
 
@@ -27,63 +28,36 @@ DSPMonitor is a digital signal processing engine for macOS (CoreAudio), Linux (P
 make                          # macOS: builds DSPMonitor.app | Linux: builds dspmonitor
 ```
 
-Install FFTW for the Windows ARM64 target with vcpkg:
+### Windows
+
+From a PowerShell terminal in the repository:
 
 ```powershell
-& "$env:USERPROFILE\vcpkg\vcpkg.exe" install fftw3:arm64-windows
+powershell -ExecutionPolicy Bypass -File .\windows\build.ps1        # add -Test to run the tests too
 ```
 
-Build the DSP bridge, COM APO, and endpoint installer from PowerShell. The
-script locates Visual Studio, builds the Swift pipeline in release mode, and
-packages the Swift and FFTW runtime DLLs:
+This builds one self-contained `DSPMonitorAPO.dll` (static Swift runtime and
+FFTW) and stages a package in `dist\DSPMonitor-windows-<arch>` plus a zip of it.
+Copy the package to the target machine and double-click `Install.cmd`. It asks
+for administrator rights, lists your playback devices and installs DSPMonitor
+on the one you pick (`Install.cmd -Device Speakers` skips the question,
+`Install.cmd -List` only lists). It copies the APO to
+`C:\Program Files\DSPMonitor`, adds it after any effects the device already
+has, saves the previous settings and restarts Windows Audio.
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass `
-  -File .\Sources\WindowsAPO\build.ps1
-```
+Edit `%ProgramData%\DSPMonitor\config.json` to configure filters; no `device`
+section is needed, since the sample rate and channel count come from the audio
+engine. The APO applies the file whenever it is saved. A config that does not
+parse or validate is reported in `%ProgramData%\DSPMonitor\DSPMonitorAPO.log`
+and the running pipeline is kept. The installer only writes a default config
+when none exists.
 
-The APO DLL is linked without an embedded manifest because protected AudioDG
-does not load APOs that contain one.
+To uninstall, run `C:\Program Files\DSPMonitor\Uninstall.cmd` (`-Device` for
+one device, `-RemoveConfig` to delete the config and log too). It restores each
+device's previous effect settings.
 
-To run the Swift tests on Windows, pass vcpkg's header/library paths and add
-its DLL directory to `PATH`:
-
-```powershell
-$fftw = Join-Path $env:USERPROFILE 'vcpkg\installed\arm64-windows'
-$env:PATH = "$fftw\bin;$env:PATH"
-swift test -Xcc "-I$fftw\include" -Xlinker "/LIBPATH:$fftw\lib"
-```
-
-Copy the complete `.build\out\Products\Release-windows-aarch64` directory to a
-permanent location, such as `C:\Program Files\DSPMonitor`. Do not register the
-APO from a user-profile directory: AudioDG runs as `LOCAL SERVICE` and must be
-able to read the APO and its adjacent Swift/FFTW DLLs. From an elevated
-PowerShell terminal in the deployment directory, run:
-
-```powershell
-.\DSPMonitorAPOInstaller.exe install
-```
-
-Choose the render endpoint to process. If it already has an endpoint effect,
-the installer asks before replacing it and saves a backup. The installer
-creates `%ProgramData%\DSPMonitor\config.json` with an empty pipeline if no
-config exists; edit that file to configure filters. The APO watches the config
-directory and builds changed pipelines off the audio thread, switching at a
-block boundary after successful validation. Invalid or partially written
-configs leave the current pipeline active. To uninstall, run
-`.\DSPMonitorAPOInstaller.exe restore` for each endpoint where DSPMonitor was
-installed. Then run `.\DSPMonitorAPOInstaller.exe unregister` to remove its
-COM registration; it refuses while any endpoint backup remains. EFX is
-endpoint-wide for shared-mode playback; exclusive-mode streams may bypass the
-Windows audio engine and this APO. After installing or restoring an endpoint
-effect, restart Windows Audio or reboot so the audio engine reloads the
-endpoint effects. For endpoints installed with an older installer that only
-marked the endpoint as attached, run `restore` and then `install` with the
-current installer before restarting the audio engine. The installer registers
-the EFX for the default processing mode and preserves/restores any previous EFX
-mode list. On Windows 10 version 1803 and later, it uses the CompositeFX
-endpoint-effect list and preserves/restores that list; older Windows versions
-use the legacy EFX property.
+The APO only processes shared-mode playback; exclusive-mode streams bypass the
+Windows audio engine.
 
 ### Other Build Commands
 ```bash

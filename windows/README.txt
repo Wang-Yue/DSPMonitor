@@ -1,0 +1,44 @@
+DSPMonitor for Windows
+======================
+
+DSPMonitor runs as an audio effect on one output device (speakers, a USB
+DAC, ...): everything Windows plays on that device in shared mode passes
+through it.
+
+Install
+-------
+Double-click Install.cmd, allow administrator rights, and pick the device
+from the list. Or, from PowerShell:
+
+    .\install.ps1 -Device "USB DAC"     (a number, part of the name, or an ID)
+    .\install.ps1 -List                 (show the devices)
+
+The installer keeps any effects the device already has (DSPMonitor runs
+after them) and backs up everything it changes. Run it again to add
+DSPMonitor to another device or to update it. Windows Audio restarts
+during installation, so sound stops for a moment.
+
+Configure
+---------
+Edit C:\ProgramData\DSPMonitor\config.json. DSPMonitor applies it as soon
+as it is saved; there is nothing to restart. No "device" section is
+needed: Windows decides the sample rate, channel count and block size, and
+DSPMonitor follows. (Configurations with the old "devices" section are
+rejected; the log says what to change.) If the file is missing or
+invalid, audio passes through unchanged (and the running configuration is
+kept when an edit is invalid); the reason is in
+C:\ProgramData\DSPMonitor\DSPMonitorAPO.log.
+
+Uninstall
+---------
+Run Uninstall.cmd (also copied to C:\Program Files\DSPMonitor). It restores
+the devices' original effects. Add -RemoveConfig to uninstall.ps1 to delete
+C:\ProgramData\DSPMonitor too, or -Device "..." to remove DSPMonitor from
+one device only.
+
+Notes
+-----
+* Exclusive-mode applications bypass the Windows audio engine, and so
+  DSPMonitor.
+* Requires the Microsoft Visual C++ runtime (the installer says if it is
+  missing).
