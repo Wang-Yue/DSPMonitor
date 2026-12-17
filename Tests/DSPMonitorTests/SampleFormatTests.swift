@@ -1,5 +1,5 @@
 // Sample format tokens accepted by the CoreAudio backend. Any name
-// other than the four canonical CamillaDSP tokens (S16/S24/S32/F32) must
+// other than the four canonical tokens (S16/S24/S32/F32) must
 // fail to decode — there are intentionally no aliases.
 
 import Foundation
@@ -27,7 +27,7 @@ import Testing
   }
 
   @Test func RejectsAliases() {
-    // Aliases that other camilladsp backends use ("S16LE", "F32_LE",
+    // Aliases that other tools use ("S16LE", "F32_LE",
     // "FLOAT32LE", etc.) must not decode here — CoreAudio is strict.
     for alias in ["S16LE", "S24LE", "S32LE", "FLOAT32LE", "F32_LE", "S16_LE", "FLOAT64LE", "s16"] {
       let json = "\"\(alias)\""

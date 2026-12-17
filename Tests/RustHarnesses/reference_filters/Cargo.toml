@@ -1,0 +1,18 @@
+[package]
+name = "reference_filters"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The reference implementation, pinned to one upstream commit so the
+# comparison stays reproducible, and imported as `reference`. Bump the rev
+# when filters are re-validated against a newer cut.
+reference = { package = "CamillaDSP", git = "https://github.com/HEnquist/camilladsp.git", rev = "a05f6d65aa67a33fb6f047320e5521ed4d8d4e07" }
+serde_json = "1.0"
+rayon = "1.10"
+realfft = "3.5.0"
+
+[[bin]]
+name = "reference_filters"
+path = "src/main.rs"

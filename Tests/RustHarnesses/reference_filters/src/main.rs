@@ -1,6 +1,6 @@
 // Reference-output generator for DSPMonitor's Swift filter audit.
 //
-// Reads raw little-endian f64 samples (mono), runs a camilladsp filter chosen
+// Reads raw little-endian f64 samples (mono), runs a reference filter chosen
 // via CLI arg, writes the resulting samples back as raw little-endian f64.
 //
 // Modes:
@@ -14,20 +14,20 @@
 //   filter_json <filter_json> <samplerate> <chunk_size> <input> <output>
 //            (Biquad or Conv filter config; DSPMonitor only)
 
-use camillalib::CamillaFloat;
-use camillalib::ProcessingParameters;
-use camillalib::audiochunk::AudioChunk;
-use camillalib::config::{self, LoudnessFader, LoudnessParameters};
-use camillalib::filters::Filter;
-use camillalib::filters::basicfilters::{Gain, Volume};
-use camillalib::filters::biquad::{Biquad, BiquadCoefficients};
-use camillalib::filters::fftconv::FftConv;
-use camillalib::filters::loudness::Loudness;
-use camillalib::pipeline::Pipeline;
-use camillalib::processors::Processor;
-use camillalib::processors::compressor::Compressor;
-use camillalib::processors::noisegate::NoiseGate;
-use camillalib::processors::race::RACE;
+use reference::CamillaFloat as Sample;
+use reference::ProcessingParameters;
+use reference::audiochunk::AudioChunk;
+use reference::config::{self, LoudnessFader, LoudnessParameters};
+use reference::filters::Filter;
+use reference::filters::basicfilters::{Gain, Volume};
+use reference::filters::biquad::{Biquad, BiquadCoefficients};
+use reference::filters::fftconv::FftConv;
+use reference::filters::loudness::Loudness;
+use reference::pipeline::Pipeline;
+use reference::processors::Processor;
+use reference::processors::compressor::Compressor;
+use reference::processors::noisegate::NoiseGate;
+use reference::processors::race::RACE;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -114,7 +114,7 @@ fn build_conv_filter(length: usize) -> config::Filter {
     }
 }
 
-fn build_camilladsp_pipeline(
+fn build_reference_pipeline(
     chunksize: usize,
     multithreaded: bool,
     conv_lengths: &[usize],
@@ -253,7 +253,7 @@ fn build_camilladsp_pipeline(
     };
 
     let processing_params = Arc::new(ProcessingParameters::new(&[0.0_f32; 5], &[false; 5]));
-    let filter_pool = camillalib::processing::build_processing_threadpool(
+    let filter_pool = reference::processing::build_processing_threadpool(
         multithreaded,
         conf.devices.worker_threads(),
         conf.devices.chunksize,
@@ -262,20 +262,20 @@ fn build_camilladsp_pipeline(
     Pipeline::from_config(conf, processing_params, filter_pool)
 }
 
-fn make_camilla_chunk(channels: usize, frames: usize, samplerate: usize) -> AudioChunk {
+fn make_reference_chunk(channels: usize, frames: usize, samplerate: usize) -> AudioChunk {
     let mut waveforms = Vec::with_capacity(channels);
     for _channel in 0..channels {
         let mut waveform = Vec::with_capacity(frames);
         for t in 0..frames {
             let val = (2.0 * std::f64::consts::PI * 1000.0 * (t as f64) / (samplerate as f64)).sin();
-            waveform.push(val as CamillaFloat);
+            waveform.push(val as Sample);
         }
         waveforms.push(waveform);
     }
     AudioChunk::new(
         waveforms,
-        0.0 as CamillaFloat,
-        0.0 as CamillaFloat,
+        0.0 as Sample,
+        0.0 as Sample,
         frames,
         frames,
     )
@@ -334,7 +334,7 @@ fn main() {
                     let iters: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(5000);
                     let a = vec![1.0, -0.1462978543780541, 0.005350765548905586];
                     let b = vec![0.21476322779271284, 0.4295264555854257, 0.21476322779271284];
-                    let mut filter = camillalib::filters::diffeq::DiffEq::new("test", a, b);
+                    let mut filter = reference::filters::diffeq::DiffEq::new("test", a, b);
                     bench_filter(&mut filter, chunk_size, iters);
                 }
                 "conv" => {
@@ -378,15 +378,15 @@ fn main() {
                     let iters: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(200);
                     let samplerate = 48000;
 
-                    let mut pipeline = build_camilladsp_pipeline(chunk_size, multi, &[]);
+                    let mut pipeline = build_reference_pipeline(chunk_size, multi, &[]);
 
                     for _ in 0..50 {
-                        let chunk = make_camilla_chunk(4, chunk_size, samplerate);
+                        let chunk = make_reference_chunk(4, chunk_size, samplerate);
                         let _out = pipeline.process_chunk(chunk);
                     }
 
                     let chunks: Vec<AudioChunk> = (0..iters)
-                        .map(|_| make_camilla_chunk(4, chunk_size, samplerate))
+                        .map(|_| make_reference_chunk(4, chunk_size, samplerate))
                         .collect();
 
                     let start = std::time::Instant::now();
@@ -409,15 +409,15 @@ fn main() {
                     let samplerate = 48000;
 
                     let mut pipeline =
-                        build_camilladsp_pipeline(chunk_size, multi, &conv_lengths);
+                        build_reference_pipeline(chunk_size, multi, &conv_lengths);
 
                     for _ in 0..20 {
-                        let chunk = make_camilla_chunk(4, chunk_size, samplerate);
+                        let chunk = make_reference_chunk(4, chunk_size, samplerate);
                         let _out = pipeline.process_chunk(chunk);
                     }
 
                     let chunks: Vec<AudioChunk> = (0..iters)
-                        .map(|_| make_camilla_chunk(4, chunk_size, samplerate))
+                        .map(|_| make_reference_chunk(4, chunk_size, samplerate))
                         .collect();
 
                     let start = std::time::Instant::now();
@@ -575,20 +575,20 @@ fn main() {
             let in_path = &args[7];
             let out_path = &args[8];
             let unit = match unit_str.as_str() {
-                "ms" => camillalib::config::DelayUnit::Milliseconds,
-                "us" => camillalib::config::DelayUnit::Microseconds,
-                "s" => camillalib::config::DelayUnit::Seconds,
-                "samples" => camillalib::config::DelayUnit::Samples,
-                "mm" => camillalib::config::DelayUnit::Millimetres,
+                "ms" => reference::config::DelayUnit::Milliseconds,
+                "us" => reference::config::DelayUnit::Microseconds,
+                "s" => reference::config::DelayUnit::Seconds,
+                "samples" => reference::config::DelayUnit::Samples,
+                "mm" => reference::config::DelayUnit::Millimetres,
                 _ => panic!("invalid unit"),
             };
-            let conf = camillalib::config::DelayParameters {
+            let conf = reference::config::DelayParameters {
                 delay: delay_val,
                 delay_unit: unit,
                 subsample: Some(subsample),
             };
             let mut filter =
-                camillalib::filters::basicfilters::Delay::from_config("test", samplerate, conf);
+                reference::filters::basicfilters::Delay::from_config("test", samplerate, conf);
             let input = read_f64(in_path);
             let output = run_filter(&mut filter, input, chunk_size);
             write_f64(out_path, &output);
@@ -599,42 +599,42 @@ fn main() {
                 "butterworth_lowpass" => {
                     let freq: f64 = args[3].parse().unwrap();
                     let order: usize = args[4].parse().unwrap();
-                    camillalib::config::BiquadComboParameters::ButterworthLowpass { freq, order }
+                    reference::config::BiquadComboParameters::ButterworthLowpass { freq, order }
                 }
                 "butterworth_highpass" => {
                     let freq: f64 = args[3].parse().unwrap();
                     let order: usize = args[4].parse().unwrap();
-                    camillalib::config::BiquadComboParameters::ButterworthHighpass { freq, order }
+                    reference::config::BiquadComboParameters::ButterworthHighpass { freq, order }
                 }
                 "linkwitz_riley_lowpass" => {
                     let freq: f64 = args[3].parse().unwrap();
                     let order: usize = args[4].parse().unwrap();
-                    camillalib::config::BiquadComboParameters::LinkwitzRileyLowpass { freq, order }
+                    reference::config::BiquadComboParameters::LinkwitzRileyLowpass { freq, order }
                 }
                 "linkwitz_riley_highpass" => {
                     let freq: f64 = args[3].parse().unwrap();
                     let order: usize = args[4].parse().unwrap();
-                    camillalib::config::BiquadComboParameters::LinkwitzRileyHighpass { freq, order }
+                    reference::config::BiquadComboParameters::LinkwitzRileyHighpass { freq, order }
                 }
                 "tilt" => {
                     let gain: f64 = args[3].parse().unwrap();
-                    camillalib::config::BiquadComboParameters::Tilt { gain }
+                    reference::config::BiquadComboParameters::Tilt { gain }
                 }
                 "n_point_peq" => {
                     let bands_str = &args[3];
-                    let bands: Vec<camillalib::config::PeqBand> = bands_str
+                    let bands: Vec<reference::config::PeqBand> = bands_str
                         .split(',')
                         .map(|b| {
                             let parts: Vec<&str> = b.split(':').collect();
                             assert_eq!(parts.len(), 3, "each band must be freq:q:gain");
-                            camillalib::config::PeqBand {
+                            reference::config::PeqBand {
                                 freq: parts[0].parse().unwrap(),
                                 q: parts[1].parse().unwrap(),
                                 gain: parts[2].parse().unwrap(),
                             }
                         })
                         .collect();
-                    camillalib::config::BiquadComboParameters::NPointPeq { bands }
+                    reference::config::BiquadComboParameters::NPointPeq { bands }
                 }
                 "graphic_equalizer" => {
                     let freq_min: f32 = args[3].parse().unwrap();
@@ -645,7 +645,7 @@ fn main() {
                         freq_min, freq_max, gains
                     );
                     let ge_params = serde_json::from_str(&params_json).unwrap();
-                    camillalib::config::BiquadComboParameters::GraphicEqualizer(ge_params)
+                    reference::config::BiquadComboParameters::GraphicEqualizer(ge_params)
                 }
                 _ => panic!("unknown combo type"),
             };
@@ -654,8 +654,8 @@ fn main() {
             let chunk_size: usize = args[last_args_start + 1].parse().unwrap();
             let in_path = &args[last_args_start + 2];
             let out_path = &args[last_args_start + 3];
-            let stages = camillalib::filters::biquadcombo::stages(samplerate, conf);
-            let mut filter = camillalib::filters::biquadcombo::Combo::new(
+            let stages = reference::filters::biquadcombo::stages(samplerate, conf);
+            let mut filter = reference::filters::biquadcombo::Combo::new(
                 "test", samplerate, stages,
             );
             let input = read_f64(in_path);
@@ -668,7 +668,7 @@ fn main() {
             let chunk_size: usize = args[4].parse().unwrap();
             let in_path = &args[5];
             let out_path = &args[6];
-            let mut filter = camillalib::filters::diffeq::DiffEq::new("test", a, b);
+            let mut filter = reference::filters::diffeq::DiffEq::new("test", a, b);
             let input = read_f64(in_path);
             let output = run_filter(&mut filter, input, chunk_size);
             write_f64(out_path, &output);
@@ -687,16 +687,16 @@ fn main() {
             let in_path = &args[last_args_start + 1];
             let out_path = &args[last_args_start + 2];
             let conf = match dither_type_str.as_str() {
-                "none" => camillalib::config::DitherParameters::None { bits },
-                "flat" => camillalib::config::DitherParameters::Flat {
+                "none" => reference::config::DitherParameters::None { bits },
+                "flat" => reference::config::DitherParameters::Flat {
                     bits,
                     amplitude: amp.unwrap_or(2.0),
                 },
-                "highpass" => camillalib::config::DitherParameters::Highpass { bits },
-                "lipshitz441" => camillalib::config::DitherParameters::Lipshitz441 { bits },
+                "highpass" => reference::config::DitherParameters::Highpass { bits },
+                "lipshitz441" => reference::config::DitherParameters::Lipshitz441 { bits },
                 _ => panic!("unsupported dither type in harness"),
             };
-            let mut filter = camillalib::filters::dither::Dither::from_config("test", conf);
+            let mut filter = reference::filters::dither::Dither::from_config("test", conf);
             let input = read_f64(in_path);
             let output = run_filter(&mut filter, input, chunk_size);
             write_f64(out_path, &output);
@@ -707,11 +707,11 @@ fn main() {
             let chunk_size: usize = args[4].parse().unwrap();
             let in_path = &args[5];
             let out_path = &args[6];
-            let conf = camillalib::config::ClipperParameters {
+            let conf = reference::config::ClipperParameters {
                 clip_limit,
                 soft_clip: Some(soft_clip),
             };
-            let mut filter = camillalib::filters::clipper::Clipper::from_config("test", conf);
+            let mut filter = reference::filters::clipper::Clipper::from_config("test", conf);
             let input = read_f64(in_path);
             let output = run_filter(&mut filter, input, chunk_size);
             write_f64(out_path, &output);
@@ -726,20 +726,20 @@ fn main() {
             let in_path = &args[8];
             let out_path = &args[9];
             let unit = match unit_str.as_str() {
-                "ms" => camillalib::config::TimeUnit::Milliseconds,
-                "us" => camillalib::config::TimeUnit::Microseconds,
-                "s" => camillalib::config::TimeUnit::Seconds,
-                "samples" => camillalib::config::TimeUnit::Samples,
+                "ms" => reference::config::TimeUnit::Milliseconds,
+                "us" => reference::config::TimeUnit::Microseconds,
+                "s" => reference::config::TimeUnit::Seconds,
+                "samples" => reference::config::TimeUnit::Samples,
                 _ => panic!("invalid unit"),
             };
-            let conf = camillalib::config::LookaheadLimiterParameters {
+            let conf = reference::config::LookaheadLimiterParameters {
                 limit,
                 attack,
                 attack_unit: unit,
                 release,
                 release_unit: unit,
             };
-            let mut filter = camillalib::filters::lookahead_limiter::LookaheadLimiter::from_config(
+            let mut filter = reference::filters::lookahead_limiter::LookaheadLimiter::from_config(
                 "test", conf, samplerate, chunk_size,
             );
             let input = read_f64(in_path);
@@ -764,14 +764,14 @@ fn main() {
             let in_path = &args[11];
             let out_path = &args[12];
 
-            let params = camillalib::config::CompressorParameters {
+            let params = reference::config::CompressorParameters {
                 channels: 1,
                 monitor_channels: None,
                 process_channels: None,
                 attack,
-                attack_unit: camillalib::config::TimeUnit::Seconds,
+                attack_unit: reference::config::TimeUnit::Seconds,
                 release,
-                release_unit: camillalib::config::TimeUnit::Seconds,
+                release_unit: reference::config::TimeUnit::Seconds,
                 threshold,
                 factor,
                 makeup_gain: Some(makeup_gain),
@@ -803,14 +803,14 @@ fn main() {
             let in_path = &args[8];
             let out_path = &args[9];
 
-            let params = camillalib::config::NoiseGateParameters {
+            let params = reference::config::NoiseGateParameters {
                 channels: 1,
                 monitor_channels: None,
                 process_channels: None,
                 attack,
-                attack_unit: camillalib::config::TimeUnit::Seconds,
+                attack_unit: reference::config::TimeUnit::Seconds,
                 release,
-                release_unit: camillalib::config::TimeUnit::Seconds,
+                release_unit: reference::config::TimeUnit::Seconds,
                 threshold,
                 attenuation,
             };
@@ -844,15 +844,15 @@ fn main() {
             let out_ch1 = &args[13];
 
             let delay_unit = match unit_str.as_str() {
-                "ms" => camillalib::config::DelayUnit::Milliseconds,
-                "us" => camillalib::config::DelayUnit::Microseconds,
-                "s" => camillalib::config::DelayUnit::Seconds,
-                "samples" => camillalib::config::DelayUnit::Samples,
-                "mm" => camillalib::config::DelayUnit::Millimetres,
+                "ms" => reference::config::DelayUnit::Milliseconds,
+                "us" => reference::config::DelayUnit::Microseconds,
+                "s" => reference::config::DelayUnit::Seconds,
+                "samples" => reference::config::DelayUnit::Samples,
+                "mm" => reference::config::DelayUnit::Millimetres,
                 _ => panic!("invalid unit"),
             };
 
-            let params = camillalib::config::RACEParameters {
+            let params = reference::config::RACEParameters {
                 channels: 2,
                 channel_a,
                 channel_b,
@@ -914,14 +914,14 @@ fn main() {
             };
 
             let unit = match unit_str.as_str() {
-                "ms" => camillalib::config::TimeUnit::Milliseconds,
-                "us" => camillalib::config::TimeUnit::Microseconds,
-                "s" => camillalib::config::TimeUnit::Seconds,
-                "samples" => camillalib::config::TimeUnit::Samples,
+                "ms" => reference::config::TimeUnit::Milliseconds,
+                "us" => reference::config::TimeUnit::Microseconds,
+                "s" => reference::config::TimeUnit::Seconds,
+                "samples" => reference::config::TimeUnit::Samples,
                 _ => panic!("invalid unit"),
             };
 
-            let params = camillalib::config::LookaheadLimiterProcessorParameters {
+            let params = reference::config::LookaheadLimiterProcessorParameters {
                 channels,
                 monitor_channels,
                 process_channels,
@@ -933,7 +933,7 @@ fn main() {
                 delay_processed_only: Some(delay_processed_only),
             };
 
-            let mut processor = camillalib::processors::lookahead_limiter::LookaheadLimiter::from_config(
+            let mut processor = reference::processors::lookahead_limiter::LookaheadLimiter::from_config(
                 "test", params, samplerate, chunk_size,
             );
 

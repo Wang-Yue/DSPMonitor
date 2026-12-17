@@ -1,5 +1,5 @@
-// Comparison tests for Swift filter implementations against camilladsp's
-// reference. Drives the `cdsp_filter_compare` Rust harness in
+// Comparison tests for the Swift filters against a reference
+// implementation. Drives the `reference_filters` Rust harness in
 // `Tests/RustHarnesses`.
 //
 // To use: build the harness once with
@@ -23,8 +23,8 @@ import Testing
   // settles to its steady-state response
 
   static var harnessBinary: String {
-    if let env = ProcessInfo.processInfo.environment["CDSP_FILTER_BIN"] { return env }
-    return harnessPath(named: "cdsp_filter_compare")
+    if let env = ProcessInfo.processInfo.environment["REFERENCE_FILTERS_BIN"] { return env }
+    return harnessPath(named: "reference_filters")
   }
 
   /// Locate a Rust harness binary alongside this test file.
@@ -42,12 +42,12 @@ import Testing
   }
 
   /// Whether the harness binary predates its source or manifest. Only
-  /// checked for the default binary, not one set with `CDSP_FILTER_BIN`.
+  /// checked for the default binary, not one set with `REFERENCE_FILTERS_BIN`.
   static func harnessIsStale(_ bin: String, file: String = #filePath) -> Bool {
-    guard ProcessInfo.processInfo.environment["CDSP_FILTER_BIN"] == nil else { return false }
+    guard ProcessInfo.processInfo.environment["REFERENCE_FILTERS_BIN"] == nil else { return false }
     let root = URL(fileURLWithPath: file)
       .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("RustHarnesses/cdsp_filter_compare")
+      .appendingPathComponent("RustHarnesses/reference_filters")
     let fm = FileManager.default
     func modified(_ path: String) -> Date? {
       (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date
@@ -133,7 +133,7 @@ import Testing
   // MARK: - Biquad
 
   /// Apply a Biquad filter with raw a/b coefficients, comparing Swift output
-  /// against camilladsp's `Biquad`. The two implementations should match to
+  /// against the reference `Biquad`. The two implementations should match to
   /// FP precision since they both compute Direct Form I from the same coeffs.
   @Test func Biquad_RawCoeffs_Lowpass1kHz() throws {
     // Lowpass coefficients computed offline for 1 kHz, Q=0.707, fs=48 kHz

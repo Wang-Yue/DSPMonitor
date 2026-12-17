@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "cdsp_filter_compare",
+    "reference_filters",
 ]
 
-# The filter harness pins CamillaDSP to a specific git commit in its
-# Cargo.toml. Cargo will fetch it on first build; no sibling working copy needed.
+# The filter harness pins its reference implementation to a specific git
+# commit in its Cargo.toml. Cargo will fetch it on first build; no sibling working copy needed.
