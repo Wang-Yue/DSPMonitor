@@ -60,14 +60,14 @@ app: build
 	@mkdir -p $(RESOURCES)
 	@cp $(EXECUTABLE) $(MACOS)/
 	@echo "📄 Copying Info.plist..."
-	@cp Info.plist $(CONTENTS)/
-	@if [ -f "AppIcon.icns" ]; then \
+	@cp packaging/macos/Info.plist $(CONTENTS)/
+	@if [ -f "packaging/macos/AppIcon.icns" ]; then \
 		echo "🖼️  Copying AppIcon.icns..."; \
-		cp AppIcon.icns $(RESOURCES)/; \
+		cp packaging/macos/AppIcon.icns $(RESOURCES)/; \
 	fi
 	@echo "✍️  Signing application..."
-	@if [ -f "entitlements.plist" ]; then \
-		codesign --force --options runtime --entitlements entitlements.plist --sign - $(APP_BUNDLE); \
+	@if [ -f "packaging/macos/entitlements.plist" ]; then \
+		codesign --force --options runtime --entitlements packaging/macos/entitlements.plist --sign - $(APP_BUNDLE); \
 	else \
 		codesign --force --sign - $(APP_BUNDLE); \
 	fi
@@ -89,10 +89,10 @@ install: build
 	@echo "📦 Installing $(APP_NAME) to $(BINDIR)/..."
 	install -Dm755 $(EXECUTABLE) $(BINDIR)/$(APP_NAME)
 	@echo "📄 Installing systemd user service to $(SYSTEMD_USER_DIR)/dspmonitor.service..."
-	install -Dm644 contrib/dspmonitor.service $(SYSTEMD_USER_DIR)/dspmonitor.service
+	install -Dm644 packaging/linux/dspmonitor.service $(SYSTEMD_USER_DIR)/dspmonitor.service
 	@if [ ! -f "$(CONFIG_DIR)/config.json" ]; then \
 		echo "⚙️  Installing default DSP config to $(CONFIG_DIR)/config.json..."; \
-		install -Dm644 contrib/config.json $(CONFIG_DIR)/config.json; \
+		install -Dm644 packaging/config.json $(CONFIG_DIR)/config.json; \
 	else \
 		echo "⚙️  Keeping existing config at $(CONFIG_DIR)/config.json"; \
 	fi

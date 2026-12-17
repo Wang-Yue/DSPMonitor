@@ -1,5 +1,4 @@
-import DSPConfig
-import DSPLogging
+import DSPLib
 import Foundation
 import Observation
 import Synchronization

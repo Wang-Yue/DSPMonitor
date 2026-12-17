@@ -2,7 +2,7 @@
 // built pipeline as blocks and arrows, laid out in processing order. Blocks can be dragged.
 
 import AppKit
-import DSPConfig
+import DSPLib
 import Observation
 import SwiftUI
 

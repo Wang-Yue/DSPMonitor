@@ -1,5 +1,5 @@
-// Public actor exposed to the DSPMonitor app: a thin facade over
-// `SwiftDSPEngine` that keeps the app's API surface small and stable.
+// The engine API for apps and daemons: an actor over `SwiftDSPEngine`
+// that keeps the API surface small and stable.
 // Log level and log delivery are configured directly on `Logger`.
 
 import DSPBackend

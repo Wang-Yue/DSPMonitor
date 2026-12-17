@@ -5,6 +5,18 @@ import PackageDescription
 /// construct must be acknowledged with `unsafe`.
 let libSettings: [SwiftSetting] = [.strictMemorySafety()]
 
+/// The platform-independent library modules, one per folder in Sources/.
+let coreModules: [Target.Dependency] = [
+  "DSPAudio", "DSPBackend", "DSPConfig", "DSPEngine", "DSPFFT", "DSPFilters",
+  "DSPLogging", "DSPMixer", "DSPPipeline", "DSPRoomCorrection",
+]
+
+/// DSPLib is the public face of the library: the engine API, re-exporting
+/// the modules and this platform's audio backend.
+func dspLib(backend: Target.Dependency) -> Target {
+  .target(name: "DSPLib", dependencies: coreModules + [backend], swiftSettings: libSettings)
+}
+
 /// The real FFT uses vDSP on Apple systems and FFTW elsewhere. The `FFTW`
 /// trait also selects FFTW on Apple systems for backend testing.
 #if canImport(Darwin)
@@ -13,38 +25,18 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
     .executable(name: "DSPMonitor", targets: ["DSPMonitor"]),
     .library(name: "DSPLib", targets: ["DSPLib"]),
   ]
-  let libraryTargets: [Target] = [
-    .target(
-      name: "DSPLib",
-      dependencies: [
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio",
-        "DSPEngine", "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
-      ],
-      path: "Sources/DSPLib",
-      swiftSettings: libSettings
-    )
-  ]
   let platformTargets: [Target] = [
+    dspLib(backend: "DSPCoreAudio"),
     .target(
       name: "DSPCoreAudio",
       dependencies: ["DSPBackend", "DSPConfig", "DSPAudio", "DSPLogging"],
-      path: "Sources/Lib/CoreAudioBackend",
       swiftSettings: libSettings,
       linkerSettings: [
         .linkedFramework("AudioToolbox"),
         .linkedFramework("CoreAudio"),
       ]
     ),
-    .executableTarget(
-      name: "DSPMonitor",
-      dependencies: [
-        "DSPLib",
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPCoreAudio", "DSPEngine", "DSPFFT", "DSPFilters",
-        "DSPLogging", "DSPMixer", "DSPPipeline",
-      ],
-      path: "Sources/DSPMonitor",
-      swiftSettings: libSettings
-    ),
+    .executableTarget(name: "DSPMonitor", dependencies: ["DSPLib"], swiftSettings: libSettings),
   ]
   let testDependencies: [Target.Dependency] = ["DSPLib", "DSPMonitor"]
   let testExcludes: [String] = []
@@ -53,30 +45,22 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
   let products: [Product] = [
     .library(name: "DSPMonitorAPO", type: .dynamic, targets: ["DSPMonitorAPO"])
   ]
-  let libraryTargets: [Target] = []
   let platformTargets: [Target] = [
     // The COM ABI (object layout, vtables, reference counts, DLL exports).
-    .target(
-      name: "CDSPMonitorAPO",
-      path: "Sources/CDSPMonitorAPO",
-      linkerSettings: [.linkedLibrary("ole32")]
-    ),
+    .target(name: "CDSPMonitorAPO", linkerSettings: [.linkedLibrary("ole32")]),
     .target(
       name: "DSPMonitorAPO",
       dependencies: ["CDSPMonitorAPO", "DSPWindowsAPO", "DSPConfig", "DSPLogging"],
-      path: "Sources/DSPMonitorAPO",
       swiftSettings: libSettings
     ),
   ]
-  let testDependencies: [Target.Dependency] = [
-    "DSPConfig", "DSPAudio", "DSPBackend", "DSPEngine",
-    "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
-  ]
+  let testDependencies: [Target.Dependency] = coreModules
   let testExcludes: [String] = [
+    // These test the macOS app's models.
     "EQAdvancedBandTests.swift",
-    "HotPathAllocationTests.swift",
     "PipelineStageBuildTests.swift",
-    "RoomCorrection",
+    // Counts allocations with malloc hooks that Windows does not have.
+    "HotPathAllocationTests.swift",
   ]
 #else
   let fftw: Target.Dependency = "CFFTW"
@@ -84,54 +68,36 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
     .executable(name: "dspmonitor", targets: ["DSPMonitorDaemon"]),
     .library(name: "DSPLib", targets: ["DSPLib"]),
   ]
-  let libraryTargets: [Target] = [
-    .target(
-      name: "DSPLib",
-      dependencies: [
-        "DSPConfig", "DSPAudio", "DSPBackend", "DSPPipeWire",
-        "DSPEngine", "DSPFFT", "DSPFilters", "DSPLogging", "DSPMixer", "DSPPipeline",
-      ],
-      path: "Sources/DSPLib",
-      swiftSettings: libSettings
-    )
-  ]
   let platformTargets: [Target] = [
+    dspLib(backend: "DSPPipeWire"),
     .systemLibrary(
       name: "CPipeWire",
-      path: "Sources/CPipeWire",
       pkgConfig: "libpipewire-0.3",
       providers: [.apt(["libpipewire-0.3-dev"])]
     ),
     .target(
       name: "DSPPipeWire",
       dependencies: ["CPipeWire", "DSPBackend", "DSPConfig", "DSPAudio", "DSPLogging"],
-      path: "Sources/Lib/PipeWireBackend",
       swiftSettings: libSettings
     ),
-    .executableTarget(
-      name: "DSPMonitorDaemon",
-      dependencies: ["DSPLib", "DSPConfig", "DSPLogging", "DSPPipeWire"],
-      path: "Sources/DSPMonitorDaemon",
-      swiftSettings: libSettings
-    ),
+    .executableTarget(name: "DSPMonitorDaemon", dependencies: ["DSPLib"], swiftSettings: libSettings),
   ]
   let testDependencies: [Target.Dependency] = ["DSPLib"]
   let testExcludes: [String] = [
+    // These test the macOS app's models.
     "EQAdvancedBandTests.swift",
     "PipelineStageBuildTests.swift",
-    "RoomCorrection",
   ]
 #endif
 
 #if os(Windows)
-let cfftwTarget: Target = .systemLibrary(name: "CFFTW", path: "Sources/CFFTW")
+  let cfftwTarget: Target = .systemLibrary(name: "CFFTW")
 #else
-let cfftwTarget: Target = .systemLibrary(
-  name: "CFFTW",
-  path: "Sources/CFFTW",
-  pkgConfig: "fftw3",
-  providers: [.brew(["fftw"]), .apt(["libfftw3-dev"])]
-)
+  let cfftwTarget: Target = .systemLibrary(
+    name: "CFFTW",
+    pkgConfig: "fftw3",
+    providers: [.brew(["fftw"]), .apt(["libfftw3-dev"])]
+  )
 #endif
 
 let package = Package(
@@ -141,80 +107,48 @@ let package = Package(
   traits: [
     .trait(name: "FFTW", description: "Use FFTW instead of vDSP for the real FFT.")
   ],
-  dependencies: [],
   targets: [
-    // Core DSP Targets
     cfftwTarget,
-    .target(
-      name: "DSPFFT",
-      dependencies: [fftw],
-      path: "Sources/Lib/FFT",
-      swiftSettings: libSettings
-    ),
-    .target(
-      name: "DSPConfig",
-      path: "Sources/Lib/Config",
-      swiftSettings: libSettings
-    ),
-    .target(
-      name: "DSPAudio",
-      dependencies: ["DSPConfig"],
-      path: "Sources/Lib/Audio",
-      swiftSettings: libSettings
-    ),
-    .target(
-      name: "DSPLogging",
-      dependencies: ["DSPConfig"],
-      path: "Sources/Lib/Logging",
-      swiftSettings: libSettings
-    ),
-    .target(
-      name: "DSPMixer",
-      dependencies: ["DSPConfig", "DSPAudio"],
-      path: "Sources/Lib/Mixer",
-      swiftSettings: libSettings
-    ),
+    .target(name: "DSPFFT", dependencies: [fftw], swiftSettings: libSettings),
+    .target(name: "DSPConfig", swiftSettings: libSettings),
+    .target(name: "DSPAudio", dependencies: ["DSPConfig"], swiftSettings: libSettings),
+    .target(name: "DSPLogging", dependencies: ["DSPConfig"], swiftSettings: libSettings),
+    .target(name: "DSPMixer", dependencies: ["DSPConfig", "DSPAudio"], swiftSettings: libSettings),
     .target(
       name: "DSPFilters",
       dependencies: ["DSPConfig", "DSPAudio", "DSPFFT"],
-      path: "Sources/Lib/Filters",
       swiftSettings: libSettings
     ),
     .target(
       name: "DSPPipeline",
       dependencies: ["DSPConfig", "DSPAudio", "DSPFilters", "DSPMixer", "DSPLogging"],
-      path: "Sources/Lib/Pipeline",
       swiftSettings: libSettings
     ),
-    .target(
-      name: "DSPBackend",
-      dependencies: ["DSPConfig", "DSPAudio"],
-      path: "Sources/Lib/Backend",
-      swiftSettings: libSettings
-    ),
+    .target(name: "DSPBackend", dependencies: ["DSPConfig", "DSPAudio"], swiftSettings: libSettings),
     .target(
       name: "DSPEngine",
-      dependencies: [
-        "DSPConfig", "DSPAudio", "DSPFFT", "DSPPipeline", "DSPBackend", "DSPLogging",
-      ],
-      path: "Sources/Lib/Engine",
+      dependencies: ["DSPConfig", "DSPAudio", "DSPFFT", "DSPPipeline", "DSPBackend", "DSPLogging"],
       swiftSettings: libSettings
     ),
-
+    // Measurement math for room correction: sweeps, deconvolution, FIR
+    // design and PEQ fitting.
+    .target(
+      name: "DSPRoomCorrection",
+      dependencies: ["DSPConfig", "DSPFFT", "DSPFilters"],
+      swiftSettings: libSettings
+    ),
     // The Windows APO's processing, kept free of COM so it is tested on
     // every platform.
     .target(
       name: "DSPWindowsAPO",
       dependencies: ["DSPConfig", "DSPAudio", "DSPPipeline"],
-      path: "Sources/Lib/WindowsAPO",
       swiftSettings: libSettings
     ),
 
     .testTarget(
       name: "DSPMonitorTests",
-      dependencies: testDependencies + ["DSPWindowsAPO"],
-      path: "Tests/DSPMonitorTests",
+      dependencies: testDependencies + ["DSPWindowsAPO", "DSPRoomCorrection"],
       exclude: testExcludes
     ),
-  ] + libraryTargets + platformTargets
+  ] + platformTargets
 )

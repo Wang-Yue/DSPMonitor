@@ -40,32 +40,32 @@ import DSPFFT
 import DSPFilters
 import Foundation
 
-enum FIRDesign {
+public enum FIRDesign {
 
-  struct Options: Sendable {
+  public struct Options: Sendable {
     /// FFT length used during design. Power-of-2 ≥ 1024 is
     /// recommended — gives the fast FFT path and resolves down to
     /// `sampleRate / fftSize` Hz at the bottom of the band (≈ 5.86 Hz
     /// at 48 kHz / 8192).
-    var fftSize: Int
+    public var fftSize: Int
     /// Truncate the output IR to this many leading samples. `nil`
     /// returns the full design length. Min-phase IRs decay quickly,
     /// so a 4–8k tap output is usually plenty even when designed at
     /// 16k. Linear-phase IRs are symmetric around `(N − 1) / 2`, so
     /// truncating risks asymmetry — use `fftSize` (not `nil`) with
     /// `outputLength == nil`.
-    var outputLength: Int?
+    public var outputLength: Int?
     /// Floor for the magnitude before `log()` — guards against
     /// `log(0)` for nulls in the desired response. Expressed as dB
     /// below 0 dB FS. The default (`−80 dB`) clips the deepest
     /// realistic magnitude before it drives the cepstrum unstable.
-    var floorDB: Double
+    public var floorDB: Double
     /// Pre-amp applied to the entire response before design. Useful
     /// when the chain has gain peaks ≥ 0 dB and you want headroom in
     /// the IR; matches the `EQPreset.preampGain` convention.
-    var preampDB: Double
+    public var preampDB: Double
 
-    init(
+    public init(
       fftSize: Int = 8192,
       outputLength: Int? = nil,
       floorDB: Double = -80,
@@ -84,7 +84,7 @@ enum FIRDesign {
   /// Build a minimum-phase, causal real IR whose magnitude response
   /// matches the chain at every FFT bin. See file header for the
   /// algorithm.
-  static func minimumPhase(
+  public static func minimumPhase(
     from biquads: [BiquadParameters],
     sampleRate: Int,
     options: Options = Options()
@@ -152,7 +152,7 @@ enum FIRDesign {
   /// the chain. The IR is symmetric around index `(n − 1) / 2`, so
   /// the group delay is constant at `n / 2` samples. Pre-ring is the
   /// well-known cost of constant group delay.
-  static func linearPhase(
+  public static func linearPhase(
     from biquads: [BiquadParameters],
     sampleRate: Int,
     options: Options = Options()
@@ -210,7 +210,7 @@ enum FIRDesign {
   ///   - designSampleRate: rate the resulting IR will be deployed
   ///     at. Determines the design FFT bin spacing.
   ///   - options: design FFT length, gain caps, correction band.
-  static func fromMeasurement(
+  public static func fromMeasurement(
     measured: FrequencyResponse,
     target: TargetCurve,
     designSampleRate: Int,
@@ -379,20 +379,20 @@ enum FIRDesign {
   /// Tuning knobs for `fromMeasurement`. Separate type so the
   /// regular `Options` doesn't carry parameters that only apply to
   /// the measurement-driven path.
-  struct MeasurementDesignOptions: Sendable {
-    var fftSize: Int
-    var floorDB: Double
-    var preampDB: Double
+  public struct MeasurementDesignOptions: Sendable {
+    public var fftSize: Int
+    public var floorDB: Double
+    public var preampDB: Double
     /// Cap on per-frequency boost. Real measurements have nulls
     /// (modal cancellations) where `target / measured` is huge —
     /// the cap keeps the IR from chasing them with absurd boosts
     /// the speaker / amp can't deliver anyway.
-    var maxBoostDB: Double
+    public var maxBoostDB: Double
     /// Correction band. Outside `[minFreqHz, maxFreqHz]` the IR
     /// passes through at preamp gain (no correction). The
     /// edges are cosine-tapered over half an octave.
-    var minFreqHz: Double
-    var maxFreqHz: Double
+    public var minFreqHz: Double
+    public var maxFreqHz: Double
     /// Blend between minimum-phase (0.0) and linear-phase (1.0)
     /// reconstruction. `0.0` produces a causal IR with the cepstral
     /// min-phase angle paired with the desired magnitude — ~zero
@@ -401,9 +401,9 @@ enum FIRDesign {
     /// full magnitude+phase correction. Intermediate values
     /// linearly blend the two phase responses, trading pre-ring on
     /// transients for shorter latency.
-    var phaseBlend: Double
+    public var phaseBlend: Double
 
-    init(
+    public init(
       fftSize: Int = 8192,
       floorDB: Double = -60,
       preampDB: Double = -6,

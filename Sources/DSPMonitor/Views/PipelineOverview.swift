@@ -1,7 +1,7 @@
 // PipelineOverview.swift - Pipeline overview components for Dashboard and MiniPlayer
 
 import AppKit
-import DSPConfig
+import DSPLib
 import Observation
 import SwiftUI
 

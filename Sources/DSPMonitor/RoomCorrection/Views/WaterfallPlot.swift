@@ -4,6 +4,7 @@
 // layered path renderer. Slices are computed via the `stft` utility
 // on the background thread to maintain high UI responsiveness.
 
+import DSPLib
 import SwiftUI
 
 struct WaterfallPlot: View {

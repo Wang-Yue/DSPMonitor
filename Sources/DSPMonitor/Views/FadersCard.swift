@@ -1,6 +1,6 @@
 // FadersCard - The main and aux volume faders
 
-import DSPConfig
+import DSPLib
 import SwiftUI
 
 extension Fader {

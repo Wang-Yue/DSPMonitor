@@ -11,7 +11,7 @@
 
 // MARK: Identifiers
 
-// {4E8D9F72-3985-4F5C-A811-5D2D4B937061}. Must match windows/common.ps1.
+// {4E8D9F72-3985-4F5C-A811-5D2D4B937061}. Must match packaging/windows/common.ps1.
 static const CLSID kClassID = {
     0x4e8d9f72, 0x3985, 0x4f5c, {0xa8, 0x11, 0x5d, 0x2d, 0x4b, 0x93, 0x70, 0x61}};
 
@@ -216,7 +216,7 @@ typedef struct RegistrationProperties {
 } RegistrationProperties;
 
 // APO_FLAG_INPLACE | APO_FLAG_DEFAULT (rate, channels and sample size
-// must match across input and output). Keep in step with windows/install.ps1.
+// must match across input and output). Keep in step with packaging/windows/install.ps1.
 enum { kRegistrationFlags = 0x1 | 0x2 | 0x4 | 0x8 };
 
 static HRESULT STDMETHODCALLTYPE APOReset(IAudioProcessingObject *self) {

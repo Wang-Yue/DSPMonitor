@@ -5,7 +5,7 @@
 import Foundation
 import Testing
 
-@testable import DSPMonitor
+@testable import DSPRoomCorrection
 
 @Suite struct CalibrationFileTests {
 

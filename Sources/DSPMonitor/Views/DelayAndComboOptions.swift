@@ -1,6 +1,6 @@
 // DelayAndComboOptions - Settings for the Delay, Biquad Combo and Graphic EQ stages
 
-import DSPConfig
+import DSPLib
 import SwiftUI
 
 // MARK: - Delay

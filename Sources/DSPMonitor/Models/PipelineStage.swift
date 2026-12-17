@@ -1,6 +1,6 @@
 // PipelineStage - Dynamic, reorderable DSP pipeline stages
 
-import DSPConfig
+import DSPLib
 import Foundation
 import Observation
 

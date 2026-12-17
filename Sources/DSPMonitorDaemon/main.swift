@@ -6,10 +6,7 @@
 // DSPMonitor. Reloads the configuration as soon as the file changes (or on
 // SIGHUP), and follows the sink's rate and channel count on its own.
 
-import DSPConfig
 import DSPLib
-import DSPLogging
-import DSPPipeWire
 import Foundation
 
 private let logger = Logger(label: "dsp.daemon")

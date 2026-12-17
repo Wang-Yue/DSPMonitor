@@ -9,8 +9,7 @@
 // a synthetic "system" so the UI can be developed and exercised
 // before the real microphone-input path lands.
 
-import DSPConfig
-import DSPFilters
+import DSPLib
 import Foundation
 import Observation
 

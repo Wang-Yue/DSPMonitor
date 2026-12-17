@@ -18,7 +18,7 @@
 import DSPFFT
 import Foundation
 
-enum SweepDeconvolver {
+public enum SweepDeconvolver {
 
   /// Convolve `captured` with `inverseFilter` via FFT, returning the
   /// raw IR samples of length `captured.count + inverseFilter.count − 1`.
@@ -26,7 +26,7 @@ enum SweepDeconvolver {
   /// For the typical sweep workflow, prefer `deconvolve(captured:
   /// f1:f2:durationSeconds:sampleRate:)` which builds the matched
   /// inverse and returns a properly-centred `MeasuredImpulseResponse`.
-  static func convolve(
+  public static func convolve(
     _ captured: [Double],
     with inverseFilter: [Double]
   ) -> [Double] {
@@ -79,7 +79,7 @@ enum SweepDeconvolver {
   /// the room-correction case). It must be at least `T · sampleRate`
   /// samples long; trailing silence on the capture side is fine and
   /// becomes IR tail.
-  static func deconvolve(
+  public static func deconvolve(
     captured: [Double],
     f1: Double,
     f2: Double,

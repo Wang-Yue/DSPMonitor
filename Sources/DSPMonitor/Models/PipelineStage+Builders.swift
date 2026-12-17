@@ -1,6 +1,6 @@
 // PipelineStage+Builders - Translate a stage into filters, mixers and pipeline steps
 
-import DSPConfig
+import DSPLib
 import Foundation
 
 /// The configuration one stage contributes to the pipeline.

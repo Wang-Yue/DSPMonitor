@@ -1,7 +1,6 @@
 // AppState - Thin coordinator that owns and wires all domain objects
 
 import DSPLib
-import DSPLogging
 import Foundation
 import Observation
 import SwiftUI

@@ -32,56 +32,56 @@ import DSPConfig
 import DSPFilters
 import Foundation
 
-enum PEQAutoFit {
+public enum PEQAutoFit {
 
-  struct Options: Sendable {
+  public struct Options: Sendable {
     /// Maximum number of bands (shelves + peakings combined).
     /// Refinement may shrink the final count via cleanup.
-    var bandCount: Int
+    public var bandCount: Int
     /// Frequency grid bounds — the resampling grid and the allowable
     /// range for placed band centre frequencies.
-    var minFreqHz: Double
-    var maxFreqHz: Double
+    public var minFreqHz: Double
+    public var maxFreqHz: Double
     /// Cap on per-band gain.
-    var maxGainDB: Double
+    public var maxGainDB: Double
     /// Q is clamped to `[minQ, maxQ]`.
-    var minQ: Double
-    var maxQ: Double
+    public var minQ: Double
+    public var maxQ: Double
     /// Stop placing bands once `max|residual|` drops below this in
     /// the seed phase.
-    var convergenceDB: Double
+    public var convergenceDB: Double
     /// Whether to seed low-/high-shelf candidates.
-    var addEndpointShelves: Bool
+    public var addEndpointShelves: Bool
     /// Initial corner frequencies for the candidate shelves. The
     /// optimizer is free to move them.
-    var lowShelfFreqHz: Double
-    var highShelfFreqHz: Double
+    public var lowShelfFreqHz: Double
+    public var highShelfFreqHz: Double
     /// Coordinate-descent passes.
-    var refinementIterations: Int
+    public var refinementIterations: Int
     /// Bands with `|gain| < dropGainDB` are removed after refinement.
-    var dropGainDB: Double
+    public var dropGainDB: Double
     /// Modal-mode constraints. When enabled, peakings placed below
     /// `schroederHz` are restricted to *negative* gain (cuts only —
     /// boosting a modal null doesn't fill it, the mode is still
     /// there) and to higher Q (≥ `modalMinQ`); endpoint shelves
     /// below the Schroeder freq are suppressed too. Standard
     /// best-practice for low-frequency room correction.
-    var modalMode: Bool
-    var schroederHz: Double
-    var modalMinQ: Double
+    public var modalMode: Bool
+    public var schroederHz: Double
+    public var modalMinQ: Double
     /// Pre-smoothing width on the log-frequency grid, midband.
     /// AutoEQ defaults to 1/12 octave; that's also tight enough to
     /// preserve narrow modes while suppressing bin-level noise.
-    var smoothingOctaves: Double
+    public var smoothingOctaves: Double
     /// Smoothing width above `transitionHighHz` — the treble band is
     /// noisy and perceptually less sensitive, so AutoEQ uses 2
     /// octaves there. Sigmoid blend between `transitionLowHz` and
     /// `transitionHighHz`.
-    var trebleSmoothingOctaves: Double
-    var smoothingTransitionLow: Double
-    var smoothingTransitionHigh: Double
+    public var trebleSmoothingOctaves: Double
+    public var smoothingTransitionLow: Double
+    public var smoothingTransitionHigh: Double
 
-    init(
+    public init(
       bandCount: Int = 10,
       minFreqHz: Double = 20,
       maxFreqHz: Double = 20_000,
@@ -128,7 +128,7 @@ enum PEQAutoFit {
 
   /// Build a log-spaced frequency grid over `[fMin, fMax]` with
   /// `count` points (inclusive of endpoints).
-  static func logFrequencyGrid(
+  public static func logFrequencyGrid(
     fMin: Double, fMax: Double, count: Int
   ) -> [Double] {
     precondition(count >= 2 && fMin > 0 && fMax > fMin)
@@ -143,7 +143,7 @@ enum PEQAutoFit {
   }
 
   /// Sample a `FrequencyResponse` onto a log-spaced grid in dB.
-  static func sampleMagnitudeDB(
+  public static func sampleMagnitudeDB(
     of fr: FrequencyResponse, atFrequencies grid: [Double]
   ) -> [Double] {
     let binHz = Double(fr.sampleRate) / Double(fr.fftSize)
@@ -158,7 +158,7 @@ enum PEQAutoFit {
 
   // MARK: - Fit driver
 
-  static func fit(
+  public static func fit(
     measuredMagnitudeDB: [Double],
     frequencies: [Double],
     target: TargetCurve,
@@ -573,7 +573,7 @@ enum PEQAutoFit {
   /// Uniform-width fractional-octave smoothing — simpler signature
   /// for callers (display layer) that don't need the
   /// midband/treble blend.
-  static func smoothLogOctave(
+  public static func smoothLogOctave(
     _ values: [Double],
     frequencies: [Double],
     octaves: Double
@@ -587,7 +587,7 @@ enum PEQAutoFit {
       transitionHighHz: 2)
   }
 
-  static func smoothLogOctave(
+  public static func smoothLogOctave(
     _ values: [Double],
     frequencies: [Double],
     midOctaves: Double,

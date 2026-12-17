@@ -1,5 +1,5 @@
 import AppKit
-import DSPLogging
+import DSPLib
 import SwiftUI
 
 private let log = Logger(label: "AppDelegate")

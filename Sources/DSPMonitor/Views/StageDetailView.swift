@@ -1,6 +1,6 @@
 // StageDetailView - Configuration UI for each pipeline stage
 
-import DSPConfig
+import DSPLib
 import Observation
 import SwiftUI
 

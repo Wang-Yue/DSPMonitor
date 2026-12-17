@@ -1,6 +1,6 @@
 // PipelineStage+Defaults - Default pipeline and persistence (Snapshot)
 
-import DSPConfig
+import DSPLib
 import Foundation
 
 extension PipelineStage {

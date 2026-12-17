@@ -1,6 +1,6 @@
 // PipelineStore - Pipeline stage and EQ preset management with persistence
 
-import DSPConfig
+import DSPLib
 import Foundation
 import Observation
 

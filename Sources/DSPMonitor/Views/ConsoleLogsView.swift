@@ -1,5 +1,5 @@
 import AppKit
-import DSPConfig
+import DSPLib
 import Observation
 import SwiftUI
 

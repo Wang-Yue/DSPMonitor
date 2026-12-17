@@ -9,7 +9,7 @@
 // the file again", and the daemon skips text it has already seen.
 
 import Dispatch
-import DSPLogging
+import DSPLib
 import Foundation
 import Glibc
 

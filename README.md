@@ -33,7 +33,7 @@ make                          # macOS: builds DSPMonitor.app | Linux: builds dsp
 From a PowerShell terminal in the repository:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\windows\build.ps1        # add -Test to run the tests too
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1        # add -Test to run the tests too
 ```
 
 This builds one self-contained `DSPMonitorAPO.dll` (static Swift runtime and
@@ -421,19 +421,28 @@ buffers records and publishes them to the console view in batches at 10 Hz.
 
 ### Module layout
 
-| Module | Path | Contents |
-|---|---|---|
-| `DSPConfig` | `Sources/Lib/Config` | Configuration schema, validation, log levels |
-| `DSPAudio` | `Sources/Lib/Audio` | `AudioChunk`, `SampleRing`, `ProcessingParameters`, `DSPOps` kernels |
-| `DSPFFT` | `Sources/Lib/FFT` | `RealFFT<Float/Double>`, a real FFT with vDSP and FFTW backends |
-| `DSPLogging` | `Sources/Lib/Logging` | `Logger` and the log handler |
-| `DSPFilters` | `Sources/Lib/Filters` | Biquads and cascades, gain, volume, loudness, delay, convolution |
-| `DSPMixer` | `Sources/Lib/Mixer` | Channel routing and summing |
-| `DSPPipeline` | `Sources/Lib/Pipeline` | Config parsing and the `Pipeline` graph |
-| `DSPBackend` | `Sources/Lib/Backend` | CoreAudio: device queries, process tap, IOProcs, streams, watchers |
-| `DSPEngine` | `Sources/Lib/Engine` | `RenderEngine` (real-time core), `EngineSession`, the `SwiftDSPEngine` actor |
-| `DSPLib` | `Sources/DSPLib` | The `DSPEngine` actor facade the app uses |
-| `DSPMonitor` | `Sources/DSPMonitor` | The SwiftUI app; `RoomCorrection/` holds measurement, analysis and filter design |
+Each module lives in `Sources/<Module>`. Apps and the daemon import only
+`DSPLib`, which re-exports the library modules and the platform backend.
+
+| Module | Contents |
+|---|---|
+| `DSPConfig` | Configuration schema, validation, log levels |
+| `DSPAudio` | `AudioChunk`, `SampleRing`, `ProcessingParameters`, `DSPOps` kernels |
+| `DSPFFT` | `RealFFT<Float/Double>`, a real FFT with vDSP and FFTW backends |
+| `DSPLogging` | `Logger` and the log handler |
+| `DSPFilters` | Biquads and cascades, gain, volume, loudness, delay, convolution |
+| `DSPMixer` | Channel routing and summing |
+| `DSPPipeline` | Config parsing and the `Pipeline` graph |
+| `DSPBackend` | The `AudioBackend` protocol the engine drives |
+| `DSPEngine` | `RenderEngine` (real-time core), `EngineSession`, `SwiftDSPEngine` |
+| `DSPRoomCorrection` | Sweeps, deconvolution, target curves, FIR design and PEQ fitting |
+| `DSPCoreAudio` | macOS backend: device queries, process tap, IOProcs, device watching |
+| `DSPPipeWire` | Linux backend: the PipeWire filter WirePlumber places before the output device |
+| `DSPWindowsAPO` | The Windows APO's processing, free of COM so it is tested everywhere |
+| `DSPLib` | The `DSPEngine` actor API, re-exporting the modules above |
+| `DSPMonitor` | The macOS SwiftUI app |
+| `DSPMonitorDaemon` | The Linux daemon (`dspmonitor`) |
+| `DSPMonitorAPO` | The Windows APO DLL; the COM ABI is in the C module `CDSPMonitorAPO` |
 
 ## Acknowledgments
 

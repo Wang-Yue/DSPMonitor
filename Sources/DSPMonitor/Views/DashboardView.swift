@@ -1,7 +1,7 @@
 // DashboardView - Main dashboard showing pipeline overview and monitoring
 
 import AppKit
-import DSPConfig
+import DSPLib
 import Observation
 import SwiftUI
 

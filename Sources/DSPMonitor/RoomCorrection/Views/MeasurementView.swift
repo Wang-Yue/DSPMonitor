@@ -12,8 +12,7 @@
 
 import AppKit
 import CoreAudio
-import DSPConfig
-import DSPCoreAudio
+import DSPLib
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers

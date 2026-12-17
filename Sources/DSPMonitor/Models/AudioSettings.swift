@@ -1,6 +1,6 @@
 // AudioSettings - Processing parameters and user preferences
 
-import DSPConfig
+import DSPLib
 import Foundation
 import Observation
 

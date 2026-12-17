@@ -6,8 +6,7 @@
 // are stored as (`format: F64_LE`).
 
 import AppKit
-import DSPConfig
-import DSPFilters
+import DSPLib
 import Foundation
 import SwiftUI
 

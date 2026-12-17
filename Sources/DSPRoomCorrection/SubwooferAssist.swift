@@ -26,33 +26,33 @@
 import DSPConfig
 import Foundation
 
-struct SubwooferRecommendation: Sendable {
+public struct SubwooferRecommendation: Sendable {
   /// Delay to add to the subwoofer signal so its arrival aligns
   /// with the mains at the listening position. Positive ⇒ delay the
   /// sub; negative ⇒ delay the mains by `|value|` instead.
-  let subDelayMs: Double
+  public let subDelayMs: Double
   /// Suggested crossover frequency. Both filters use this as their
   /// −3 dB corner.
-  let crossoverHz: Double
+  public let crossoverHz: Double
   /// High-pass biquad parameters for the mains.
-  let mainsHighPass: BiquadParameters
+  public let mainsHighPass: BiquadParameters
   /// Low-pass biquad parameters for the sub.
-  let subLowPass: BiquadParameters
+  public let subLowPass: BiquadParameters
   /// Confidence indicator — 0 (don't trust this) to 1 (clean
   /// crossover region detected). Drops when there's no overlap to
   /// pick a frequency in, or when the cross-correlation peak is
   /// ambiguous.
-  let confidence: Double
+  public let confidence: Double
   /// Plain-text rationale the UI surfaces alongside the numbers
   /// (why this crossover, what to watch out for, etc.).
-  let summary: String
+  public let summary: String
 }
 
-enum SubwooferAssist {
+public enum SubwooferAssist {
 
   /// Recommend crossover + delay settings from a sub-only and
   /// mains-only impulse response measured at the same position.
-  static func recommend(
+  public static func recommend(
     mainsIR: MeasuredImpulseResponse,
     subIR: MeasuredImpulseResponse
   ) -> SubwooferRecommendation? {

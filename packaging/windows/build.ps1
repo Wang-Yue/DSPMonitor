@@ -15,7 +15,7 @@ without one, a private copy is set up in .build\vcpkg (needs git).
 Also run the Swift test suite.
 
 .EXAMPLE
-.\windows\build.ps1
+.\packaging\windows\build.ps1
 #>
 [CmdletBinding()]
 param([switch]$Test)
@@ -23,7 +23,7 @@ param([switch]$Test)
 Set-StrictMode -Version 3
 $ErrorActionPreference = 'Stop'
 
-$repository = Split-Path -Parent $PSScriptRoot
+$repository = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 function Invoke-Checked([string]$What, [scriptblock]$Command) {
   & $Command
@@ -98,7 +98,7 @@ Copy-Item -LiteralPath (Join-Path $binPath 'DSPMonitorAPO.dll') -Destination $pa
 foreach ($file in @('install.ps1', 'uninstall.ps1', 'common.ps1', 'Install.cmd', 'Uninstall.cmd', 'README.txt')) {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $package
 }
-Copy-Item -LiteralPath (Join-Path $repository 'contrib\config.json') -Destination $package
+Copy-Item -LiteralPath (Join-Path $repository 'packaging\config.json') -Destination $package
 
 $zip = Join-Path $dist "$name.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }

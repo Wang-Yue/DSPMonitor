@@ -1,7 +1,6 @@
 // ConvolutionImportService - Turn impulse response files into a convolution preset
 
-import DSPConfig
-import DSPFilters
+import DSPLib
 import Foundation
 
 @MainActor

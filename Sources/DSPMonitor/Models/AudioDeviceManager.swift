@@ -6,11 +6,7 @@
 // the device really does. Changing the sample rate here changes the
 // device's own rate; the engine follows.
 
-import DSPBackend
-import DSPConfig
-import DSPCoreAudio
 import DSPLib
-import DSPLogging
 import Foundation
 import Observation
 

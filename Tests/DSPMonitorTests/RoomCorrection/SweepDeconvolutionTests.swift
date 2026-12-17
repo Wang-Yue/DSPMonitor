@@ -18,7 +18,7 @@
 import Foundation
 import Testing
 
-@testable import DSPMonitor
+@testable import DSPRoomCorrection
 
 @Suite struct SweepDeconvolutionTests {
 
@@ -194,7 +194,7 @@ import Testing
     // h(t)^2 = e^{-2t / tau}
     // 10 log10(e^{-2t/tau}) = -60 dB at t = 0.3s
     // tau = (6.0 * log10(e)) / 60.0 = log10(e) / 10.0
-    let tau = log10(M_E) / 10.0
+    let tau = log10(exp(1.0)) / 10.0
     let n = 16384
     var samples = [Double](repeating: 0, count: n)
     let p = 100

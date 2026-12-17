@@ -21,7 +21,7 @@
 
 import AVFoundation
 import CoreAudio
-import DSPCoreAudio
+import DSPLib
 import Foundation
 
 enum SweepRecorder {

@@ -14,7 +14,7 @@ import Testing
 
 @testable import DSPConfig
 import DSPFilters
-@testable import DSPMonitor
+@testable import DSPRoomCorrection
 
 @Suite struct FIRDesignTests {
 

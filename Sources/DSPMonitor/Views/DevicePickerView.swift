@@ -1,6 +1,6 @@
 // DevicePickerView - Audio device selection and configuration
 
-import DSPConfig
+import DSPLib
 import Observation
 import SwiftUI
 

@@ -1,9 +1,7 @@
 // MonitoringController - Polls engine status, signal levels, spectra and samples
 
 import AppKit
-import DSPConfig
 import DSPLib
-import DSPLogging
 import Foundation
 import Observation
 
