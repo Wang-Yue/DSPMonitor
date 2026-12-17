@@ -1,6 +1,16 @@
 import DSPAudio
 import DSPConfig
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 public enum MixerError: Error, Sendable, CustomStringConvertible {
   /// `input.validFrames` is larger than the chunkSize the mixer was constructed with.

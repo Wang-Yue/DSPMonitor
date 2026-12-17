@@ -2,7 +2,17 @@ import DSPAudio
 import DSPConfig
 import DSPFilters
 import DSPMixer
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 public enum PipelineError: Error, Sendable, CustomStringConvertible {
   case inputSizeMismatch(needed: Int, got: Int)

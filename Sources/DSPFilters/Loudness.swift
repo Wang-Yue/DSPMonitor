@@ -3,7 +3,17 @@
 
 import DSPAudio
 import DSPConfig
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 /// Volume-dependent bass/treble boost. Follows the current volume of its
 /// fader (Main unless the parameters choose an aux fader); the pipeline

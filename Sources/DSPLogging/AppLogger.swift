@@ -2,7 +2,17 @@
 // callback: building the message allocates and the handler may do I/O.
 
 import DSPConfig
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 import Synchronization
 
 /// One log message, as delivered to the handler.

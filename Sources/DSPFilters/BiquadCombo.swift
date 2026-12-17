@@ -1,5 +1,15 @@
 import DSPConfig
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 /// One biquad of a combo, with the position it stands for in the combo's
 /// layout (section k of a crossover, band k of an equalizer). The position

@@ -6,7 +6,17 @@
 // `init`, the IO thread only stores into them (no allocation, no locking),
 // and the control side reads them whenever it likes.
 
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 import Synchronization
 
 /// RMS and peak (linear) of every channel of the latest chunk.
@@ -73,7 +83,7 @@ public final class SignalLevels: Sendable {
     func db(_ bits: UInt32) -> Float {
       let value = Float(bitPattern: bits)
       guard value > 0, value.isFinite else { return Self.silentDB }
-      return max(20 * log10(value), Self.silentDB)
+      return max(20 * log10f(value), Self.silentDB)
     }
     var rms: [Float] = []
     var peak: [Float] = []

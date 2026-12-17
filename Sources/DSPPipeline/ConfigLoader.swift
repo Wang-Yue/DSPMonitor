@@ -18,7 +18,17 @@
 // `BiquadParameters.validate(sampleRate:)`, `MixerConfig.validate()`).
 
 import DSPConfig
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 public enum ConfigLoader {
   /// Decode a configuration and run the format-independent checks.

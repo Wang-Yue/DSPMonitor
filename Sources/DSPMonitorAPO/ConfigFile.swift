@@ -2,7 +2,17 @@
 // installer creates and lets the audio engine's account (LOCAL SERVICE)
 // write to.
 
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 enum ConfigFile {
   static let directory: String = {
@@ -25,7 +35,7 @@ enum ConfigFile {
       }
       return .success(text)
     } catch {
-      return .failure(ReadError(reason: error.localizedDescription))
+      return .failure(ReadError(reason: "\(error)"))
     }
   }
 }

@@ -3,7 +3,17 @@
 // validated type (`BiquadParameters.validate`, `MixerConfig.validate`,
 // etc.). This file is data-only.
 
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 /// Top-level configuration consumed by the DSP engine.
 ///

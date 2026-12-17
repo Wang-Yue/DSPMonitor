@@ -4,7 +4,17 @@
 // Every helper works on `Span` / `MutableSpan`, so it is bounds-checked and
 // memory safe. The loops are simple enough for the optimiser to vectorise.
 
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 /// Internal processing precision type. All audio math uses this type.
 public typealias PrcFmt = Double

@@ -1,6 +1,16 @@
 // Standalone mixer configuration types.
 
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 private struct MixerChannelsNested: Codable, Equatable, Sendable {
   var `in`: Int

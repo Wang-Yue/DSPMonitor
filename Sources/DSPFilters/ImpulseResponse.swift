@@ -1,5 +1,15 @@
 import DSPConfig
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 /// Reads the coefficients of a convolution filter.
 ///
@@ -43,7 +53,7 @@ public enum ImpulseResponse {
   }
 
   static func read(_ path: String) throws -> [UInt8] {
-    let expanded = NSString(string: path).expandingTildeInPath
+    let expanded = expandingTilde(path)
     guard let data = FileManager.default.contents(atPath: expanded) else {
       throw ConfigError.invalidFilter("Conv file '\(path)' cannot be opened or does not exist")
     }
@@ -51,6 +61,13 @@ public enum ImpulseResponse {
       throw ConfigError.invalidFilter("Conv file '\(path)' is empty")
     }
     return [UInt8](data)
+  }
+
+  /// `~` and `~/…` name the user's home directory.
+  static func expandingTilde(_ path: String) -> String {
+    guard path == "~" || path.hasPrefix("~/") else { return path }
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    return home + path.dropFirst()
   }
 
   // MARK: - Raw files
@@ -67,7 +84,7 @@ public enum ImpulseResponse {
     var taps: [Double] = []
     for (number, line) in lines.enumerated().dropFirst(skipLines) {
       if readLines > 0, taps.count == readLines { break }
-      let field = line.trimmingCharacters(in: .whitespacesAndNewlines)
+      let field = trimmed(line)
       guard isDecimal(field), let value = Double(field) else {
         throw ConfigError.invalidFilter(
           "Conv file '\(path)' line \(number + 1): '\(field)' is not a number")
@@ -75,6 +92,14 @@ public enum ImpulseResponse {
       taps.append(value)
     }
     return taps
+  }
+
+  /// `line` without leading and trailing whitespace (including "\r").
+  private static func trimmed(_ line: Substring) -> String {
+    guard let first = line.firstIndex(where: { !$0.isWhitespace }),
+      let last = line.lastIndex(where: { !$0.isWhitespace })
+    else { return "" }
+    return String(line[first...last])
   }
 
   /// A plain decimal or exponent number (no hex floats, no inf or nan).

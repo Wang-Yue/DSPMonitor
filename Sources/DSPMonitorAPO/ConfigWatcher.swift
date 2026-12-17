@@ -5,7 +5,17 @@
 // our own log writes: the file is only applied when what it reads as differs
 // from last time.
 
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 import Synchronization
 import WinSDK
 
@@ -23,12 +33,15 @@ final class ConfigWatcher: Sendable {
       started.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing)
         .exchanged
     else { return }
-    let thread = Thread { [self] in run() }
-    thread.name = "DSPMonitor config watcher"
-    thread.start()
+    // A plain Win32 thread: Foundation's Thread would pull ICU into the DLL.
+    let thread = unsafe CreateThread(nil, 0, { _ in ConfigWatcher.shared.run(); return 0 }, nil, 0, nil)
+    if let thread = unsafe thread { unsafe CloseHandle(thread) }
   }
 
   private func run() {
+    _ = "DSPMonitor config watcher".withCString(encodedAs: UTF16.self) {
+      unsafe SetThreadDescription(GetCurrentThread(), $0)
+    }
     let filter = DWORD(FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE)
     var seen = Seen(ConfigFile.read())
     while true {

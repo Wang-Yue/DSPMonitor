@@ -1,6 +1,16 @@
 // Standalone Engine Configuration and API Types
 
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 
 /// Engine processing state.
 public enum ProcessingState: String, Codable, Sendable, Equatable {

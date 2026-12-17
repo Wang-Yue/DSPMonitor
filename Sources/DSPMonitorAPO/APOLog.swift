@@ -6,8 +6,19 @@
 // Never call this on the audio thread.
 
 import DSPLogging
-import Foundation
+#if canImport(FoundationEssentials)
+  // Not Foundation: it would pull ICU into the Windows APO.
+  import FoundationEssentials
+  #if canImport(ucrt)
+    import ucrt
+  #elseif canImport(Glibc)
+    import Glibc
+  #endif
+#else
+  import Foundation
+#endif
 import Synchronization
+import WinSDK
 
 enum APOLog {
   static let path = ConfigFile.directory + #"\DSPMonitorAPO.log"#
@@ -39,14 +50,23 @@ enum APOLog {
         try? files.moveItem(atPath: path, toPath: previousPath)
         current = 0
       }
-      if !files.fileExists(atPath: path) {
-        _ = files.createFile(atPath: path, contents: nil)
-      }
-      guard let handle = FileHandle(forWritingAtPath: path) else { return }
-      defer { try? handle.close() }
-      _ = try? handle.seekToEnd()
-      try? handle.write(contentsOf: data)
+      Self.appendToFile(data)
       size = current + data.count
+    }
+  }
+
+  /// FileHandle is Foundation-only (ICU), so open the file with Win32.
+  private static func appendToFile(_ data: Data) {
+    let handle = path.withCString(encodedAs: UTF16.self) {
+      unsafe CreateFileW(
+        $0, DWORD(FILE_APPEND_DATA), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
+        nil, DWORD(OPEN_ALWAYS), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+    }
+    guard let handle = unsafe handle, unsafe handle != INVALID_HANDLE_VALUE else { return }
+    defer { unsafe CloseHandle(handle) }
+    unsafe data.withUnsafeBytes { bytes in
+      var written: DWORD = 0
+      _ = unsafe WriteFile(handle, bytes.baseAddress, DWORD(bytes.count), &written, nil)
     }
   }
 }

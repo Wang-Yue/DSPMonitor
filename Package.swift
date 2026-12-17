@@ -38,7 +38,7 @@ func dspLib(backend: Target.Dependency) -> Target {
     ),
     .executableTarget(name: "DSPMonitor", dependencies: ["DSPLib"], swiftSettings: libSettings),
   ]
-  let testDependencies: [Target.Dependency] = ["DSPLib", "DSPMonitor"]
+  let testDependencies: [Target.Dependency] = ["DSPLib", "DSPMonitor", "DSPRoomCorrection"]
   let testExcludes: [String] = []
 #elseif os(Windows)
   let fftw: Target.Dependency = "CFFTW"
@@ -82,7 +82,7 @@ func dspLib(backend: Target.Dependency) -> Target {
     ),
     .executableTarget(name: "DSPMonitorDaemon", dependencies: ["DSPLib"], swiftSettings: libSettings),
   ]
-  let testDependencies: [Target.Dependency] = ["DSPLib"]
+  let testDependencies: [Target.Dependency] = ["DSPLib", "DSPRoomCorrection"]
   let testExcludes: [String] = [
     // These test the macOS app's models.
     "EQAdvancedBandTests.swift",
@@ -147,7 +147,7 @@ let package = Package(
 
     .testTarget(
       name: "DSPMonitorTests",
-      dependencies: testDependencies + ["DSPWindowsAPO", "DSPRoomCorrection"],
+      dependencies: testDependencies + ["DSPWindowsAPO"],
       exclude: testExcludes
     ),
   ] + platformTargets
