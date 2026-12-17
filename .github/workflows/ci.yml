@@ -1,0 +1,139 @@
+# Builds and tests on every platform. Pushing a v* tag also publishes the
+# macOS app and the Windows packages as a GitHub release.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          swift --version
+
+      # The filter-comparison tests run the reference implementation through
+      # this harness, and are skipped without it.
+      - name: Build the reference filter harness
+        run: cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml
+
+      - name: Test
+        run: make test
+
+      - name: Build the app
+        run: |
+          make app
+          ditto -c -k --keepParent DSPMonitor.app DSPMonitor-macos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DSPMonitor-macos
+          path: DSPMonitor-macos.zip
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v4
+
+      # ALSA only for the reference implementation's audio backend.
+      - name: Install PipeWire, FFTW and Rust
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libpipewire-0.3-dev libfftw3-dev libasound2-dev pkg-config curl ca-certificates build-essential
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build the reference filter harness
+        run: cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml
+
+      - name: Build
+        run: make build
+
+      - name: Test
+        run: make test
+
+      - name: Check the example config
+        run: .build/release/dspmonitor --check packaging/config.json
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          build_arch: ${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}
+
+      # FFTW takes minutes to build; keep vcpkg's output between runs.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}\.build\vcpkg-cache
+          key: vcpkg-fftw3-${{ matrix.arch }}-windows-static-md-v1
+
+      - name: Build and test
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\.build\vcpkg-cache
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          .\packaging\windows\build.ps1 -Test
+
+      - name: Check the example config
+        shell: pwsh
+        run: .\dist\DSPMonitor-windows-${{ matrix.arch }}\check.ps1 packaging\config.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DSPMonitor-windows-${{ matrix.arch }}
+          path: dist/DSPMonitor-windows-${{ matrix.arch }}.zip
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            DSPMonitor-macos.zip
+            DSPMonitor-windows-x64.zip
+            DSPMonitor-windows-arm64.zip

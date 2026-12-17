@@ -26,7 +26,12 @@ DSPMonitor is a digital signal processing engine for macOS (CoreAudio), Linux (P
 
 ```bash
 make                          # macOS: builds DSPMonitor.app | Linux: builds dspmonitor
+make test                     # the test suite
 ```
+
+`.github/workflows/ci.yml` builds and tests on macOS, Linux, Windows x64 and
+Windows ARM64. A `v*` tag also publishes the macOS app and both Windows
+packages as a release.
 
 ### Windows
 
