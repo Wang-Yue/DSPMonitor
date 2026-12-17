@@ -93,7 +93,7 @@ function Show-Endpoints([object[]]$Endpoints) {
 function Install-Files([string]$Dll) {
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
   Copy-Item -LiteralPath $Dll -Destination $InstallDir -Force
-  foreach ($script in @('common.ps1', 'uninstall.ps1', 'Uninstall.cmd', 'README.txt')) {
+  foreach ($script in @('common.ps1', 'uninstall.ps1', 'Uninstall.cmd', 'check.ps1', 'Check.cmd', 'README.txt')) {
     $source = Join-Path $PSScriptRoot $script
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $InstallDir -Force }
   }
@@ -214,6 +214,7 @@ try {
   Write-Host "DSPMonitor is installed on $($endpoint.Name)."
   Write-Host "  Configuration: $ConfigPath (applied whenever it is saved)"
   Write-Host "  Log:           $LogPath"
+  Write-Host "  Check config:  $(Join-Path $InstallDir 'Check.cmd')"
   Write-Host "  Uninstall:     $(Join-Path $InstallDir 'Uninstall.cmd')"
   Wait-ForKey $Elevated
 } catch {

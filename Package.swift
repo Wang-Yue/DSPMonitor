@@ -50,7 +50,7 @@ func dspLib(backend: Target.Dependency) -> Target {
     .target(name: "CDSPMonitorAPO", linkerSettings: [.linkedLibrary("ole32")]),
     .target(
       name: "DSPMonitorAPO",
-      dependencies: ["CDSPMonitorAPO", "DSPWindowsAPO", "DSPConfig", "DSPLogging"],
+      dependencies: ["CDSPMonitorAPO", "DSPWindowsAPO", "DSPConfig", "DSPPipeline", "DSPLogging"],
       swiftSettings: libSettings
     ),
   ]

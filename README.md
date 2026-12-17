@@ -115,6 +115,11 @@ sent to it through DSPMonitor first. The DAC keeps its own volume control, and
   device change reopens the streams. Invalid or half-edited JSON is rejected
   and the running configuration stays. `systemctl --user reload dspmonitor`
   (SIGHUP) re-reads the file on demand.
+- **Config check**: `dspmonitor --check [path]` checks a config without
+  running it, at 44.1, 48 and 96 kHz in stereo (`--rates 48000,96000`,
+  `--channels 6` to change that). It builds every filter, so above-Nyquist
+  biquads and missing FIR files are caught too, and exits with 1 if any rate
+  fails. The Windows package has the same check as `Check.cmd`.
 
 To record what actually reaches the DAC, link a recorder to the DAC's monitor
 ports by hand (for example with `pw-link`). A monitor capture that is left to

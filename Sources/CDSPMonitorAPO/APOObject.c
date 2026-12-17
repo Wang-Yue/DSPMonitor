@@ -1,6 +1,6 @@
 // COM plumbing for the DSPMonitor APO: the object layout, its vtables,
 // QueryInterface and reference counting (with aggregation, which the audio
-// engine uses), the class factory, and the two DLL exports. It holds no
+// engine uses), the class factory, and the two COM DLL exports. It holds no
 // APO logic: each APO method forwards to a Swift function (the
 // `dspapo_swift_*` declarations below) along with the instance's slot.
 
@@ -8,6 +8,8 @@
 
 #pragma comment(linker, "/EXPORT:DllGetClassObject,PRIVATE")
 #pragma comment(linker, "/EXPORT:DllCanUnloadNow,PRIVATE")
+// Swift's configuration check, for packaging/windows/check.ps1.
+#pragma comment(linker, "/EXPORT:dspmonitor_check_config")
 
 // MARK: Identifiers
 

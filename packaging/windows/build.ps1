@@ -114,7 +114,7 @@ if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurs
 New-Item -ItemType Directory -Path $package -Force | Out-Null
 
 Copy-Item -LiteralPath (Join-Path $binPath 'DSPMonitorAPO.dll') -Destination $package
-foreach ($file in @('install.ps1', 'uninstall.ps1', 'common.ps1', 'Install.cmd', 'Uninstall.cmd', 'README.txt')) {
+foreach ($file in @('install.ps1', 'uninstall.ps1', 'common.ps1', 'check.ps1', 'Install.cmd', 'Uninstall.cmd', 'Check.cmd', 'README.txt')) {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $package
 }
 Copy-Item -LiteralPath (Join-Path $repository 'packaging\config.json') -Destination $package

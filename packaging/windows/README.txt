@@ -29,6 +29,13 @@ invalid, audio passes through unchanged (and the running configuration is
 kept when an edit is invalid); the reason is in
 C:\ProgramData\DSPMonitor\DSPMonitorAPO.log.
 
+To check a configuration without applying it, run Check.cmd (also copied
+to C:\Program Files\DSPMonitor). It tries the file at 44.1, 48 and 96 kHz
+in stereo, building every filter, and lists what is wrong at each rate:
+
+    .\check.ps1                                   (the file DSPMonitor uses)
+    .\check.ps1 my-config.json -Rates 48000,96000 -Channels 6
+
 Uninstall
 ---------
 Run Uninstall.cmd (also copied to C:\Program Files\DSPMonitor). It restores

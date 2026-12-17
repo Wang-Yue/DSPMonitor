@@ -45,37 +45,87 @@ private func ensureConfigExists(at url: URL) throws {
   logger.info("Created starter config at \(url.path)")
 }
 
-private func parseArgs() -> (configURL: URL, listDevices: Bool) {
+private struct Options {
   var configURL = defaultConfigURL()
   var listDevices = false
+  /// Check the config file offline instead of running it.
+  var check = false
+  var rates = ConfigCheck.defaultFormats.map(\.sampleRate)
+  var channels = 2
+}
+
+private func usageError(_ message: String) -> Never {
+  print("\(message) (see --help)")
+  exit(2)
+}
+
+private func parseArgs() -> Options {
+  var options = Options()
   let args = Array(CommandLine.arguments.dropFirst())
   var i = 0
+  func value(of flag: String) -> String {
+    guard i + 1 < args.count else { usageError("\(flag) needs a value") }
+    i += 1
+    return args[i]
+  }
   while i < args.count {
     switch args[i] {
     case "--config", "-c":
-      if i + 1 < args.count {
-        configURL = URL(fileURLWithPath: args[i + 1])
-        i += 1
-      }
+      options.configURL = URL(fileURLWithPath: value(of: args[i]))
     case "--list-devices":
-      listDevices = true
+      options.listDevices = true
+    case "--check":
+      options.check = true
+      // `--check <path>` is `--check --config <path>`.
+      if i + 1 < args.count, !args[i + 1].hasPrefix("-") {
+        options.configURL = URL(fileURLWithPath: value(of: "--check"))
+      }
+    case "--rates":
+      guard let rates = ConfigCheck.rates(value(of: "--rates")) else {
+        usageError("--rates takes sample rates separated by commas, such as 44100,48000")
+      }
+      options.rates = rates
+    case "--channels":
+      guard let channels = Int(value(of: "--channels")), channels > 0 else {
+        usageError("--channels takes a positive channel count")
+      }
+      options.channels = channels
     case "--help", "-h":
       print(
         """
         Usage: dspmonitor [options]
+               dspmonitor --check [path] [--rates 44100,48000,96000] [--channels 2]
 
         Options:
           -c, --config <path>   Path to JSON config (default: ~/.config/dspmonitor/config.json)
               --list-devices    List the PipeWire sinks that can be filtered and exit
+              --check [path]    Check the config at each rate and exit: 0 if it is valid
+                                everywhere, 1 if not. Builds every filter, so missing
+                                or unreadable FIR files are reported too.
+              --rates <list>    Rates for --check (default: 44100,48000,96000)
+              --channels <n>    Channel count for --check (default: 2)
           -h, --help            Show this help message
         """)
       exit(0)
     default:
-      break
+      usageError("Unknown option \(args[i])")
     }
     i += 1
   }
-  return (configURL, listDevices)
+  return options
+}
+
+/// `--check`: report on the config file and exit.
+private func check(_ options: Options) -> Never {
+  let path = options.configURL.path
+  guard let json = try? String(contentsOf: options.configURL, encoding: .utf8) else {
+    print("Cannot read \(path)")
+    exit(1)
+  }
+  let formats = options.rates.map { StreamFormat(sampleRate: $0, channels: options.channels) }
+  let result = ConfigCheck(json: json, formats: formats)
+  print("\(path)\n\(result)")
+  exit(result.passed ? 0 : 1)
 }
 
 @main
@@ -86,9 +136,11 @@ struct DSPMonitorDaemon {
     Logger.setHandler { record in
       FileHandle.standardOutput.write(Data((record.formatted + "\n").utf8))
     }
-    let (configURL, listDevices) = parseArgs()
+    let options = parseArgs()
+    let configURL = options.configURL
+    if options.check { check(options) }
 
-    if listDevices {
+    if options.listDevices {
       do {
         let sinks = try PipeWireBackend.sinks()
         if sinks.isEmpty { print("No PipeWire sinks found.") }
