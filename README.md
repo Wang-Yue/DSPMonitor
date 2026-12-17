@@ -1,137 +1,127 @@
 # DSPMonitor
 
-DSPMonitor is a digital signal processing engine for macOS (CoreAudio), Linux (PipeWire), and Windows (Audio Processing Object). On macOS, it provides a native SwiftUI app that captures a CoreAudio output device with a Process Tap, runs the audio through the DSP pipeline, and sends the processed audio to the output. On Linux, it runs as a headless daemon (`dspmonitor`) that WirePlumber inserts as a filter in front of your output device, so everything played on that device is processed. On Windows, an endpoint effects APO processes shared-mode playback on a selected render endpoint.
+DSPMonitor is a real-time audio DSP engine written in Swift. It processes
+everything your computer plays on one output device, using filters, mixers
+and convolution described in a JSON configuration.
 
+| Platform | Runs as | Processes |
+|---|---|---|
+| macOS | A SwiftUI app | One CoreAudio output device, captured with a process tap |
+| Linux | A headless daemon (`dspmonitor`) | One output device, via a WirePlumber filter in front of it |
+| Windows | An endpoint effect (APO) | Shared-mode playback on the playback devices you choose |
 
-## Requirements
+- [Install and run](#install-and-run): [macOS](#macos), [Linux](#linux), [Windows](#windows)
+- [Configuration](#configuration)
+- [macOS app features](#macos-app-features)
+- [Development](#development)
+- [Architecture](#architecture)
+
+## Install and run
 
 ### macOS
-- macOS 26 or later
-- Swift 6.2 or later (the package uses strict memory safety)
-- A CoreAudio output device with at least two channels
 
-### Linux (PipeWire)
-- Swift 6.2 or later
-- PipeWire (`libpipewire-0.3-dev` / `pipewire-devel`) and WirePlumber
-- FFTW (`libfftw3-dev` / `fftw-devel`)
-
-### Windows
-- Windows 10 version 1803 or later (x64 or ARM64)
-- To build: Swift 6.2 or later, Visual Studio C++ tools and the Windows SDK,
-  and git (the build script fetches vcpkg and FFTW if needed)
-- To run: the Microsoft Visual C++ runtime for your architecture
-
-
-## Building
+Requires macOS 26 or later, Swift 6.2 or later, and a CoreAudio output
+device with at least two channels.
 
 ```bash
-make                          # macOS: builds DSPMonitor.app | Linux: builds dspmonitor
-make test                     # the test suite
+make            # builds DSPMonitor.app in the repository
+make run        # builds and opens it
+make install    # copies it to /Applications
 ```
 
-`.github/workflows/ci.yml` builds and tests on macOS, Linux, Windows x64 and
-Windows ARM64. A `v*` tag also publishes the macOS app and both Windows
-packages as a release.
+Pick the output device in the app. The pipeline is edited in the app, so no
+config file is needed on macOS.
 
-### Windows
+### Linux
 
-From a PowerShell terminal in the repository:
+Requires Swift 6.2 or later, PipeWire with WirePlumber, and FFTW:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1        # add -Test to run the tests too
-powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Arch x64   # or -Arch arm64: cross-compile
-```
-
-This builds one self-contained `DSPMonitorAPO.dll` (static Swift runtime and
-FFTW) for this PC's architecture, or the one `-Arch` names, and stages a
-package in `dist\DSPMonitor-windows-<arch>` plus a zip of it.
-Copy the package to the target machine and double-click `Install.cmd`. It asks
-for administrator rights, lists your playback devices and installs DSPMonitor
-on the one you pick (`Install.cmd -Device Speakers` skips the question,
-`Install.cmd -List` only lists). It copies the APO to
-`C:\Program Files\DSPMonitor`, adds it after any effects the device already
-has, saves the previous settings and restarts Windows Audio.
-
-Edit `%ProgramData%\DSPMonitor\config.json` to configure filters; no `device`
-section is needed, since the sample rate and channel count come from the audio
-engine. The APO applies the file whenever it is saved. A config that does not
-parse or validate is reported in `%ProgramData%\DSPMonitor\DSPMonitorAPO.log`
-and the running pipeline is kept. The installer only writes a default config
-when none exists.
-
-To uninstall, run `C:\Program Files\DSPMonitor\Uninstall.cmd` (`-Device` for
-one device, `-RemoveConfig` to delete the config and log too). It restores each
-device's previous effect settings.
-
-The APO only processes shared-mode playback; exclusive-mode streams bypass the
-Windows audio engine.
-
-### Other Build Commands
 ```bash
-make build                    # Compiles the binary without packaging
-make install                  # macOS: copies to /Applications/ | Linux: installs binary, config & systemd service
-make test                     # Runs tests (Pure Swift engine only)
-make bench                    # Runs benchmarks (Pure Swift engine only)
-make clean                    # Removes all build artifacts
+sudo apt install libpipewire-0.3-dev libfftw3-dev pkg-config     # Debian/Ubuntu
+sudo dnf install pipewire-devel fftw-devel pkgconf-pkg-config    # Fedora
 ```
 
-## Linux PipeWire Backend
+```bash
+make            # builds .build/release/dspmonitor
+make install    # installs and starts it as a systemd user service
+```
 
-On Linux, `dspmonitor` runs as a WirePlumber *smart filter* on one output
-device (a USB DAC, say). There is no extra device to pick: you choose the DAC
-in your desktop's Sound Settings as usual, and WirePlumber routes everything
-sent to it through DSPMonitor first. The DAC keeps its own volume control, and
+`make install` installs:
+
+- `~/.local/bin/dspmonitor`
+- `~/.config/systemd/user/dspmonitor.service`
+- `~/.config/dspmonitor/config.json` (only if it doesn't exist yet)
+
+It then enables and starts the service with `systemctl --user`. Use
+`make run` to run the daemon in the foreground instead.
+
+`dspmonitor` runs as a WirePlumber *smart filter* on one output device (a USB
+DAC, say). There is no extra device to pick. You choose the DAC in your
+desktop's Sound Settings as usual, and WirePlumber routes everything sent to
+it through DSPMonitor first. The DAC keeps its own volume control, and
 `wpctl status` lists DSPMonitor under *Filters*.
 
-```
- apps ──▶ USB DAC (as chosen in Sound Settings)
-             │  WirePlumber inserts the filter in front of the DAC
-             ▼
-   capture pw_stream (Audio/Sink, filter.smart)
-             │  RenderEngine.render ──▶ Pipeline.process ──▶ SampleRing
-             ▼
-   playback pw_stream (passive, triggered by the capture side)
-             │
-             ▼
-          USB DAC
-```
-
-- **Which device**: `device.name` is matched against a sink's description (as
-  shown in Sound Settings) or its `node.name`; `dspmonitor --list-devices`
-  prints both. Without a name, the filter follows the default sink and moves
-  when the default changes.
-- **Format follows the graph**: the filter has the DAC's channel count and
-  channel positions, and runs at whatever rate the PipeWire graph runs at.
-  When the rate changes (for example, PipeWire switches to 44.1 kHz for a
-  44.1 kHz stream, or `clock.force-rate` is set), the pipeline is rebuilt for
-  the new rate while the streams keep running. When the channel count changes
-  (a new card profile, say), the streams are reopened.
-- **Hot-plug**: if the DAC goes away, the engine retries about once a second
-  and starts again when the DAC comes back.
-- **Automatic startup**: `make install` installs:
-  - `~/.local/bin/dspmonitor`
-  - `~/.config/systemd/user/dspmonitor.service`
-  - `~/.config/dspmonitor/config.json` (if not already present)
-  and enables/starts `dspmonitor.service` via `systemctl --user`.
-- **Live config hot-reload**: Edit `~/.config/dspmonitor/config.json` and save.
-  `dspmonitor` watches the file with inotify (also through a symlink, and
-  however the editor saves) and applies the change at once: filter, mixer and
-  pipeline changes rebuild the pipeline while the streams keep running, and a
-  device change reopens the streams. Invalid or half-edited JSON is rejected
-  and the running configuration stays. `systemctl --user reload dspmonitor`
-  (SIGHUP) re-reads the file on demand.
-- **Config check**: `dspmonitor --check [path]` checks a config without
-  running it, at 44.1, 48 and 96 kHz in stereo (`--rates 48000,96000`,
-  `--channels 6` to change that). It builds every filter, so above-Nyquist
-  biquads and missing FIR files are caught too, and exits with 1 if any rate
-  fails. The Windows package has the same check as `Check.cmd`.
+| Command | Does |
+|---|---|
+| `dspmonitor` | Runs with `~/.config/dspmonitor/config.json` |
+| `dspmonitor --config <path>` | Runs with another config file |
+| `dspmonitor --list-devices` | Lists output devices with the names `device.name` can match |
+| `dspmonitor --check [path]` | Checks a config without running it (see [Checking a config](#checking-a-config)) |
+| `systemctl --user reload dspmonitor` | Re-reads the config file (SIGHUP) |
+| `journalctl --user -u dspmonitor` | Shows the log |
 
 To record what actually reaches the DAC, link a recorder to the DAC's monitor
-ports by hand (for example with `pw-link`). A monitor capture that is left to
-WirePlumber is redirected to the filter's own monitor, which carries the
-unprocessed signal.
+ports by hand, for example with `pw-link`. If WirePlumber connects a monitor
+capture, it uses the filter's own monitor, which carries the unprocessed
+signal.
 
-### Minimal Linux Config (`~/.config/dspmonitor/config.json`)
+### Windows
+
+Runs on Windows 10 version 1803 or later, x64 or ARM64, and needs the
+Microsoft Visual C++ runtime for that architecture. Building needs Swift 6.2
+or later, the Visual Studio C++ tools, the Windows SDK and git. The build
+script fetches vcpkg and FFTW if needed.
+
+**Build.** From PowerShell in the repository:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1             # this PC's architecture
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Test       # also run the tests
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Arch x64   # cross-compile (x64 or arm64)
+```
+
+This builds one self-contained `DSPMonitorAPO.dll`, with the Swift runtime
+and FFTW linked in statically. It stages a package in
+`dist\DSPMonitor-windows-<arch>` and also zips it.
+
+**Install.** Copy the package to the target PC and double-click
+`Install.cmd`. It asks for administrator rights, lists your playback devices,
+and installs DSPMonitor on the one you pick. The installer:
+
+- copies the APO to `C:\Program Files\DSPMonitor`;
+- adds it after any effects the device already has;
+- saves the device's previous settings;
+- restarts Windows Audio.
+
+| Command | Does |
+|---|---|
+| `Install.cmd -Device Speakers` | Installs on the named device without asking |
+| `Install.cmd -List` | Only lists playback devices |
+| `Check.cmd [path]` | Checks a config (see [Checking a config](#checking-a-config)) |
+| `C:\Program Files\DSPMonitor\Uninstall.cmd` | Removes DSPMonitor and restores each device's previous effects |
+| `Uninstall.cmd -Device Speakers` | Removes it from one device only |
+| `Uninstall.cmd -RemoveConfig` | Also deletes the config and log |
+
+The config is `%ProgramData%\DSPMonitor\config.json`, and errors are logged
+to `%ProgramData%\DSPMonitor\DSPMonitorAPO.log`. The installer writes a
+default config only if none exists.
+
+The APO only sees shared-mode playback. Exclusive-mode streams bypass the
+Windows audio engine and are not processed.
+
+## Configuration
+
+On Linux and Windows the pipeline is a JSON file. A minimal one:
 
 ```json
 {
@@ -140,83 +130,187 @@ unprocessed signal.
     "chunksize": 1024
   },
   "filters": {},
+  "mixers": {},
   "pipeline": []
 }
 ```
 
-The `device` section names one output device (omit `name` for the system
-default) and the processing chunk size. Sample rate and channel count are not
-configured: they are read from the device, and the engine follows the device
-when either changes.
+- **`device`** names one output device and sets the processing chunk size in
+  frames.
+  - On Linux, `name` is matched against a sink's description (as shown in
+    Sound Settings) or its `node.name`. Without a name, the filter follows the
+    default sink and moves when the default changes.
+  - On Windows the section is optional and ignored. The APO is attached to
+    devices by the installer, and the audio engine sets the chunk size.
+- **`filters`** and **`mixers`** define named processing blocks. Filters are
+  `Gain`, `Volume`, `Loudness`, `Delay`, `Conv`, `Biquad` and `BiquadCombo`.
+  Mixers route and sum channels and can change the channel count.
+- **`pipeline`** is the ordered list of steps. Each step is a filter chain on
+  some channels, or a mixer. The channel count must end where it started.
 
-Because the format is only known at run time, filter names, mixer names (and
-the step names that refer to them) and conv filenames may contain the tokens
-`$samplerate$` and `$channels$`. They are replaced with the device's values
-whenever the configuration is checked against and built for a format, so
-`fir_$samplerate$` becomes `fir_44100` and `/path/to/filter_$samplerate$.raw`
-becomes `/path/to/filter_44100.raw`. After a format change the configuration
-is resolved again and picks up the files for the new rate.
+### Format comes from the device
 
-### FFT Backend
+Sample rate and channel count are not configured. They are read from the
+device, and the engine follows the device when either one changes. There is
+no sample-rate conversion.
 
-The library's real FFT (`DSPFFT`) comes in double precision (`RealFFT<Double>`, used by convolution) and single precision (`RealFFT<Float>`, used by the spectrum analyzer). It uses vDSP from Accelerate on Apple platforms. On systems without Accelerate it uses [FFTW](https://www.fftw.org), linking both `libfftw3` and `libfftw3f` (`brew install fftw` or `apt install libfftw3-dev`). To build or test with FFTW on macOS, enable the `FFTW` package trait:
+- On Linux, the filter has the DAC's channel count and channel positions, and
+  runs at the rate the PipeWire graph runs at. When the rate changes (for
+  example, PipeWire switches to 44.1 kHz for a 44.1 kHz stream, or
+  `clock.force-rate` is set), the pipeline is rebuilt for the new rate while
+  the streams keep running. When the channel count changes (a new card
+  profile, say), the streams are reopened.
+- On Windows, the format is the one the audio engine negotiates with the APO.
+- On macOS, it is the device's format. The app's Sample Rate picker can change
+  it.
+
+Because the format is only known at run time, these may contain the tokens
+`$samplerate$` and `$channels$`:
+
+- filter names;
+- mixer names, and the step names that refer to them;
+- `Conv` filenames.
+
+The tokens are replaced with the device's values whenever the configuration
+is built for a format. So `fir_$samplerate$` becomes `fir_44100`, and
+`/path/to/filter_$samplerate$.raw` becomes `/path/to/filter_44100.raw`.
+After a format change the configuration is resolved again and picks up the
+files for the new rate.
+
+### Live reload
+
+Save the file and the change applies at once. Filter, mixer and pipeline
+changes swap in a new pipeline without interrupting playback, and running
+filters keep their state.
+
+- On Linux, `dspmonitor` watches the file with inotify, also through a symlink
+  and however the editor saves. A `device` change reopens the streams.
+- On Windows, the APO watches `config.json`.
+
+A config that doesn't parse or validate is rejected, and the running pipeline
+stays. On Linux the error goes to the journal; on Windows it goes to
+`DSPMonitorAPO.log`. If the device disappears, the engine retries about once
+a second and starts again when it comes back.
+
+### Checking a config
+
+`dspmonitor --check [path]` on Linux, or `Check.cmd [path]` on Windows, checks
+a config without running it. Without a path, each uses the installed config.
+It checks every rate given, in stereo by default. The rates default to
+44.1, 48 and 96 kHz.
+
+```bash
+dspmonitor --check config.json --rates 48000,96000 --channels 6
+```
+
+```powershell
+Check.cmd config.json -Rates 48000,96000 -Channels 6
+```
+
+It builds every filter, so it also catches biquads above Nyquist and missing
+FIR files. It prints a line for each format. It exits with 0 if the config is
+valid at every format, and with 1 if any format fails.
+
+## macOS app features
+
+### Stereo image
+- **Stereo width**: from mono to extra-wide, or swapped channels.
+- **Mid/side**: encode and decode mid/side signals.
+- **Phase inversion**: flip the polarity of left, right or both channels.
+- **Crossfeed**: 5 levels, for headphones.
+
+### Equalization
+- **Visual EQ editor**: an interactive frequency response graph with
+  draggable band handles.
+- **Presets**: import AutoEq and EqualizerAPO presets, or CSV files.
+- **13 biquad types**: peaking, shelving, notch, pass filters and more.
+- **Graphic EQ**: 2 to 64 bands, spread evenly in octaves over a frequency
+  range you choose, each ±40 dB.
+- **Convolution**: import impulse responses (WAV; raw 64/32-bit float or
+  16/32-bit integer; text), one file per sample rate. The stage uses the file
+  that matches the device rate, or the closest one.
+- **Loudness compensation**: boosts bass and treble at low volume.
+- **De-emphasis**: for CDs mastered with pre-emphasis.
+- **DC protection**: a 7 Hz high-pass filter.
+
+### Editable chain
+- **Stages**: add, remove, rename and reorder stages from the sidebar. A stage
+  type can appear more than once.
+- **Multichannel**: each stage picks the channels it acts on, and stereo
+  stages pick their left/right pair. A matrix mixer stage can change the
+  channel count. The end of the chain is fitted to the output device.
+- **Split width**: widen or narrow only the band above a crossover.
+- **Biquad Combo**: Butterworth and Linkwitz-Riley crossovers, a tilt EQ, or
+  an N-point parametric EQ (a low shelf, any number of peaks, a high shelf).
+- **Delay**: in ms, µs, s, samples or mm, with optional subsample precision.
+- **Faders**: a main volume plus four aux faders. A Volume stage applies an
+  aux fader to the channels you choose, for example to trim a subwoofer, with
+  smooth ramps and a level limit. Loudness compensation can follow any fader.
+- **Live editing**: slider moves update the running chain without a restart
+  or a click.
+
+### Room correction
+- **Sweep measurement**: a logarithmic sine sweep, on any input and output
+  device and channel, with a `.frd`/`.txt` microphone calibration file.
+- **Averaging**: average measurements from several listening positions.
+- **Plots**: magnitude, phase, impulse response, group delay and waterfall.
+- **Target curves**: flat, B&K or Harman, shown with the measurement and the
+  predicted result.
+- **Auto PEQ**: fit peaking filters to the target, and save them as an EQ
+  preset.
+- **FIR correction**: design a correction filter for every standard rate
+  from 32 kHz up, and save it as a convolution preset.
+- **Subwoofer assist**: suggests a sub delay and crossover from mains-only
+  and sub-only measurements.
+
+### Monitoring
+- **Meters and scopes**: peak/RMS meters, a VU meter, a spectrum analyser,
+  a spectroscope and a vector scope.
+- **Signal chain view**: the stages in order, and a graph of every channel,
+  filter and mixer.
+- **Mini player**: a compact floating window with volume, mute and levels,
+  shown when the main window is minimized.
+
+## Development
+
+```bash
+make build          # build only (MODE=debug for a debug build)
+make test           # run the test suite
+make bench          # filter benchmarks in release mode
+make clean          # remove build artifacts
+make help           # list all targets
+```
+
+`make bench` builds the Rust comparison harness in `Tests/RustHarnesses`
+first, so it needs `cargo`. On Windows, `build.ps1 -Test` runs the tests.
+
+`.github/workflows/ci.yml` builds and tests on macOS, Linux, Windows x64 and
+Windows ARM64, and checks the example config. Pushing a `v*` tag also
+publishes the macOS app and both Windows packages as a release.
+
+### FFT backend
+
+The library's real FFT (`DSPFFT`) has a double-precision version,
+`RealFFT<Double>`, used by convolution. It also has a single-precision
+version, `RealFFT<Float>`, used by the spectrum analyzer. On Apple platforms
+it uses vDSP from Accelerate. Elsewhere it uses [FFTW](https://www.fftw.org),
+linking both `libfftw3` and `libfftw3f`. To build or test with FFTW on macOS
+(`brew install fftw`), enable the `FFTW` package trait:
 
 ```bash
 swift test --traits FFTW
 ```
 
-FFTW is licensed under the GPL, so a binary built with FFTW is covered by the GPL. The default macOS build does not link FFTW.
+FFTW is licensed under the GPL, so a binary built with FFTW is covered by the
+GPL. This applies to the Linux and Windows builds. The default macOS build
+does not link FFTW.
 
-## What You Can Do
+## Architecture
 
-DSPMonitor empowers you to take full control of your audio experience with a suite of professional-grade DSP features, inspired by high-end audio hardware like the RME ADI-2 DAC.
+All three platforms share one engine, from config parsing to the `Pipeline`.
+Only the code that moves audio in and out differs.
 
-### Tailor Your Stereo Image
-- **Stereo Width**: Adjust the stereo width from mono to extra-wide, or swap channels.
-- **Mid/Side Processing**: Encode and decode mid/side signals to manipulate spatial information.
-- **Phase Inversion**: Correct poorly mastered recordings by flipping the polarity of left, right, or both channels.
-
-### Optimize for Headphones
-- **Crossfeed**: Enjoy a more natural, speaker-like listening experience on headphones with 5 levels of customizable crossfeed.
-
-### Precision Equalization
-- **Visual EQ Editor**: Fine-tune your sound with an interactive frequency response graph. Drag handles to adjust bands directly.
-- **AutoEq & CSV Support**: Import presets from AutoEq or EqualizerAPO to easily apply headphone or room corrections.
-- **13 Filter Types**: Support for peaking, shelving, notch, and pass filters.
-- **Graphic EQ**: 2 to 64 bands spread evenly in octaves over a frequency range you choose, each ±40 dB.
-- **Convolution**: Import impulse responses (WAV, raw 64/32-bit float, 16/32-bit integer or text), one file per sample rate, and apply them as a pipeline stage. The stage uses the file matching the device rate, or the closest one.
-
-### Restore and Protect
-- **Loudness Compensation**: Automatically boost bass and treble at lower volumes to match human hearing curves (Fletcher-Munson).
-- **Emphasis Control**: Fix bright old CDs recorded with pre-emphasis by applying the correct de-emphasis filter.
-- **DC Protection**: Protect your speakers and headphones from harmful DC signals with a zero-latency high-pass filter at 7 Hz.
-
-### Build Your Own Chain
-- **Editable Pipeline**: Add, remove, rename and reorder stages from the sidebar. Stages of the same type can appear more than once.
-- **Multichannel**: Each stage picks the channels it acts on, and stereo stages pick their left/right pair. A matrix mixer stage can change the channel count; the end of the chain is fitted to the output device automatically.
-- **Split Width**: Widen or narrow only the high band above a crossover, keeping the bass centred.
-- **Crossovers and Tilt**: A Biquad Combo stage builds Butterworth and Linkwitz-Riley crossovers, a tilt EQ, or an N-point parametric EQ (a low shelf, any number of peaks, and a high shelf).
-- **Time Alignment**: A Delay stage delays chosen channels in ms, µs, s, samples or mm, with optional subsample precision.
-- **Volume Faders**: A main volume plus four aux faders. A Volume stage applies an aux fader to the channels you choose, for example to trim a subwoofer or a pair of rear speakers, with smooth ramps and a level limit. Loudness compensation can follow any fader.
-- **Live Editing**: Moving a slider updates the running chain without a restart, and filters keep their state, so there are no clicks or dropouts.
-
-### Correct Your Room
-- **Sweep Measurement**: Play a logarithmic sine sweep through your speakers and record it with a microphone, on any input and output device and channel. A REW-style `.frd`/`.txt` calibration file corrects for the mic.
-- **Multi-Position Averaging**: Measure several listening positions and average them into one response.
-- **Plots**: Magnitude, phase, impulse response, group delay and a waterfall (cumulative spectral decay) to see room resonances ring.
-- **Target Curves**: Flat, B&K or Harman, shown with the measurement and the predicted result on the EQ graph.
-- **Auto PEQ**: Fit peaking filters that bring the measurement to the target, and save them as an EQ preset.
-- **FIR Correction**: Design a correction filter for every standard rate from 32 kHz up and save it as a convolution preset.
-- **Subwoofer Assist**: Compare mains-only and sub-only measurements to suggest the sub delay and a crossover.
-
-### See What You Hear
-- **Meters and Scopes**: Peak/RMS level meters, a VU meter, a spectrum analyser, a spectroscope and a vector scope.
-- **Signal Chain Overview**: The dashboard shows the stages in order, and a detailed graph of every channel, filter and mixer.
-- **Mini Player**: Minimizing the main window opens a compact floating player with volume, mute and levels.
-
-## Audio System Design
-
-### Signal path
+### Signal path (macOS)
 
 ```
  apps ──▶ output device ──▶ process tap (muted, excludes DSPMonitor)
@@ -279,6 +373,32 @@ rate and channel count, read when the session opens. DSPMonitor never sets
 the rate itself unless asked to (the app's Sample Rate picker); when the
 device changes format, the engine rebuilds for the new one (see *Session
 lifecycle and monitoring*).
+
+### Linux and Windows
+
+On Linux, the same `RenderEngine` and `SampleRing` sit between two PipeWire
+streams instead of two IOProcs:
+
+```
+ apps ──▶ USB DAC (as chosen in Sound Settings)
+             │  WirePlumber inserts the filter in front of the DAC
+             ▼
+   capture pw_stream (Audio/Sink, filter.smart)
+             │  RenderEngine.render ──▶ Pipeline.process ──▶ SampleRing
+             ▼
+   playback pw_stream (passive, triggered by the capture side)
+             │
+             ▼
+          USB DAC
+```
+
+On Windows, the audio engine calls the APO with interleaved `Float32`
+buffers at a fixed format and processes them in place, so there is no ring.
+`APOProcessor` (in `DSPWindowsAPO`, free of COM so it is tested on every
+platform) runs the pipeline on the audio engine's thread. It follows the
+same real-time rules as below, and gets new pipelines through the same
+`PipelineHandoff`. The COM object is a small C shim (`CDSPMonitorAPO`) over
+Swift exports in `DSPMonitorAPO`.
 
 ### Threads and ownership
 
@@ -384,7 +504,9 @@ chain, are migrated to the editable list on load.
 
 ### Telemetry
 
-After each chunk, the IO thread stores per-channel RMS and peak levels
+Telemetry is off by default. The macOS app turns it on with
+`DSPEngine.setTelemetryEnabled(_:)`; the Linux daemon and the Windows APO
+leave it off. When it is on, after each chunk the IO thread stores per-channel RMS and peak levels
 (before and after the pipeline) in atomics, and writes the samples into an
 overwriting `HistoryRing`. Neither side waits or retries. The control side
 snapshots the ring and computes the spectrum (a Hann-windowed FFT), the
