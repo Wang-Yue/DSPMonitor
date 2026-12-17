@@ -19,6 +19,8 @@ public actor SwiftDSPEngine {
   private let backend: any AudioBackend
   /// Shared by every session, so volume and mute survive restarts.
   private let processingParams = ProcessingParameters()
+  /// Whether sessions publish levels and history (see `setTelemetryEnabled`).
+  private var telemetryEnabled = false
   private static let monitorInterval: Duration = .milliseconds(500)
   private static let monitorLeeway: Duration = .milliseconds(50)
   /// How often to look for the device again while waiting for it.
@@ -167,6 +169,17 @@ public actor SwiftDSPEngine {
 
   // MARK: Telemetry
 
+  /// Turn signal telemetry (levels, spectrum, samples) on or off. Off by
+  /// default: it is measured on the audio thread for every chunk, which is
+  /// wasted CPU without a UI to show it. While off, levels read as silence
+  /// and the spectrum and samples stop updating. Survives restarts.
+  public func setTelemetryEnabled(_ enabled: Bool) {
+    telemetryEnabled = enabled
+    session?.render.telemetry.enabled.store(enabled, ordering: .relaxed)
+  }
+
+  public var isTelemetryEnabled: Bool { telemetryEnabled }
+
   /// Levels of the latest chunk on both sides (empty when not running).
   public func getVuLevels() -> VuLevels {
     guard let telemetry = session?.render.telemetry else {
@@ -227,6 +240,7 @@ public actor SwiftDSPEngine {
         onEvent: { [weak self] in
           Task { await self?.poll() }
         })
+      session?.render.telemetry.enabled.store(telemetryEnabled, ordering: .relaxed)
     } catch let error as EngineSession.OpenError {
       try failed(at: format, error)
     } catch {

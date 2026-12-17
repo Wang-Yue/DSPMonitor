@@ -62,6 +62,13 @@ public actor DSPEngine {
 
   // MARK: Telemetry
 
+  /// Measure levels and keep sample history for `getVuLevels`,
+  /// `getSpectrum` and `getSamples`. Off by default (it costs CPU on the
+  /// audio thread); a UI that shows them turns it on.
+  public func setTelemetryEnabled(_ enabled: Bool) async {
+    await engine.setTelemetryEnabled(enabled)
+  }
+
   public func getVuLevels() async -> VuLevels {
     await engine.getVuLevels()
   }

@@ -58,6 +58,8 @@ final class AppState {
     log.info("Initializing...")
 
     let engine = DSPEngine()
+    // The dashboard shows meters, spectrum and scopes.
+    Task { await engine.setTelemetryEnabled(true) }
     let settings = AudioSettings()
     let pipeline = PipelineStore()
     let devices = AudioDeviceManager(engine: engine, settings: settings)

@@ -17,7 +17,8 @@
 //     The old pipeline is freed on the control side.
 //   * `fault` — the first processing error, for the control side to report.
 //   * `telemetry` — levels and sample history for the UI, atomic cells the
-//     IO thread only stores into.
+//     IO thread only stores into. Off unless a UI asks for it: measuring
+//     every chunk costs CPU that a headless host has no use for.
 
 import DSPAudio
 import DSPBackend
@@ -26,6 +27,9 @@ import Synchronization
 
 /// What the IO thread publishes about the signal, for the UI.
 final class Telemetry: Sendable {
+  /// Whether the IO thread measures and records the signal. While off the
+  /// levels read as silence and the history stops advancing.
+  let enabled = Atomic<Bool>(false)
   let captureLevels: SignalLevels
   let playbackLevels: SignalLevels
   let captureHistory: HistoryRing
@@ -48,6 +52,8 @@ final class RenderEngine: Sendable {
     var filled = 0
     var output: AudioChunk
     var silence: SilenceDetector
+    /// Whether the last chunk was published to `telemetry`.
+    var publishing = false
   }
 
   private let state: Mutex<State>
@@ -126,11 +132,21 @@ final class RenderEngine: Sendable {
     let silent = state.silence.isSilent(afterPeakDb: state.input.peakDB())
     paused.store(silent, ordering: .relaxed)
     output.isPaused = silent
-    telemetry.captureLevels.update(state.input)
-    telemetry.captureHistory.write(state.input)
-    if silent {
+    let publish = telemetry.enabled.load(ordering: .relaxed)
+    if publish {
+      telemetry.captureLevels.update(state.input)
+      telemetry.captureHistory.write(state.input)
+    } else if state.publishing {
+      // Just switched off: leave the meters at silence, not the last chunk.
+      telemetry.captureLevels.clear()
       telemetry.playbackLevels.clear()
-      telemetry.playbackHistory.writeSilence(frames: chunkSize)
+    }
+    state.publishing = publish
+    if silent {
+      if publish {
+        telemetry.playbackLevels.clear()
+        telemetry.playbackHistory.writeSilence(frames: chunkSize)
+      }
       return
     }
 
@@ -142,8 +158,10 @@ final class RenderEngine: Sendable {
       }
       return
     }
-    telemetry.playbackLevels.update(state.output)
-    telemetry.playbackHistory.write(state.output)
+    if publish {
+      telemetry.playbackLevels.update(state.output)
+      telemetry.playbackHistory.write(state.output)
+    }
     let dropped = output.ring.write(state.output)
     if dropped > 0 { droppedFrames.wrappingAdd(dropped, ordering: .relaxed) }
   }
