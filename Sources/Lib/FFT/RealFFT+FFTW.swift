@@ -65,7 +65,11 @@
     static func destroy(_ plan: OpaquePointer)
   }
 
-  private let flags = UInt32(FFTW_MEASURE)
+  // Estimated, not measured, plans: FFTW_MEASURE times real transforms for
+  // every new length, under the planner lock, which takes seconds for large
+  // or awkward lengths. Pipelines are rebuilt whenever the device format
+  // changes, and that has to be quick.
+  private let flags = UInt32(FFTW_ESTIMATE)
 
   extension Double: FFTWScalar {
     static func fftwAllocate(_ count: Int) -> UnsafeMutablePointer<Double>? {
