@@ -98,6 +98,7 @@ void LogManager::appendLog(LogLevel level, const QString& message) {
     // Also to stderr, for running from a terminal.
     std::fprintf(stderr, "[%s] %s\n", logLevelToString(level).toUpper().toUtf8().constData(),
                  message.toUtf8().constData());
+    std::fflush(stderr);
     emit logAppended(entry);
 }
 

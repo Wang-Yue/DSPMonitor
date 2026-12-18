@@ -64,10 +64,15 @@ public:
     std::string deviceDescription() const;
     /// The last configuration result: "" until the engine reports one.
     std::string configMessage() const;
-    /// The configuration file the engine reads (the default one while no
-    /// engine is connected).
+    /// The configuration file the engine reads (the instance's default one
+    /// while no engine is connected).
     std::string configPath() const;
-    static std::string defaultConfigPath();
+    std::string defaultConfigPath() const;
+
+    /// Which engine to control (see EngineInstances): "" the default one.
+    /// Drops the current connection; the next poll maps the new block.
+    void setInstance(const std::string& instance);
+    const std::string& instance() const { return m_instance; }
     /// The devices a configuration may name (Linux): id is the name the
     /// configuration holds, name what a person reads.
     std::vector<AudioDevice> availableDevices() const;
@@ -77,6 +82,7 @@ public:
 
 private:
     dspm_shared* m_block = nullptr;
+    std::string m_instance;
     bool m_alive = false;
     unsigned m_connectionCount = 0;
     uint32_t m_lastEngineBeat = 0;

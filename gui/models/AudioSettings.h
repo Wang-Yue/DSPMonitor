@@ -57,6 +57,9 @@ public:
     void setMuted(bool muted, Fader fader);
 
     void loadPreferences();
+    /// Re-read the device and chunk size, which each engine instance has
+    /// its own of (see EngineInstances).
+    void loadDevicePreferences();
     void savePreferences();
     void saveFaderPreferences();
 

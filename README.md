@@ -151,8 +151,10 @@ Windows audio engine and are not processed.
 `gui/` holds a Qt 6 app for the Linux daemon and the Windows APO. It edits
 the pipeline and writes it to the engine's `config.json`. It also shows
 levels, spectrum and the engine's state, and works the volume faders through
-a [shared control block](#shared-control-block). On Linux it also picks the
-output device and chunk size. The engine keeps running without the app; the
+a [shared control block](#shared-control-block). A picker chooses the engine
+to control: a device the APO runs on, or the default daemon or a named
+instance, each with its own pipeline. On Linux it also picks the output device
+and chunk size. The engine keeps running without the app; the
 app never starts or stops it.
 
 ```bash

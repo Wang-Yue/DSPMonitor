@@ -1,12 +1,17 @@
 // The device the engine processes. The engine picks the format itself (the
 // device's own sample rate and channel count); the app only chooses which
 // device (on Linux) and the chunk size, and follows what the engine reports.
+//
+// There is one engine per device (see EngineInstances): on Windows one per
+// playback device DSPMonitor is installed on, on Linux the default daemon
+// and any named instances. The app controls one at a time.
 
 #ifndef AUDIO_DEVICE_MANAGER_H
 #define AUDIO_DEVICE_MANAGER_H
 
 #include "config/DSPConfigTypes.h" // for AudioDevice
-#include "engine/EngineLink.h"     // for EngineLink
+#include "engine/EngineInstances.h" // for EngineInstance
+#include "engine/EngineLink.h"      // for EngineLink
 #include "models/AudioSettings.h"  // for AudioSettings
 
 #include <QObject>    // for QObject, Q_OBJECT, signals
@@ -49,6 +54,12 @@ public:
     /// Latency the chunk size adds, at the current rate.
     double latencyMs() const;
 
+    /// The engines there are, and the one the app controls.
+    const std::vector<EngineInstance>& instances() const { return m_instances; }
+    const std::string& instance() const;
+    /// Control another engine: its own pipeline, device and faders.
+    void setInstance(const std::string& instance);
+
     /// Re-read what the engine reports (also runs on a timer).
     void refresh();
 
@@ -63,6 +74,9 @@ signals:
     /// The engine's format or device changed.
     void formatChanged();
     void devicesRefreshed();
+    /// The app now controls another engine instance.
+    void instanceChanged();
+    void instancesRefreshed();
 
 private:
     std::shared_ptr<EngineLink> m_engine;
@@ -73,6 +87,10 @@ private:
     int m_channels = 0;
     std::string m_deviceDescription;
     std::vector<AudioDevice> m_devices;
+    std::vector<EngineInstance> m_instances;
+    int m_ticks = 0;
+
+    void adoptInstance(const std::string& instance);
 
     void notifyConfigChanged();
 };

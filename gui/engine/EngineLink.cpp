@@ -1,5 +1,7 @@
 #include "engine/EngineLink.h"
 
+#include "engine/EngineInstances.h" // for blockName, configPath, key
+
 #include "DSPSharedMap.h"   // for dspm_map, dspm_unmap, dspm_read_text
 #include "DSPSharedState.h" // for dspm_shared, dspm_load32, ...
 #include "room_correction/MeasurementFFT.h"
@@ -90,7 +92,10 @@ void EngineLink::setLogCallback(LogCallback callback) {
 void EngineLink::connect() {
     m_lastConnectAttempt = std::chrono::steady_clock::now();
     char error[256] = {0};
-    dspm_shared* block = dspm_map(nullptr, 0, nullptr, error, sizeof(error));
+    std::string name = EngineInstances::blockName(m_instance);
+    if (name.empty())
+        return;
+    dspm_shared* block = dspm_map(name.c_str(), 0, nullptr, error, sizeof(error));
     if (!block)
         return;
     m_block = block;
@@ -108,6 +113,16 @@ void EngineLink::disconnect() {
         m_block = nullptr;
     }
     m_alive = false;
+}
+
+void EngineLink::setInstance(const std::string& instance) {
+    EngineInstances::setCurrent(instance);
+    if (instance == m_instance)
+        return;
+    m_instance = instance;
+    disconnect();
+    // Map the new block on the next poll.
+    m_lastConnectAttempt = {};
 }
 
 void EngineLink::poll() {
@@ -159,19 +174,17 @@ std::string EngineLink::readText(int field) const {
 
 // MARK: Configuration
 
-std::string EngineLink::defaultConfigPath() {
-#if defined(_WIN32)
-    QString base = qEnvironmentVariable("ProgramData", "C:/ProgramData");
-    return QDir::toNativeSeparators(base + "/DSPMonitor/config.json").toStdString();
-#else
-    QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
-    if (base.isEmpty())
-        base = QDir::homePath() + "/.config";
-    return (base + "/dspmonitor/config.json").toStdString();
-#endif
+std::string EngineLink::defaultConfigPath() const {
+    return EngineInstances::configPath(m_instance);
 }
 
 std::string EngineLink::configPath() const {
+#if defined(_WIN32)
+    // A device without its own file runs the shared config.json; editing it
+    // here gives the device its own file rather than changing every device.
+    if (!m_instance.empty())
+        return defaultConfigPath();
+#endif
     std::string path = readText(DSPM_TEXT_CONFIG_PATH);
     return path.empty() ? defaultConfigPath() : path;
 }
@@ -193,7 +206,8 @@ bool EngineLink::start(const std::string& configJson, std::string& errorMessage)
     // Keep a copy of a configuration the app did not write (hand-edited,
     // say) before replacing it.
     QSettings settings;
-    QByteArray lastWritten = settings.value("engine/lastWrittenHash").toByteArray();
+    QString hashKey = EngineInstances::key("engine/lastWrittenHash");
+    QByteArray lastWritten = settings.value(hashKey).toByteArray();
     QByteArray existingHash = QCryptographicHash::hash(existing, QCryptographicHash::Sha256).toHex();
     if (!existing.isEmpty() && existingHash != lastWritten) {
         QString backup = path + ".bak";
@@ -221,7 +235,7 @@ bool EngineLink::start(const std::string& configJson, std::string& errorMessage)
         return false;
     }
 #endif
-    settings.setValue("engine/lastWrittenHash",
+    settings.setValue(hashKey,
                       QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex());
     log("DEBUG", "Wrote " + path.toStdString());
     return true;
@@ -272,8 +286,8 @@ StateUpdate EngineLink::getStatus() const {
         res.stopReason.message = "Waiting for the audio engine: DSPMonitor starts with the first sound played on a "
                                  "device it is installed on.";
 #else
-        res.stopReason.message =
-            "The DSPMonitor service is not running. Start it with: systemctl --user start dspmonitor";
+        res.stopReason.message = "The DSPMonitor service is not running. Start it with: systemctl --user start " +
+                                 (m_instance.empty() ? std::string("dspmonitor") : "dspmonitor@" + m_instance);
 #endif
         return res;
     }

@@ -1,6 +1,7 @@
 #include "models/PipelineStore.h"
 
 #include "config/DSPConfigTypes.h" // for PipelineStep, FilterConfig, MixerConfig
+#include "engine/EngineInstances.h" // for value, setValue
 
 #include <QFile>           // for QFile
 #include <QIODevice>       // for QIODevice, operator|
@@ -29,19 +30,20 @@ void PipelineStore::ensureDefaultPresets() {
 // MARK: - Pipeline Stage Management & Persistence
 
 void PipelineStore::savePipelineStages() {
-    QSettings s;
     QJsonArray stagesArr;
     for (const auto& st : stages)
         stagesArr.append(st.toJson());
-    s.setValue("pipelineStages", QJsonDocument(stagesArr).toJson(QJsonDocument::Compact));
+    // Each engine instance has its own pipeline.
+    EngineInstances::setValue("pipelineStages", QJsonDocument(stagesArr).toJson(QJsonDocument::Compact));
 }
 
 void PipelineStore::loadPipelineStages() {
     QSettings s;
-    QString stagesKey = s.contains("pipelineStages") ? "pipelineStages" : (s.contains("stages") ? "stages" : "");
-    if (!stagesKey.isEmpty()) {
-        stages.clear();
-        QJsonArray arr = QJsonDocument::fromJson(s.value(stagesKey).toByteArray()).array();
+    // An instance without a pipeline of its own starts from the app-wide one.
+    QVariant saved = EngineInstances::value("pipelineStages", s.value("stages"));
+    stages.clear();
+    if (saved.isValid()) {
+        QJsonArray arr = QJsonDocument::fromJson(saved.toByteArray()).array();
         for (const auto& item : arr)
             stages.push_back(PipelineStage::fromJson(item.toObject()));
     }
@@ -297,6 +299,12 @@ void PipelineStore::load() {
     eqPresets = loadEQPresets();
     convPresets = loadConvPresets();
     loadPipelineStages();
+}
+
+void PipelineStore::reloadStages() {
+    loadPipelineStages();
+    clearUndoStack();
+    emit pipelineChanged();
 }
 
 void PipelineStore::save() {

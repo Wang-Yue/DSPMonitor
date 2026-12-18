@@ -45,11 +45,18 @@ DevicePickerView::DevicePickerView(std::shared_ptr<AudioDeviceManager> devices,
                                    std::shared_ptr<AudioSettings> settings, QWidget* parent)
     : QWidget(parent), m_devices(std::move(devices)), m_settings(std::move(settings)) {
     setupUi();
+    refreshInstances();
     refreshDevices();
     refreshStatus();
 
     if (m_devices) {
         connect(m_devices.get(), &AudioDeviceManager::devicesRefreshed, this, [this]() {
+            refreshDevices();
+            refreshStatus();
+        });
+        connect(m_devices.get(), &AudioDeviceManager::instancesRefreshed, this, &DevicePickerView::refreshInstances);
+        connect(m_devices.get(), &AudioDeviceManager::instanceChanged, this, [this]() {
+            refreshInstances();
             refreshDevices();
             refreshStatus();
         });
@@ -62,6 +69,7 @@ void DevicePickerView::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     if (m_devices)
         m_devices->refresh();
+    refreshInstances();
     refreshDevices();
     refreshStatus();
 }
@@ -82,6 +90,28 @@ void DevicePickerView::setupUi() {
     auto deviceGroup = new QGroupBox(tr("Output Device"), container);
     auto deviceForm = new QFormLayout(deviceGroup);
     deviceForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    m_instanceCombo = new QComboBox(deviceGroup);
+    m_instanceCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    connect(m_instanceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (m_refreshing || !m_devices || index < 0)
+            return;
+        m_devices->setInstance(m_instanceCombo->itemData(index).toString().toStdString());
+    });
+#if defined(_WIN32)
+    deviceForm->addRow(tr("Device:"), m_instanceCombo);
+    deviceForm->addRow(makeNote(tr("DSPMonitor runs inside each playback device it is installed on, at the "
+                                   "device's own format, and each device has its own pipeline and faders. "
+                                   "Pick the one to work on. To add or remove a device, run Install.cmd or "
+                                   "Uninstall.cmd in the DSPMonitor folder."),
+                                deviceGroup));
+#else
+    deviceForm->addRow(tr("Engine:"), m_instanceCombo);
+    deviceForm->addRow(makeNote(tr("Each DSPMonitor daemon filters one device, with its own pipeline and "
+                                   "faders. To filter another device as well, start a named one: "
+                                   "systemctl --user enable --now dspmonitor@<name>.service"),
+                                deviceGroup));
+#endif
 
     if (AudioDeviceManager::canChooseDevice()) {
         m_deviceCombo = new QComboBox(deviceGroup);
@@ -113,11 +143,6 @@ void DevicePickerView::setupUi() {
         deviceForm->addRow(tr("Chunk Size:"), chunkRow);
         deviceForm->addRow(makeNote(tr("Frames processed at a time. Smaller chunks lower the latency "
                                        "and cost more processor time."),
-                                    deviceGroup));
-    } else {
-        deviceForm->addRow(makeNote(tr("DSPMonitor runs inside each playback device it is installed on, "
-                                       "at the device's own format. To add or remove a device, run "
-                                       "Install.cmd or Uninstall.cmd in the DSPMonitor folder."),
                                     deviceGroup));
     }
     mainLayout->addWidget(deviceGroup);
@@ -152,6 +177,33 @@ void DevicePickerView::setupUi() {
     auto outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->addWidget(scroll);
+}
+
+void DevicePickerView::refreshInstances() {
+    if (!m_devices || !m_instanceCombo || m_instanceCombo->view()->isVisible())
+        return;
+    m_refreshing = true;
+    const std::string chosen = m_devices->instance();
+    m_instanceCombo->clear();
+    bool found = false;
+    for (const auto& instance : m_devices->instances()) {
+        QString name = QString::fromStdString(instance.name);
+#if defined(_WIN32)
+        if (!instance.available)
+            name = tr("%1 (not connected)").arg(name);
+#else
+        if (!instance.available)
+            name = tr("%1 (not running)").arg(name);
+#endif
+        m_instanceCombo->addItem(name, QString::fromStdString(instance.id));
+        found = found || instance.id == chosen;
+    }
+    // Keep the current one listed even if it went away.
+    if (!found)
+        m_instanceCombo->addItem(chosen.empty() ? tr("Default") : tr("%1 (gone)").arg(QString::fromStdString(chosen)),
+                                 QString::fromStdString(chosen));
+    m_instanceCombo->setCurrentIndex(m_instanceCombo->findData(QString::fromStdString(chosen)));
+    m_refreshing = false;
 }
 
 void DevicePickerView::refreshDevices() {

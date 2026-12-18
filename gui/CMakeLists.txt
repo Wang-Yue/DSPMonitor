@@ -48,7 +48,7 @@ if(APPLE)
     target_link_libraries(dspmonitor-gui PRIVATE "-framework Cocoa" "-framework AVFoundation")
 elseif(WIN32)
     # The shared block's security descriptor.
-    target_link_libraries(dspmonitor-gui PRIVATE advapi32)
+    target_link_libraries(dspmonitor-gui PRIVATE advapi32 ole32)
     set_target_properties(dspmonitor-gui PROPERTIES OUTPUT_NAME "DSPMonitor")
 elseif(UNIX)
     target_link_libraries(dspmonitor-gui PRIVATE rt)

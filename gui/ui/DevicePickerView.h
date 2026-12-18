@@ -1,8 +1,10 @@
 // The device page: which device the engine processes and what it runs.
 //
-// On Linux the engine is a filter in front of one sink: pick it (or follow
-// the default) and the chunk size. On Windows the engine runs inside every
-// device it is installed on, so the page only reports what it sees.
+// There is one engine per device (see EngineInstances); the page picks the
+// one the app controls. On Windows that is a playback device DSPMonitor is
+// installed on. On Linux it is a daemon (the default one or a named
+// instance), a filter in front of one sink: pick the sink (or follow the
+// default) and the chunk size.
 
 #ifndef DEVICE_PICKER_VIEW_H
 #define DEVICE_PICKER_VIEW_H
@@ -31,11 +33,13 @@ protected:
 private:
     void setupUi();
     void refreshDevices();
+    void refreshInstances();
     void refreshStatus();
 
     std::shared_ptr<AudioDeviceManager> m_devices;
     std::shared_ptr<AudioSettings> m_settings;
 
+    QComboBox* m_instanceCombo = nullptr;
     QComboBox* m_deviceCombo = nullptr;
     QComboBox* m_chunkCombo = nullptr;
     QLabel* m_latencyLabel = nullptr;

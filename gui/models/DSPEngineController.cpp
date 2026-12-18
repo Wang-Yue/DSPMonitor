@@ -1,6 +1,7 @@
 #include "models/DSPEngineController.h"
 
-#include "models/LogManager.h"    // for info, error
+#include "engine/EngineInstances.h" // for ownValue, setValue
+#include "models/LogManager.h"      // for info, error
 #include "models/PipelineStage.h" // for StageBuildResult
 
 #include <QSettings>        // for QSettings
@@ -33,11 +34,26 @@ DSPEngineController::DSPEngineController(std::shared_ptr<EngineLink> engine,
     if (m_pipeline) {
         connect(m_pipeline.get(), &PipelineStore::pipelineChanged, this, &DSPEngineController::applyConfig);
     }
+    if (m_devices) {
+        // Another engine: its own pipeline and bypass (writing its
+        // configuration follows from pipelineChanged).
+        connect(m_devices.get(), &AudioDeviceManager::instanceChanged, this, [this] {
+            bool bypassed = EngineInstances::ownValue("engine/bypassed", false).toBool();
+            if (bypassed != m_bypassed) {
+                m_bypassed = bypassed;
+                emit bypassChanged(bypassed);
+            }
+            if (m_pipeline)
+                m_pipeline->reloadStages();
+            else
+                applyConfig();
+        });
+    }
     if (m_settings) {
         connect(m_settings.get(), &AudioSettings::changed, this, &DSPEngineController::applyConfig);
     }
 
-    m_bypassed = QSettings().value("engine/bypassed", false).toBool();
+    m_bypassed = EngineInstances::ownValue("engine/bypassed", false).toBool();
 }
 
 void DSPEngineController::setMonitoringController(std::shared_ptr<MonitoringController> monitoring) {
@@ -99,7 +115,7 @@ void DSPEngineController::setBypassed(bool bypassed) {
     if (bypassed == m_bypassed)
         return;
     m_bypassed = bypassed;
-    QSettings().setValue("engine/bypassed", bypassed);
+    EngineInstances::setValue("engine/bypassed", bypassed);
     AppLogger::info("DSPEngineController", bypassed ? "Processing bypassed." : "Processing restored.");
     emit bypassChanged(bypassed);
     applyConfig();

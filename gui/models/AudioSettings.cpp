@@ -1,5 +1,7 @@
 #include "models/AudioSettings.h"
 
+#include "engine/EngineInstances.h" // for value, ownValue, setValue
+
 #include <QSettings> // for QSettings
 #include <QString>   // for QString
 #include <QVariant>  // for QVariant
@@ -111,12 +113,18 @@ void AudioSettings::notifyChange() {
         onChanged();
 }
 
-void AudioSettings::loadPreferences() {
-    QSettings s;
-    chunkSize = s.value("chunksize", 1024).toInt();
+void AudioSettings::loadDevicePreferences() {
+    // Per engine instance: each filters its own device. A new instance
+    // takes the app-wide chunk size, but never another instance's device.
+    chunkSize = EngineInstances::value("chunksize", 1024).toInt();
     if (chunkSize <= 0)
         chunkSize = 1024;
-    deviceName = s.value("deviceName").toString().toStdString();
+    deviceName = EngineInstances::ownValue("deviceName").toString().toStdString();
+}
+
+void AudioSettings::loadPreferences() {
+    QSettings s;
+    loadDevicePreferences();
 
     volume = s.value("volume", 0.0f).toFloat();
     isMuted = s.value("isMuted", false).toBool();
@@ -147,8 +155,8 @@ void AudioSettings::loadPreferences() {
 
 void AudioSettings::savePreferences() {
     QSettings s;
-    s.setValue("chunksize", chunkSize);
-    s.setValue("deviceName", QString::fromStdString(deviceName));
+    EngineInstances::setValue("chunksize", chunkSize);
+    EngineInstances::setValue("deviceName", QString::fromStdString(deviceName));
     s.setValue("volume", volume);
     s.setValue("isMuted", isMuted);
     s.setValue("fader1Volume", fader1Volume);

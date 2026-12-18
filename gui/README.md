@@ -19,14 +19,22 @@ own; this app never starts or stops it.
   through the engine's shared control block (`Sources/CDSPShared`). The
   engine saves the faders and restores them when it restarts, so on connect
   the app takes their levels from the engine.
+- **One engine per device.** The picker at the top of the device view chooses
+  which engine the app controls: on Windows each device the APO is installed
+  on, on Linux the default daemon and each named instance
+  (`dspmonitor@<name>`). Every engine keeps its own pipeline, bypass, chunk
+  size and output device in the app, and its own configuration file. On
+  Windows, editing a device that still runs the shared `config.json` gives it
+  its own file, so the other devices keep theirs.
 - **Bypass** (Space, or the toolbar button) writes a configuration without a
   pipeline. Audio then passes through unchanged and your pipeline stays put.
 
 | | Linux | Windows |
 | :--- | :--- | :--- |
-| Engine | `systemctl --user start dspmonitor` | Starts with the first sound on an installed device |
-| Configuration | `~/.config/dspmonitor/config.json` | `%ProgramData%\DSPMonitor\config.json` |
-| Device | Choose a sink, or follow the default | Every device `Install.cmd` installed it on |
+| Engine | `systemctl --user start dspmonitor`, or `dspmonitor@<name>` for another sink | Starts with the first sound on an installed device |
+| Picker | The default daemon and each named instance | Each device `Install.cmd` installed it on |
+| Configuration | `~/.config/dspmonitor/config.json`; `devices/<name>.json` for a named instance | `%ProgramData%\DSPMonitor\devices\{guid}.json`, else `config.json` |
+| Device | Choose the instance's sink, or follow the default | The picked device |
 | Chunk size | Selectable | Set by the audio system |
 
 ## Pipeline stages

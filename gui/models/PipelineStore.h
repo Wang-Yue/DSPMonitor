@@ -65,6 +65,9 @@ public:
     // MARK: - Full Persistence
     void load();
     void save();
+    /// Load the current engine instance's stages (see EngineInstances),
+    /// after switching to another one.
+    void reloadStages();
 
     // MARK: - Undo / Redo Snapshot Stack
     void pushUndoSnapshot();
