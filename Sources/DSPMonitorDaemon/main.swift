@@ -5,13 +5,18 @@
 // default sink): WirePlumber routes everything played to that sink through
 // DSPMonitor. Reloads the configuration as soon as the file changes (or on
 // SIGHUP), and follows the sink's rate and channel count on its own.
+//
+// One daemon filters one sink. To filter several, run one named instance
+// per sink (`--instance <name>`): each has its own config
+// (~/.config/dspmonitor/devices/<name>.json by default), saved faders and
+// shared block, so a control app can tell them apart.
 
 import DSPLib
 import Foundation
 
 private let logger = Logger(label: "dsp.daemon")
 
-private func defaultConfigURL() -> URL {
+private func configDirectory() -> URL {
   let env = ProcessInfo.processInfo.environment
   let baseDir: URL
   if let xdg = env["XDG_CONFIG_HOME"], !xdg.isEmpty {
@@ -20,9 +25,26 @@ private func defaultConfigURL() -> URL {
     baseDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
       ".config", isDirectory: true)
   }
-  return baseDir
-    .appendingPathComponent("dspmonitor", isDirectory: true)
-    .appendingPathComponent("config.json", isDirectory: false)
+  return baseDir.appendingPathComponent("dspmonitor", isDirectory: true)
+}
+
+/// The default daemon's config.json, or a named instance's file in `devices`.
+private func defaultConfigURL(instance: String?) -> URL {
+  guard let instance else {
+    return configDirectory().appendingPathComponent("config.json", isDirectory: false)
+  }
+  return configDirectory()
+    .appendingPathComponent("devices", isDirectory: true)
+    .appendingPathComponent("\(instance).json", isDirectory: false)
+}
+
+/// Where the faders are saved: faders.json next to the default daemon's
+/// config, `<name>.faders.json` next to a named instance's.
+private func fadersURL(configURL: URL, instance: String?) -> URL {
+  let directory = configURL.deletingLastPathComponent()
+  guard instance != nil else { return directory.appendingPathComponent("faders.json") }
+  return directory.appendingPathComponent(
+    "\(configURL.deletingPathExtension().lastPathComponent).faders.json")
 }
 
 /// Filters the default sink and does nothing to the signal yet.
@@ -46,7 +68,11 @@ private func ensureConfigExists(at url: URL) throws {
 }
 
 private struct Options {
-  var configURL = defaultConfigURL()
+  /// Set by --config; otherwise the instance's default.
+  var explicitConfigURL: URL?
+  /// A named instance (nil: the default daemon).
+  var instance: String?
+  var configURL: URL { explicitConfigURL ?? defaultConfigURL(instance: instance) }
   var listDevices = false
   /// Check the config file offline instead of running it.
   var check = false
@@ -71,14 +97,20 @@ private func parseArgs() -> Options {
   while i < args.count {
     switch args[i] {
     case "--config", "-c":
-      options.configURL = URL(fileURLWithPath: value(of: args[i]))
+      options.explicitConfigURL = URL(fileURLWithPath: value(of: args[i]))
+    case "--instance", "-i":
+      let name = value(of: args[i])
+      guard SharedState.isValidInstance(name) else {
+        usageError("--instance takes a name of letters, digits and .-_ (up to \(SharedState.instanceMaxLength))")
+      }
+      options.instance = name
     case "--list-devices":
       options.listDevices = true
     case "--check":
       options.check = true
       // `--check <path>` is `--check --config <path>`.
       if i + 1 < args.count, !args[i + 1].hasPrefix("-") {
-        options.configURL = URL(fileURLWithPath: value(of: "--check"))
+        options.explicitConfigURL = URL(fileURLWithPath: value(of: "--check"))
       }
     case "--rates":
       guard let rates = ConfigCheck.rates(value(of: "--rates")) else {
@@ -97,7 +129,10 @@ private func parseArgs() -> Options {
                dspmonitor --check [path] [--rates 44100,48000,96000] [--channels 2]
 
         Options:
-          -c, --config <path>   Path to JSON config (default: ~/.config/dspmonitor/config.json)
+          -c, --config <path>   Path to JSON config (default: ~/.config/dspmonitor/config.json,
+                                or devices/<name>.json there for --instance)
+          -i, --instance <name> Run as a named instance, to filter another sink alongside
+                                the default daemon: its own config, faders and control block
               --list-devices    List the PipeWire sinks that can be filtered and exit
               --check [path]    Check the config at each rate and exit: 0 if it is valid
                                 everywhere, 1 if not. Builds every filter, so missing
@@ -128,15 +163,34 @@ private func check(_ options: Options) -> Never {
   exit(result.passed ? 0 : 1)
 }
 
+/// Another live dspmonitor that owns block `blockName`, if any. A stale
+/// block keeps the ID of a process that has exited, or that another program
+/// now has: only a running process named dspmonitor counts.
+private func runningDaemon(blockName: String?) -> UInt32? {
+  guard let pid = SharedState.enginePID(name: blockName), pid != 0,
+    pid != UInt32(getpid()), kill(pid_t(pid), 0) == 0
+  else { return nil }
+  #if os(Linux)
+    guard let comm = try? String(contentsOfFile: "/proc/\(pid)/comm", encoding: .utf8),
+      comm.trimmingCharacters(in: .whitespacesAndNewlines) == "dspmonitor"
+    else { return nil }
+  #endif
+  return pid
+}
+
 /// Open the shared block a control app uses, with the faders saved next to
 /// the config, and keep it up to date: status and heartbeat every 250 ms,
 /// and the faders saved whenever the app has changed them. Without the
 /// block the daemon still runs, at unity gain.
-private func shareControl(with engine: DSPEngine, configURL: URL) async -> SharedState? {
-  let fadersPath = configURL.deletingLastPathComponent().appendingPathComponent("faders.json").path
+private func shareControl(
+  with engine: DSPEngine, configURL: URL, instance: String?, blockName: String?
+) async -> SharedState? {
+  let fadersPath = fadersURL(configURL: configURL, instance: instance).path
   let shared: SharedState
   do {
-    shared = try SharedState.create(restoring: SavedFaders.load(from: fadersPath))
+    shared = try SharedState.create(
+      restoring: SavedFaders.load(from: fadersPath), name: blockName)
+    if let blockName { logger.info("Control apps can connect to \(blockName)") }
   } catch {
     logger.warning("No control app can connect: \(error)")
     return nil
@@ -159,7 +213,7 @@ private func shareControl(with engine: DSPEngine, configURL: URL) async -> Share
           state: status.state, format: status.format, chunkSize: chunkSize, device: device))
       if let faders = shared.housekeep() {
         do {
-          try SavedFaders.save(faders, to: fadersPath)
+          try SavedFaders.save(faders, to: fadersPath, creatingDirectory: true)
         } catch {
           logger.warning("Cannot save faders to \(fadersPath): \(error)")
         }
@@ -194,8 +248,17 @@ struct DSPMonitorDaemon {
       return
     }
 
+    // The default daemon keeps the block name it always had.
+    let blockName = options.instance.flatMap { SharedState.blockName(instance: $0) }
+    if let pid = runningDaemon(blockName: blockName) {
+      let which = options.instance.map { "instance \"\($0)\"" } ?? "the default daemon"
+      print("dspmonitor already runs as \(which) (pid \(pid)); use --instance <name> for another sink")
+      exit(1)
+    }
+
     let engine = DSPEngine()
-    let shared = await shareControl(with: engine, configURL: configURL)
+    let shared = await shareControl(
+      with: engine, configURL: configURL, instance: options.instance, blockName: blockName)
 
     do {
       try ensureConfigExists(at: configURL)

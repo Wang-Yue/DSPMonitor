@@ -22,6 +22,8 @@ final class APOInstance: Sendable {
 
   private struct Control: Sendable {
     var initialized = false
+    /// The device it runs on, if `Initialize` said.
+    var endpoint: Endpoint?
     /// Set while locked.
     var processor: APOProcessor?
   }
@@ -74,14 +76,26 @@ final class APOInstance: Sendable {
   /// The locked processor, for status reports.
   var processor: APOProcessor? { control.withLock { $0.processor } }
 
+  /// The device it runs on (nil if unknown).
+  var endpoint: Endpoint? { control.withLock { $0.endpoint } }
+
   // MARK: Control calls
 
-  func initialize() -> HRESULT {
-    control.withLock { control in
+  func initialize(endpoint: Endpoint?) -> HRESULT {
+    let result: HRESULT = control.withLock { control in
       if control.initialized { return DSPAPO_ERR_ALREADY_INITIALIZED }
       control.initialized = true
+      control.endpoint = endpoint
       return DSPAPO_S_OK
     }
+    if result == DSPAPO_S_OK {
+      if let endpoint {
+        APOLog.write("[\(slot)] Initialized on \(endpoint.name.isEmpty ? "an unnamed device" : endpoint.name) \(endpoint.id)")
+      } else {
+        APOLog.write("[\(slot)] Initialized on an unknown device; using \(ConfigFile.path)")
+      }
+    }
+    return result
   }
 
   /// `IsInputFormatSupported` / `IsOutputFormatSupported`: the requested
@@ -122,13 +136,14 @@ final class APOInstance: Sendable {
       }
       let processor: APOProcessor
       do {
-        processor = try APOProcessor(format: format, maxFrames: maxFrames, shared: SharedBlock.state)
+        processor = try APOProcessor(
+          format: format, maxFrames: maxFrames, shared: SharedBlock.state(for: control.endpoint))
       } catch {
         APOLog.write("[\(slot)] Cannot process \(format): \(error)")
         return DSPAPO_ERR_INVALID_CONNECTION_FORMAT
       }
       APOLog.write("[\(slot)] Locked for \(format), up to \(maxFrames) frames per call")
-      apply(ConfigFile.read(), to: processor)
+      apply(ConfigFile.read(for: control.endpoint), to: processor, endpoint: control.endpoint)
       control.processor = processor
       active.withLock { $0 = processor }
       return DSPAPO_S_OK
@@ -150,29 +165,30 @@ final class APOInstance: Sendable {
     return DSPAPO_S_OK
   }
 
-  /// The configuration file changed (`nil`: it cannot be read).
-  func reload(_ text: Result<String, ConfigFile.ReadError>) {
+  /// The device's configuration file changed, or it reads another one.
+  func reload(_ loaded: ConfigFile.Loaded) {
     control.withLock { control in
       guard let processor = control.processor else { return }
       report(processor)
-      apply(text, to: processor)
+      apply(loaded, to: processor, endpoint: control.endpoint)
     }
   }
 
-  private func apply(_ text: Result<String, ConfigFile.ReadError>, to processor: APOProcessor) {
-    switch text {
+  private func apply(_ loaded: ConfigFile.Loaded, to processor: APOProcessor, endpoint: Endpoint?) {
+    let shared = SharedBlock.state(for: endpoint)
+    switch loaded.text {
     case .failure(let error):
       APOLog.write("[\(slot)] \(error); keeping the running configuration")
-      SharedBlock.state?.reportConfig(applied: false, message: "\(error)")
+      shared?.reportConfig(applied: false, message: "\(error)")
     case .success(let json):
       do {
         if try processor.apply(configJson: json) == .applied {
-          APOLog.write("[\(slot)] Applied \(ConfigFile.path)")
+          APOLog.write("[\(slot)] Applied \(loaded.path)")
         }
-        SharedBlock.state?.reportConfig(applied: true, message: "Applied \(ConfigFile.path)")
+        shared?.reportConfig(applied: true, message: "Applied \(loaded.path)")
       } catch {
-        APOLog.write("[\(slot)] \(ConfigFile.path) not applied: \(error)")
-        SharedBlock.state?.reportConfig(applied: false, message: "\(error)")
+        APOLog.write("[\(slot)] \(loaded.path) not applied: \(error)")
+        shared?.reportConfig(applied: false, message: "\(error)")
       }
     }
   }

@@ -1,0 +1,19 @@
+# A named instance, to filter another sink alongside dspmonitor.service:
+#   systemctl --user enable --now dspmonitor@headphones.service
+# runs `dspmonitor --instance headphones` with
+# ~/.config/dspmonitor/devices/headphones.json (set its "device" to the
+# sink's name; see `dspmonitor --list-devices`).
+[Unit]
+Description=DSPMonitor PipeWire DSP Engine (%i)
+After=pipewire.service wireplumber.service
+Wants=pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/dspmonitor --instance %i
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

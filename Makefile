@@ -90,6 +90,7 @@ install: build
 	install -Dm755 $(EXECUTABLE) $(BINDIR)/$(APP_NAME)
 	@echo "📄 Installing systemd user service to $(SYSTEMD_USER_DIR)/dspmonitor.service..."
 	install -Dm644 packaging/linux/dspmonitor.service $(SYSTEMD_USER_DIR)/dspmonitor.service
+	install -Dm644 packaging/linux/dspmonitor@.service $(SYSTEMD_USER_DIR)/dspmonitor@.service
 	@if [ ! -f "$(CONFIG_DIR)/config.json" ]; then \
 		echo "⚙️  Installing default DSP config to $(CONFIG_DIR)/config.json..."; \
 		install -Dm644 packaging/config.json $(CONFIG_DIR)/config.json; \

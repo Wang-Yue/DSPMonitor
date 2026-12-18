@@ -21,7 +21,13 @@ during installation, so sound stops for a moment.
 Configure
 ---------
 Edit C:\ProgramData\DSPMonitor\config.json. DSPMonitor applies it as soon
-as it is saved; there is nothing to restart. No "device" section is
+as it is saved; there is nothing to restart. To give one device its own
+configuration, save it as C:\ProgramData\DSPMonitor\devices\{guid}.json,
+with the device's endpoint GUID in lowercase (the installer prints the
+path, and the log names each device DSPMonitor starts on); that device then
+uses it instead of config.json. Each device also keeps its own volume
+faders, in devices\{guid}.faders.json. The DSPMonitor app does this for
+you: pick the device and edit its pipeline. No "device" section is
 needed: Windows decides the sample rate, channel count and block size, and
 DSPMonitor follows. (Configurations with the old "devices" section are
 rejected; the log says what to change.) If the file is missing or

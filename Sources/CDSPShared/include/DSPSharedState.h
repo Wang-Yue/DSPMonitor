@@ -43,10 +43,15 @@ extern "C" {
 /// Bytes per text field, including the terminating NUL.
 #define DSPM_TEXT_BYTES 4096
 
-/// Shared memory names: on Linux `/dspmonitor-<uid>` (shm_open), on Windows
-/// `Global\DSPMonitor` (a named file mapping).
+/// Shared memory names, one block per engine instance (see dspm_block_name).
+/// On Linux `/dspmonitor-<uid>` for the default daemon and
+/// `/dspmonitor-<uid>-<instance>` for a named one (shm_open). On Windows a
+/// named file mapping per playback device, `Global\DSPMonitor-{guid}` with
+/// the device's endpoint GUID in lowercase, and `Global\DSPMonitor` for an
+/// APO that could not tell which device it runs on.
 #define DSPM_SHARED_NAME_PREFIX "/dspmonitor-"
-#define DSPM_SHARED_NAME_WINDOWS L"Global\\DSPMonitor"
+#define DSPM_SHARED_NAME_WINDOWS "Global\\DSPMonitor"
+#define DSPM_SHARED_NAME_WINDOWS_DEVICE_PREFIX "Global\\DSPMonitor-"
 
 enum {
   DSPM_STATE_INACTIVE = 0,

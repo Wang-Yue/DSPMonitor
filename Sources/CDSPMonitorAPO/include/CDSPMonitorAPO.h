@@ -84,5 +84,13 @@ typedef struct APOInitBaseStruct {
 /// Whether `clsid` is DSPMonitor's APO class.
 BOOL dspapo_is_own_clsid(const CLSID *clsid);
 
+/// The playback device an APO serves, from the APOInitSystemEffects or
+/// APOInitSystemEffects2 structure `Initialize` received: the GUID part of
+/// its endpoint ID (`{...}`, as under the registry's MMDevices\Audio\Render
+/// key) and its friendly name, both NUL-terminated and cut to fit. Either
+/// may come back empty; returns whether the GUID was found.
+BOOL dspapo_endpoint_identity(
+    const BYTE *data, UINT32 size, WCHAR *guid, UINT32 guidLength, WCHAR *name, UINT32 nameLength);
+
 /// Number of instance slots; `dspapo_swift_claim` hands out 0..<this.
 enum { DSPAPO_MAX_INSTANCES = 64 };

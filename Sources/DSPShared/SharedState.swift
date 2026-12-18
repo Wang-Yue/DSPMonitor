@@ -57,8 +57,8 @@ import Synchronization
   /// Map the system's block as the engine: create it if missing, start it
   /// over if it has another layout. A fresh block takes `restoring`'s
   /// faders.
-  /// `name` replaces the system's block with another (POSIX only; for
-  /// tests).
+  /// `name` maps another block than the system's: on Windows a device's
+  /// (see DSPM_SHARED_NAME_WINDOWS_DEVICE_PREFIX), elsewhere one for tests.
   public static func create(
     restoring faders: [FaderLevel]? = nil, name: String? = nil
   ) throws(MapError) -> SharedState {
@@ -77,6 +77,42 @@ import Synchronization
     if fresh != 0, let faders { state.setFaders(faders) }
     state.claimIdentity()
     return state
+  }
+
+  /// The name of `instance`'s block (nil: the default one; see
+  /// dspm_block_name). Nil if `instance` is not a usable instance name.
+  public static func blockName(instance: String?) -> String? {
+    var name = [CChar](repeating: 0, count: 160)
+    let ok = name.withUnsafeMutableBufferPointer { buffer in
+      guard let instance else { return unsafe dspm_block_name(nil, buffer.baseAddress, buffer.count) }
+      return instance.withCString { unsafe dspm_block_name($0, buffer.baseAddress, buffer.count) }
+    }
+    guard ok != 0 else { return nil }
+    return String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+  }
+
+  /// The longest instance name.
+  public static let instanceMaxLength = Int(DSPM_INSTANCE_MAX)
+
+  /// Whether `instance` is a usable instance name: 1 to DSPM_INSTANCE_MAX
+  /// letters, digits and ".-_{}", not starting with '.'.
+  public static func isValidInstance(_ instance: String) -> Bool {
+    instance.withCString { unsafe dspm_valid_instance($0) } != 0
+  }
+
+  /// The process ID of the engine that last claimed block `name`, if the
+  /// block exists (0 if none has). For refusing to run twice per block.
+  public static func enginePID(name: String?) -> UInt32? {
+    var error = [CChar](repeating: 0, count: 256)
+    let mapped = error.withUnsafeMutableBufferPointer { buffer in
+      if let name {
+        return name.withCString { unsafe dspm_map($0, 0, nil, buffer.baseAddress, buffer.count) }
+      }
+      return unsafe dspm_map(nil, 0, nil, buffer.baseAddress, buffer.count)
+    }
+    guard let block = unsafe mapped else { return nil }
+    defer { unsafe dspm_unmap(block) }
+    return unsafe dspm_load32(&block.pointee.engine_pid)
   }
 
   /// A private block in this process's memory, for tests.
@@ -407,7 +443,13 @@ public enum SavedFaders {
     return file.faders
   }
 
-  public static func save(_ faders: [SharedState.FaderLevel], to path: String) throws {
+  public static func save(
+    _ faders: [SharedState.FaderLevel], to path: String, creatingDirectory: Bool = false
+  ) throws {
+    if creatingDirectory {
+      try FileManager.default.createDirectory(
+        at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let data = try encoder.encode(File(faders: faders))

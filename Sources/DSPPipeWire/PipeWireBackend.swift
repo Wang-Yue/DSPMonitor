@@ -65,6 +65,11 @@ public struct PipeWireBackend: AudioBackend {
       throw .initializationFailed(
         "'\(sink.description)' now has \(sink.channels) channels, not \(format.channels)")
     }
+    // Two filters on one sink would each get some of what plays.
+    if let other = connection.graph.snapshot.otherFilters.values.first(where: { $0.target == sink.name }) {
+      throw .initializationFailed(
+        "Another DSPMonitor (pid \(other.pid)) already filters '\(sink.description)'; give this instance another device")
+    }
     let followsDefault = deviceName?.isEmpty ?? true
     return PipeWireFilterStream(
       connection: connection, target: sink, followsDefault: followsDefault, format: format,

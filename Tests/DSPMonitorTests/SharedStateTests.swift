@@ -213,6 +213,38 @@ private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
       #expect(again.faders().first?.volume == -7)
       #expect(unsafe app.pointee.magic == DSPM_SHARED_MAGIC)
       #expect(unsafe dspm_load32(&app.pointee.config_generation) == engine.configGeneration)
+      #expect(SharedState.enginePID(name: name) == UInt32(getpid()))
+      #expect(SharedState.enginePID(name: "/dspmtest-missing-\(getpid())") == nil)
     }
   #endif
+
+  @Test func namesEachInstancesBlock() throws {
+    let defaultName = try #require(SharedState.blockName(instance: nil))
+    #expect(SharedState.blockName(instance: "") == defaultName)
+    let guid = "{7ed6be58-6e80-472d-b066-3fc2368daf16}"
+    #if os(Windows)
+      #expect(defaultName == "Global\\DSPMonitor")
+      #expect(SharedState.blockName(instance: guid) == "Global\\DSPMonitor-\(guid)")
+    #else
+      #expect(defaultName == "/dspmonitor-\(getuid())")
+      #expect(SharedState.blockName(instance: "headphones") == "/dspmonitor-\(getuid())-headphones")
+      #expect(SharedState.blockName(instance: guid) == "/dspmonitor-\(getuid())-\(guid)")
+    #endif
+    for bad in ["../x", "a/b", ".hidden", "with space", "back\\slash", String(repeating: "a", count: 65)] {
+      #expect(!SharedState.isValidInstance(bad))
+      #expect(SharedState.blockName(instance: bad) == nil)
+    }
+    #expect(SharedState.isValidInstance(String(repeating: "a", count: SharedState.instanceMaxLength)))
+    #expect(SharedState.isValidInstance("usb-dac_2.0"))
+  }
+
+  @Test func savesFadersIntoANewDirectory() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("devices-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("hp.faders.json").path
+    let faders: [SharedState.FaderLevel] = [.init(volume: -3, mute: false)]
+    try SavedFaders.save(faders, to: path, creatingDirectory: true)
+    #expect(SavedFaders.load(from: path) == faders)
+  }
 }

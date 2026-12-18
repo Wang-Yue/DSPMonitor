@@ -26,6 +26,7 @@ func reset(_ slot: Int32) -> HRESULT {
 @_cdecl("dspapo_swift_initialize")
 func initialize(_ slot: Int32, _ size: UInt32, _ data: UnsafeMutablePointer<BYTE>?) -> HRESULT {
   guard let instance = APOInstance.at(slot) else { return DSPAPO_E_FAIL }
+  var endpoint: Endpoint?
   if let data = unsafe data {
     // An APOInitSystemEffects* structure, which starts with APOInitBaseStruct.
     guard Int(size) >= MemoryLayout<APOInitBaseStruct>.size else { return DSPAPO_E_INVALIDARG }
@@ -35,10 +36,18 @@ func initialize(_ slot: Int32, _ size: UInt32, _ data: UnsafeMutablePointer<BYTE
     if !ownClass {
       APOLog.write("[\(slot)] Initialized with another class ID; continuing")
     }
+    var guid = [WCHAR](repeating: 0, count: 64)
+    var name = [WCHAR](repeating: 0, count: 256)
+    let found = unsafe dspapo_endpoint_identity(
+      data, size, &guid, UInt32(guid.count), &name, UInt32(name.count))
+    if found {
+      let text = { (chars: [WCHAR]) in String(decoding: chars.prefix { $0 != 0 }, as: UTF16.self) }
+      endpoint = Endpoint(id: text(guid).lowercased(), name: text(name))
+    }
   } else if size != 0 {
     return DSPAPO_E_POINTER
   }
-  return instance.initialize()
+  return instance.initialize(endpoint: endpoint)
 }
 
 @_cdecl("dspapo_swift_is_format_supported")

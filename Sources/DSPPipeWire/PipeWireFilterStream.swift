@@ -181,6 +181,7 @@ final class FilterStatus: Sendable {
       ("filter.smart", "true"),
       ("filter.smart.name", "dspmonitor"),
       ("filter.smart.target", targetRule),
+      (dspMonitorPIDKey, "\(getpid())"),
     ]
     let playback: [(String, String)] = [
       ("media.class", "Stream/Output/Audio"),

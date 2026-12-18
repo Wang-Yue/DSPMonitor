@@ -19,6 +19,35 @@
 
 #include "DSPSharedMap.h"
 
+// MARK: Names
+
+int dspm_valid_instance(const char *instance) {
+  if (!instance || !*instance || instance[0] == '.') return 0;
+  size_t length = 0;
+  for (const char *c = instance; *c; c++, length++) {
+    if (length >= DSPM_INSTANCE_MAX) return 0;
+    char ch = *c;
+    int ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+             ch == '.' || ch == '-' || ch == '_' || ch == '{' || ch == '}';
+    if (!ok) return 0;
+  }
+  return 1;
+}
+
+int dspm_block_name(const char *instance, char *name, size_t length) {
+  int written;
+  int named = instance && *instance;
+  if (named && !dspm_valid_instance(instance)) return 0;
+#ifdef _WIN32
+  written = named ? snprintf(name, length, "%s%s", DSPM_SHARED_NAME_WINDOWS_DEVICE_PREFIX, instance)
+                  : snprintf(name, length, "%s", DSPM_SHARED_NAME_WINDOWS);
+#else
+  written = named ? snprintf(name, length, "%s%u-%s", DSPM_SHARED_NAME_PREFIX, (unsigned)getuid(), instance)
+                  : snprintf(name, length, "%s%u", DSPM_SHARED_NAME_PREFIX, (unsigned)getuid());
+#endif
+  return written > 0 && (size_t)written < length;
+}
+
 static void set_error(char *error, size_t length, const char *what, long code) {
   if (error && length > 0) snprintf(error, length, "%s (error %ld)", what, code);
 }
@@ -44,7 +73,8 @@ size_t dspm_shared_size(void) { return sizeof(dspm_shared); }
 
 // A named mapping loses its name when its last handle closes, even while
 // views remain, so each view keeps its handle until it is unmapped.
-#define MAX_VIEWS 8
+// One view per device the APO runs on, plus the app's.
+#define MAX_VIEWS 64
 static struct {
   dspm_shared *view;
   HANDLE mapping;
@@ -66,8 +96,12 @@ static int keep_handle(dspm_shared *view, HANDLE mapping) {
 }
 
 dspm_shared *dspm_map(const char *name, int create, int *fresh, char *error, size_t error_length) {
-  (void)name;
   if (fresh) *fresh = 0;
+  WCHAR wide[256];
+  if (!MultiByteToWideChar(CP_UTF8, 0, name ? name : DSPM_SHARED_NAME_WINDOWS, -1, wide, 256)) {
+    set_error(error, error_length, "Unusable shared block name", (long)GetLastError());
+    return NULL;
+  }
   HANDLE mapping = NULL;
   if (create) {
     // The audio engine's accounts and administrators get full access, and
@@ -81,7 +115,7 @@ dspm_shared *dspm_map(const char *name, int create, int *fresh, char *error, siz
     }
     SECURITY_ATTRIBUTES attributes = {sizeof(attributes), descriptor, FALSE};
     mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &attributes, PAGE_READWRITE, 0,
-                                 (DWORD)sizeof(dspm_shared), DSPM_SHARED_NAME_WINDOWS);
+                                 (DWORD)sizeof(dspm_shared), wide);
     DWORD code = GetLastError();
     LocalFree(descriptor);
     if (!mapping) {
@@ -89,7 +123,7 @@ dspm_shared *dspm_map(const char *name, int create, int *fresh, char *error, siz
       return NULL;
     }
   } else {
-    mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, DSPM_SHARED_NAME_WINDOWS);
+    mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, wide);
     if (!mapping) {
       set_error(error, error_length, "Cannot open the shared block", (long)GetLastError());
       return NULL;
@@ -142,18 +176,14 @@ void dspm_remove(const char *name) { (void)name; }
 
 #else
 
-static void shared_name(char *name, size_t length) {
-  snprintf(name, length, "%s%u", DSPM_SHARED_NAME_PREFIX, (unsigned)getuid());
-}
-
 dspm_shared *dspm_map(const char *override_name, int create, int *fresh, char *error,
                       size_t error_length) {
   if (fresh) *fresh = 0;
-  char name[64];
+  char name[128];
   if (override_name) {
     snprintf(name, sizeof(name), "%s", override_name);
   } else {
-    shared_name(name, sizeof(name));
+    dspm_block_name(NULL, name, sizeof(name));
   }
   int fd = shm_open(name, create ? (O_RDWR | O_CREAT) : O_RDWR, 0600);
   if (fd < 0) {

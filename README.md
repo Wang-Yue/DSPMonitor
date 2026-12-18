@@ -50,6 +50,7 @@ make install    # installs and starts it as a systemd user service
 
 - `~/.local/bin/dspmonitor`
 - `~/.config/systemd/user/dspmonitor.service`
+- `~/.config/systemd/user/dspmonitor@.service`, for [more devices](#more-than-one-device)
 - `~/.config/dspmonitor/config.json` (only if it doesn't exist yet)
 
 It then enables and starts the service with `systemctl --user`. Use
@@ -65,10 +66,28 @@ it through DSPMonitor first. The DAC keeps its own volume control, and
 |---|---|
 | `dspmonitor` | Runs with `~/.config/dspmonitor/config.json` |
 | `dspmonitor --config <path>` | Runs with another config file |
+| `dspmonitor --instance <name>` | Runs a named instance for another device (see below) |
 | `dspmonitor --list-devices` | Lists output devices with the names `device.name` can match |
 | `dspmonitor --check [path]` | Checks a config without running it (see [Checking a config](#checking-a-config)) |
 | `systemctl --user reload dspmonitor` | Re-reads the config file (SIGHUP) |
 | `journalctl --user -u dspmonitor` | Shows the log |
+
+#### More than one device
+
+One daemon filters one sink. To process another one as well, run a named
+instance next to the default daemon, one per extra sink:
+
+```sh
+systemctl --user enable --now dspmonitor@headphones.service
+```
+
+This runs `dspmonitor --instance headphones`, which has its own config
+(`~/.config/dspmonitor/devices/headphones.json`, created on first start;
+set its `device.name` to the sink), its own saved faders
+(`devices/headphones.faders.json`) and its own
+[shared control block](#shared-control-block). A name is up to 64 letters,
+digits and `.-_`. A daemon will not start twice under one name, and will not
+filter a sink another instance already filters.
 
 To record what actually reaches the DAC, link a recorder to the DAC's monitor
 ports by hand, for example with `pw-link`. If WirePlumber connects a monitor
@@ -116,6 +135,13 @@ The config is `%ProgramData%\DSPMonitor\config.json`, and errors are logged
 to `%ProgramData%\DSPMonitor\DSPMonitorAPO.log`. The installer writes a
 default config only if none exists, and lets signed-in users edit it without
 administrator rights.
+
+Each device it is installed on can have its own config instead:
+`%ProgramData%\DSPMonitor\devices\{guid}.json`, named by the device's
+endpoint GUID in lowercase (the installer prints the path, and the log names
+each device as DSPMonitor starts on it). A device without one uses
+`config.json`. Each device keeps its own faders (`devices\{guid}.faders.json`)
+and its own [shared control block](#shared-control-block).
 
 The APO only sees shared-mode playback. Exclusive-mode streams bypass the
 Windows audio engine and are not processed.
@@ -573,10 +599,13 @@ buffers records and publishes them to the console view in batches at 10 Hz.
 
 ### Shared control block
 
-On Linux and Windows a control app talks to the running engine through one
-block of shared memory: POSIX shared memory `/dspmonitor-<uid>` from the
-daemon, and the named file mapping `Global\DSPMonitor` from the APO (which
-signed-in users may read and write). Its layout is the C struct in
+On Linux and Windows a control app talks to each running engine through a
+block of shared memory, one per engine instance (`dspm_block_name`): POSIX
+shared memory `/dspmonitor-<uid>` from the default daemon and
+`/dspmonitor-<uid>-<name>` from a named one, and on Windows the named file
+mapping `Global\DSPMonitor-{guid}` for each device the APO runs on (which
+signed-in users may read and write; `Global\DSPMonitor` if the APO cannot
+tell its device). Its layout is the C struct in
 `Sources/CDSPShared/include/DSPSharedState.h`, which the app compiles too.
 
 - **Engine to app.** A heartbeat, the state, sample rate, channel count,
@@ -589,13 +618,14 @@ signed-in users may read and write). Its layout is the C struct in
 - **App to engine.** The five faders. The app writes their levels and then
   bumps `fader_generation`. The audio thread applies the block's faders to
   `ProcessingParameters` every chunk, so the block is the source of truth.
-  Once they have settled, the engine saves them to `faders.json` next to the
-  config, and a new block starts from that file.
+  Once they have settled, the engine saves them next to the config
+  (`faders.json`, or `<name>.faders.json` for a named instance or device),
+  and a new block starts from that file.
 - **Telemetry.** While the app bumps `viewer_heartbeat` at least every
   500 ms, the audio thread publishes per-channel RMS and peak levels and the
   last 32768 frames of input and output in two rings. With no viewer it
-  publishes nothing. On Windows only one stream (the first to claim it)
-  publishes.
+  publishes nothing. On Windows only one stream per device (the first to
+  claim it) publishes.
 
 All fields are accessed atomically, and floats are stored as their bit
 patterns. An app should map the block again when the heartbeat stops,

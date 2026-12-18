@@ -27,9 +27,18 @@ public struct PipeWireSink: Sendable, Equatable {
   }
 }
 
+/// A filter another DSPMonitor process runs (by node id in the graph).
+struct PipeWireOtherFilter: Sendable, Equatable {
+  /// `node.name` of the sink it filters.
+  let target: String
+  let pid: Int32
+}
+
 /// A snapshot of the graph.
 struct PipeWireGraphState: Sendable {
   var sinks: [UInt32: PipeWireSink] = [:]
+  /// Filters other DSPMonitor processes (named instances) run.
+  var otherFilters: [UInt32: PipeWireOtherFilter] = [:]
   /// `node.name` of the session manager's default sink.
   var defaultSinkName: String?
   /// `clock.rate`, `clock.force-rate` (0 = not forced) and

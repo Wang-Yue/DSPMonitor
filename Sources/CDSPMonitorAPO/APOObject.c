@@ -6,6 +6,9 @@
 
 #include "CDSPMonitorAPO.h"
 
+#define COBJMACROS
+#include <mmdeviceapi.h>
+
 #pragma comment(linker, "/EXPORT:DllGetClassObject,PRIVATE")
 #pragma comment(linker, "/EXPORT:DllCanUnloadNow,PRIVATE")
 // Swift's configuration check, for packaging/windows/check.ps1.
@@ -38,6 +41,73 @@ BOOL dspapo_is_own_clsid(const CLSID *clsid) {
 
 BOOL dspapo_is_float_subtype(const GUID *subtype) {
   return subtype != NULL && IsEqualGUID(subtype, &kSubtypeIEEEFloat);
+}
+
+// MARK: The endpoint
+
+// APOInitSystemEffects and, extending it, APOInitSystemEffects2
+// (audioenginebaseapo.h).
+typedef struct InitSystemEffects {
+  APOInitBaseStruct base;
+  IPropertyStore *endpointProperties;
+  IPropertyStore *effectsProperties;
+  void *reserved;
+  /// The last device in the collection is the endpoint.
+  IMMDeviceCollection *devices;
+} InitSystemEffects;
+
+// PKEY_Device_FriendlyName and PKEY_AudioEndpoint_GUID.
+static const PROPERTYKEY kFriendlyName = {
+    {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+static const PROPERTYKEY kEndpointGUID = {
+    {0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 4};
+
+static void copy_text(WCHAR *out, UINT32 length, const WCHAR *text) {
+  if (out != NULL && length > 0 && text != NULL) lstrcpynW(out, text, (int)length);
+}
+
+/// A string property of `store` into `out`, if it has one.
+static void read_string(IPropertyStore *store, const PROPERTYKEY *key, WCHAR *out, UINT32 length) {
+  if (store == NULL || out == NULL || length == 0 || out[0] != 0) return;
+  PROPVARIANT value;
+  PropVariantInit(&value);
+  if (SUCCEEDED(IPropertyStore_GetValue(store, key, &value)) && value.vt == VT_LPWSTR) {
+    copy_text(out, length, value.pwszVal);
+  }
+  PropVariantClear(&value);
+}
+
+BOOL dspapo_endpoint_identity(
+    const BYTE *data, UINT32 size, WCHAR *guid, UINT32 guidLength, WCHAR *name, UINT32 nameLength) {
+  if (guid != NULL && guidLength > 0) guid[0] = 0;
+  if (name != NULL && nameLength > 0) name[0] = 0;
+  if (data == NULL || size < sizeof(InitSystemEffects)) return FALSE;
+  InitSystemEffects init;
+  CopyMemory(&init, data, sizeof init);
+
+  UINT count = 0;
+  if (init.devices != NULL && SUCCEEDED(IMMDeviceCollection_GetCount(init.devices, &count)) &&
+      count > 0) {
+    IMMDevice *device = NULL;
+    if (SUCCEEDED(IMMDeviceCollection_Item(init.devices, count - 1, &device)) && device != NULL) {
+      // An endpoint ID reads "{0.0.0.00000000}.{guid}".
+      LPWSTR id = NULL;
+      if (SUCCEEDED(IMMDevice_GetId(device, &id)) && id != NULL) {
+        const WCHAR *brace = wcsrchr(id, L'{');
+        if (brace != NULL && brace != id) copy_text(guid, guidLength, brace);
+        CoTaskMemFree(id);
+      }
+      IPropertyStore *store = NULL;
+      if (SUCCEEDED(IMMDevice_OpenPropertyStore(device, STGM_READ, &store)) && store != NULL) {
+        read_string(store, &kFriendlyName, name, nameLength);
+        IPropertyStore_Release(store);
+      }
+      IMMDevice_Release(device);
+    }
+  }
+  read_string(init.endpointProperties, &kEndpointGUID, guid, guidLength);
+  read_string(init.endpointProperties, &kFriendlyName, name, nameLength);
+  return guid != NULL && guidLength > 0 && guid[0] == L'{';
 }
 
 // MARK: IAudioMediaType (only called, never implemented)

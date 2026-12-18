@@ -24,6 +24,10 @@ private let logger = Logger(label: "dsp.pipewire")
 
 /// Link groups of DSPMonitor's own filter nodes start with this.
 let dspMonitorLinkGroupPrefix = "dspmonitor."
+/// The capture node of a DSPMonitor filter is `dspmonitor.input.<sink>`,
+/// and says which process runs it in `dspmonitor.pid`.
+let dspMonitorInputPrefix = "dspmonitor.input."
+let dspMonitorPIDKey = "dspmonitor.pid"
 
 /// All PipeWire state owned by a connection. Loop lock only.
 @safe struct LoopState {
@@ -313,7 +317,10 @@ private let registryRemove: @convention(c) (UnsafeMutableRawPointer?, UInt32) ->
   else { return }
   if unsafe listener.pointee.kind == .settings { unsafe state.pointee.settings = nil }
   unsafe destroy(listener)
-  unsafe state.pointee.graph.update { $0.sinks[id] = nil }
+  unsafe state.pointee.graph.update {
+    $0.sinks[id] = nil
+    $0.otherFilters[id] = nil
+  }
 }
 
 /// `PW_NODE_CHANGE_MASK_PROPS` and `PW_NODE_CHANGE_MASK_PARAMS`.
@@ -336,6 +343,15 @@ private let nodeInfo:
       let isFilter =
         props["filter.smart"] == "true"
         || props["node.link-group"]?.hasPrefix(dspMonitorLinkGroupPrefix) == true
+      // Another process's DSPMonitor filter: no second one on its sink.
+      if let name = props["node.name"], name.hasPrefix(dspMonitorInputPrefix),
+        let pid = props[dspMonitorPIDKey].flatMap({ Int32($0) }), pid != getpid()
+      {
+        let target = String(name.dropFirst(dspMonitorInputPrefix.count))
+        graph.update { $0.otherFilters[id] = PipeWireOtherFilter(target: target, pid: pid) }
+      } else {
+        graph.update { $0.otherFilters[id] = nil }
+      }
       let channels = props["audio.channels"].flatMap { Int($0) } ?? 0
       guard !isFilter, let name = props["node.name"], channels > 0 else {
         graph.update { $0.sinks[id] = nil }

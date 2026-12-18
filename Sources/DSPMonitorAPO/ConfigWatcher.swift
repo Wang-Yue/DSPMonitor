@@ -1,9 +1,10 @@
-// Applies config.json to every locked APO instance when it changes. One
-// thread per process waits on a directory change notification; editors
+// Applies each device's configuration file (see `ConfigFile`) to its
+// locked APO instances when it changes. One thread per process waits on a
+// change notification for the directory and its `devices` folder; editors
 // save in several steps, so changes are gathered for `settle` before the
-// file is read. The log lives in the same directory, so most wakeups are
-// our own log writes: the file is only applied when what it reads as differs
-// from last time. The same thread keeps the shared block (see
+// files are read. The log lives in the same directory, so most wakeups are
+// our own log writes: a device's file is only applied when what it reads as
+// differs from last time. The same thread keeps the shared block (see
 // `SharedBlock`) up to date between changes.
 
 #if canImport(FoundationEssentials)
@@ -46,17 +47,17 @@ final class ConfigWatcher: Sendable {
       unsafe SetThreadDescription(GetCurrentThread(), $0)
     }
     let filter = DWORD(FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE)
-    var seen = Seen(ConfigFile.read())
+    var seen: [String: ConfigFile.Loaded] = [:]
     while true {
       let change = ConfigFile.directory.withCString(encodedAs: UTF16.self) {
-        unsafe FindFirstChangeNotificationW($0, false, filter)
+        unsafe FindFirstChangeNotificationW($0, true, filter)
       }
       guard let change = unsafe change, unsafe change != INVALID_HANDLE_VALUE else {
         APOLog.write("Cannot watch \(ConfigFile.directory) (error \(GetLastError())); retrying")
         Sleep(retry)
         continue
       }
-      APOLog.write("Watching \(ConfigFile.path)")
+      APOLog.write("Watching \(ConfigFile.directory)")
       // Catch edits made while nothing was watching.
       applyIfChanged(&seen)
       while true {
@@ -77,24 +78,19 @@ final class ConfigWatcher: Sendable {
     }
   }
 
-  private func applyIfChanged(_ seen: inout Seen) {
-    let text = ConfigFile.read()
-    let now = Seen(text)
-    guard now != seen else { return }
-    seen = now
-    for instance in APOInstance.locked { instance.reload(text) }
-  }
-
-  /// What config.json read as, to tell real edits from unrelated wakeups.
-  private enum Seen: Equatable {
-    case text(String)
-    case failure(String)
-
-    init(_ result: Result<String, ConfigFile.ReadError>) {
-      switch result {
-      case .success(let text): self = .text(text)
-      case .failure(let error): self = .failure(error.reason)
-      }
+  /// Reload each device whose file reads differently from last time (by
+  /// endpoint ID, "" for instances that do not know their device).
+  private func applyIfChanged(_ seen: inout [String: ConfigFile.Loaded]) {
+    var devices: [String: (endpoint: Endpoint?, instances: [APOInstance])] = [:]
+    for instance in APOInstance.locked {
+      let endpoint = instance.endpoint
+      devices[endpoint?.id ?? "", default: (endpoint, [])].instances.append(instance)
+    }
+    for (key, device) in devices {
+      let loaded = ConfigFile.read(for: device.endpoint)
+      guard seen[key] != loaded else { continue }
+      seen[key] = loaded
+      for instance in device.instances { instance.reload(loaded) }
     }
   }
 }

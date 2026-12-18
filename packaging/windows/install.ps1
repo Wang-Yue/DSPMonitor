@@ -185,6 +185,11 @@ function Initialize-DataDirectory {
   # place), without administrator rights.
   & icacls.exe $ConfigPath /grant '*S-1-5-4:M' /Q | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Cannot let signed-in users edit $ConfigPath." }
+  # Each device's own config and faders ({endpoint guid}.json), which take
+  # precedence over config.json; signed-in users may create and edit them.
+  New-Item -ItemType Directory -Path $DevicesDir -Force | Out-Null
+  & icacls.exe $DevicesDir /grant '*S-1-5-4:(OI)(CI)M' /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Cannot let signed-in users edit $DevicesDir." }
 }
 
 try {
@@ -217,6 +222,7 @@ try {
   Write-Host ''
   Write-Host "DSPMonitor is installed on $($endpoint.Name)."
   Write-Host "  Configuration: $ConfigPath (applied whenever it is saved)"
+  Write-Host "  This device's: $(Join-Path $DevicesDir "$($endpoint.Id.ToLowerInvariant()).json") (used instead, if present)"
   Write-Host "  Log:           $LogPath"
   Write-Host "  Check config:  $(Join-Path $InstallDir 'Check.cmd')"
   Write-Host "  Uninstall:     $(Join-Path $InstallDir 'Uninstall.cmd')"

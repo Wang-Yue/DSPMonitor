@@ -17,6 +17,7 @@ $DllName = 'DSPMonitorAPO.dll'
 $InstallDir = Join-Path $env:ProgramFiles 'DSPMonitor'
 $DataDir = Join-Path $env:ProgramData 'DSPMonitor'
 $ConfigPath = Join-Path $DataDir 'config.json'
+$DevicesDir = Join-Path $DataDir 'devices'
 $LogPath = Join-Path $DataDir 'DSPMonitorAPO.log'
 
 $StateKey = 'HKLM:\SOFTWARE\DSPMonitor'
