@@ -10,7 +10,7 @@ and convolution described in a JSON configuration.
 | Linux | A headless daemon (`dspmonitor`) | One output device, via a WirePlumber filter in front of it |
 | Windows | An endpoint effect (APO) | Shared-mode playback on the playback devices you choose |
 
-- [Install and run](#install-and-run): [macOS](#macos), [Linux](#linux), [Windows](#windows)
+- [Install and run](#install-and-run): [macOS](#macos), [Linux](#linux), [Windows](#windows), [control app](#control-app-linux-and-windows)
 - [Configuration](#configuration)
 - [macOS app features](#macos-app-features)
 - [Development](#development)
@@ -119,6 +119,23 @@ administrator rights.
 
 The APO only sees shared-mode playback. Exclusive-mode streams bypass the
 Windows audio engine and are not processed.
+
+### Control app (Linux and Windows)
+
+`gui/` holds a Qt 6 app for the Linux daemon and the Windows APO. It edits
+the pipeline and writes it to the engine's `config.json`. It also shows
+levels, spectrum and the engine's state, and works the volume faders through
+a [shared control block](#shared-control-block). On Linux it also picks the
+output device and chunk size. The engine keeps running without the app; the
+app never starts or stops it.
+
+```bash
+sudo apt install cmake g++ qt6-base-dev qt6-multimedia-dev   # Debian/Ubuntu
+cmake -S gui -B .build/gui -DCMAKE_BUILD_TYPE=Release
+cmake --build .build/gui -j
+```
+
+See [gui/README.md](gui/README.md) for details and Windows notes.
 
 ## Configuration
 
@@ -562,10 +579,13 @@ daemon, and the named file mapping `Global\DSPMonitor` from the APO (which
 signed-in users may read and write). Its layout is the C struct in
 `Sources/CDSPShared/include/DSPSharedState.h`, which the app compiles too.
 
-- **Engine to app.** A heartbeat, the state, sample rate, chunk size and
-  device, and the result of the last configuration load (`config_generation`
-  counts loads; `config_status` and the message say whether it applied).
-  The text fields are guarded by a sequence lock.
+- **Engine to app.** A heartbeat, the state, sample rate, channel count,
+  chunk size, and the result of the last configuration load
+  (`config_generation` counts loads; `config_status` and the message say
+  whether it applied). Text fields carry the device, that message, the
+  configuration file's path and, on Linux, the sinks a configuration may
+  name (one `description<TAB>name` per line). Each has its own sequence
+  lock.
 - **App to engine.** The five faders. The app writes their levels and then
   bumps `fader_generation`. The audio thread applies the block's faders to
   `ProcessingParameters` every chunk, so the block is the source of truth.
