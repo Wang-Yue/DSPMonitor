@@ -40,8 +40,8 @@ extern "C" {
 #define DSPM_HISTORY_FRAMES 32768
 /// The most frames published at once; longer writes are split.
 #define DSPM_HISTORY_MAX_WRITE 4096
-#define DSPM_TEXT_BYTES 1024
-#define DSPM_DEVICE_BYTES 256
+/// Bytes per text field, including the terminating NUL.
+#define DSPM_TEXT_BYTES 4096
 
 /// Shared memory names: on Linux `/dspmonitor-<uid>` (shm_open), on Windows
 /// `Global\DSPMonitor` (a named file mapping).
@@ -60,6 +60,20 @@ enum {
   DSPM_CONFIG_NONE = 0,     /* no configuration read yet */
   DSPM_CONFIG_APPLIED = 1,  /* the file's configuration is running */
   DSPM_CONFIG_REJECTED = 2, /* the file was not applied; see config_message */
+};
+
+/// The block's text fields.
+enum {
+  /// The device the engine processes, as a person would name it.
+  DSPM_TEXT_DEVICE = 0,
+  /// What the last configuration load did: the error, or what it applied.
+  DSPM_TEXT_MESSAGE = 1,
+  /// The configuration file the engine reads.
+  DSPM_TEXT_CONFIG_PATH = 2,
+  /// The devices a configuration may name, one per line as
+  /// `<description>\t<name>` (Linux; empty on Windows).
+  DSPM_TEXT_DEVICES = 3,
+  DSPM_TEXT_COUNT = 4
 };
 
 typedef struct dspm_fader {
@@ -90,12 +104,14 @@ typedef struct dspm_shared {
   uint32_t state; /* DSPM_STATE_* */
   uint32_t sample_rate;
   uint32_t chunk_size;
+  uint32_t channels;
   uint32_t config_status;     /* DSPM_CONFIG_* */
   uint32_t config_generation; /* bumped whenever config_status is written */
-  uint32_t text_seq;          /* guards device_name and config_message */
   uint32_t _pad0;
-  char device_name[DSPM_DEVICE_BYTES];
-  char config_message[DSPM_TEXT_BYTES];
+  /// One sequence lock per text field (see dspm_read_text).
+  uint32_t text_seq[DSPM_TEXT_COUNT];
+  /// UTF-8 text, NUL-terminated: DSPM_TEXT_*.
+  char text[DSPM_TEXT_COUNT][DSPM_TEXT_BYTES];
 
   // App to engine.
   dspm_fader faders[DSPM_FADER_COUNT];

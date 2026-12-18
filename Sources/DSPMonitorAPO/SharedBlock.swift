@@ -12,6 +12,7 @@ enum SharedBlock {
   static let state: SharedState? = {
     do {
       let state = try SharedState.create(restoring: SavedFaders.load(from: fadersPath))
+      state.publishConfigPath(ConfigFile.path)
       APOLog.write("Control apps can connect")
       return state
     } catch {

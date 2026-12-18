@@ -23,12 +23,12 @@ void dspm_unmap(dspm_shared *s);
 /// Remove a block mapped by name (POSIX only; for tests).
 void dspm_remove(const char *name);
 
-/// Write the device name and/or configuration message (NULL leaves one
-/// as it is). One writer at a time.
-void dspm_write_text(dspm_shared *s, const char *device, const char *message);
-/// Read both texts into buffers of DSPM_DEVICE_BYTES and DSPM_TEXT_BYTES.
-/// Returns 0 if a writer kept them busy.
-int dspm_read_text(const dspm_shared *s, char *device, char *message);
+/// Write text field `field` (DSPM_TEXT_*), cut to DSPM_TEXT_BYTES - 1
+/// bytes. One writer per field at a time.
+void dspm_write_text(dspm_shared *s, int field, const char *text);
+/// Read text field `field` into `out`, a buffer of DSPM_TEXT_BYTES.
+/// Returns 0 (and an empty string) if a writer kept it busy.
+int dspm_read_text(const dspm_shared *s, int field, char *out);
 
 #ifdef __cplusplus
 }

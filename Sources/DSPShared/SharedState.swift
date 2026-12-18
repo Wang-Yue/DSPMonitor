@@ -284,34 +284,53 @@ import Synchronization
       unsafe dspm_store32(&block.pointee.capture.channels, 0)
       unsafe dspm_store32(&block.pointee.playback.channels, 0)
     }
-    if readText().device != status.device {
-      status.device.withCString { unsafe dspm_write_text(block, $0, nil) }
-    }
+    unsafe dspm_store32(&block.pointee.channels, UInt32(status.format?.channels ?? 0))
+    write(.device, status.device)
   }
 
   /// Record whether the configuration file was applied (`message` says why
   /// not, or what was applied).
   public func reportConfig(applied: Bool, message: String) {
-    message.withCString { unsafe dspm_write_text(block, nil, $0) }
+    write(.message, message, always: true)
     unsafe dspm_store32(
       &block.pointee.config_status,
       UInt32(applied ? DSPM_CONFIG_APPLIED : DSPM_CONFIG_REJECTED))
     _ = unsafe dspm_add32(&block.pointee.config_generation, 1)
   }
 
-  /// The device name and configuration message, as the app reads them.
-  public func readText() -> (device: String, message: String) {
-    var device = [CChar](repeating: 0, count: Int(DSPM_DEVICE_BYTES))
-    var message = [CChar](repeating: 0, count: Int(DSPM_TEXT_BYTES))
-    _ = device.withUnsafeMutableBufferPointer { d in
-      message.withUnsafeMutableBufferPointer { m in
-        unsafe dspm_read_text(block, d.baseAddress, m.baseAddress)
-      }
+  /// Tell the app which configuration file the engine reads.
+  public func publishConfigPath(_ path: String) {
+    write(.configPath, path)
+  }
+
+  /// Tell the app which devices a configuration may name: `name` is what
+  /// the configuration holds, `description` what a person reads.
+  public func publishDevices(_ devices: [(name: String, description: String)]) {
+    let clean = { (text: String) in
+      String(text.map { $0 == "\t" || $0 == "\n" ? " " : $0 })
     }
-    func string(_ chars: [CChar]) -> String {
-      String(decoding: chars.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }
-    return (string(device), string(message))
+    write(.devices, devices.map { "\(clean($0.description))\t\(clean($0.name))\n" }.joined())
+  }
+
+  /// The block's text fields.
+  public enum TextField: Int32, Sendable {
+    case device = 0  // DSPM_TEXT_DEVICE
+    case message = 1  // DSPM_TEXT_MESSAGE
+    case configPath = 2  // DSPM_TEXT_CONFIG_PATH
+    case devices = 3  // DSPM_TEXT_DEVICES
+  }
+
+  /// A text field, as the app reads it.
+  public func readText(_ field: TextField) -> String {
+    var chars = [CChar](repeating: 0, count: Int(DSPM_TEXT_BYTES))
+    _ = chars.withUnsafeMutableBufferPointer { unsafe dspm_read_text(block, field.rawValue, $0.baseAddress) }
+    return String(decoding: chars.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+  }
+
+  /// Write a field, unless it already holds `text`.
+  private func write(_ field: TextField, _ text: String, always: Bool = false) {
+    if !always && readText(field) == text { return }
+    text.withCString { unsafe dspm_write_text(block, field.rawValue, $0) }
   }
 
   /// One control-side tick, about every 250 ms: beat the engine's heart,
@@ -373,6 +392,7 @@ import Synchronization
     unsafe dspm_load32(&block.pointee.config_status) == UInt32(DSPM_CONFIG_APPLIED)
   }
   public var sampleRate: Int { Int(unsafe dspm_load32(&block.pointee.sample_rate)) }
+  public var channels: Int { Int(unsafe dspm_load32(&block.pointee.channels)) }
 }
 
 // MARK: Saved faders

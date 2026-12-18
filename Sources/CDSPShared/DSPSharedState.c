@@ -222,42 +222,40 @@ void dspm_remove(const char *name) { shm_unlink(name); }
 
 // MARK: Text
 
-void dspm_write_text(dspm_shared *s, const char *device, const char *message) {
-  uint32_t seq = dspm_load32_relaxed(&s->text_seq);
-  dspm_store32(&s->text_seq, seq + 1);
+void dspm_write_text(dspm_shared *s, int field, const char *text) {
+  if (field < 0 || field >= DSPM_TEXT_COUNT || !text) return;
+  uint32_t *seq_word = &s->text_seq[field];
+  char *out = s->text[field];
+  uint32_t seq = dspm_load32_relaxed(seq_word);
+  dspm_store32(seq_word, seq + 1);
   dspm_fence();
-  if (device) {
-    for (size_t i = 0; i < DSPM_DEVICE_BYTES; i++) {
-      char c = i + 1 < DSPM_DEVICE_BYTES ? device[i] : 0;
-      __atomic_store_n(&s->device_name[i], c, __ATOMIC_RELAXED);
-      if (!c) break;
-    }
-  }
-  if (message) {
-    for (size_t i = 0; i < DSPM_TEXT_BYTES; i++) {
-      char c = i + 1 < DSPM_TEXT_BYTES ? message[i] : 0;
-      __atomic_store_n(&s->config_message[i], c, __ATOMIC_RELAXED);
-      if (!c) break;
-    }
+  for (size_t i = 0; i < DSPM_TEXT_BYTES; i++) {
+    char c = i + 1 < DSPM_TEXT_BYTES ? text[i] : 0;
+    __atomic_store_n(&out[i], c, __ATOMIC_RELAXED);
+    if (!c) break;
   }
   dspm_fence();
-  dspm_store32(&s->text_seq, seq + 2);
+  dspm_store32(seq_word, seq + 2);
 }
 
-int dspm_read_text(const dspm_shared *s, char *device, char *message) {
+int dspm_read_text(const dspm_shared *s, int field, char *out) {
+  out[0] = 0;
+  if (field < 0 || field >= DSPM_TEXT_COUNT) return 0;
+  const uint32_t *seq_word = &s->text_seq[field];
+  const char *in = s->text[field];
   for (int attempt = 0; attempt < 100; attempt++) {
-    uint32_t before = dspm_load32(&s->text_seq);
+    uint32_t before = dspm_load32(seq_word);
     if (before & 1) continue;
-    for (size_t i = 0; i < DSPM_DEVICE_BYTES; i++)
-      device[i] = __atomic_load_n(&s->device_name[i], __ATOMIC_RELAXED);
-    for (size_t i = 0; i < DSPM_TEXT_BYTES; i++)
-      message[i] = __atomic_load_n(&s->config_message[i], __ATOMIC_RELAXED);
+    for (size_t i = 0; i < DSPM_TEXT_BYTES; i++) {
+      out[i] = __atomic_load_n(&in[i], __ATOMIC_RELAXED);
+      if (!out[i]) break;
+    }
     dspm_fence();
-    if (dspm_load32(&s->text_seq) == before) {
-      device[DSPM_DEVICE_BYTES - 1] = 0;
-      message[DSPM_TEXT_BYTES - 1] = 0;
+    if (dspm_load32(seq_word) == before) {
+      out[DSPM_TEXT_BYTES - 1] = 0;
       return 1;
     }
   }
+  out[0] = 0;
   return 0;
 }

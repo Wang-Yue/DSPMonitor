@@ -107,14 +107,27 @@ private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
         state: .running, format: StreamFormat(sampleRate: 96000, channels: 2), chunkSize: 512,
         device: "USB DAC"))
     #expect(shared.sampleRate == 96000)
-    #expect(shared.readText().device == "USB DAC")
+    #expect(shared.channels == 2)
+    #expect(shared.readText(.device) == "USB DAC")
     shared.reportConfig(applied: false, message: "Unknown filter \"eq\"")
     #expect(shared.configGeneration == 1)
     #expect(!shared.configApplied)
-    #expect(shared.readText() == ("USB DAC", "Unknown filter \"eq\""))
+    #expect(shared.readText(.device) == "USB DAC")
+    #expect(shared.readText(.message) == "Unknown filter \"eq\"")
     shared.reportConfig(applied: true, message: String(repeating: "x", count: 5000))
     #expect(shared.configApplied)
-    #expect(shared.readText().message.count == Int(DSPM_TEXT_BYTES) - 1)
+    #expect(shared.readText(.message).count == Int(DSPM_TEXT_BYTES) - 1)
+  }
+
+  @Test func publishesTheConfigPathAndDevices() {
+    let shared = SharedState.inMemory()
+    shared.publishConfigPath("/home/me/.config/dspmonitor/config.json")
+    shared.publishDevices([
+      (name: "alsa_output.usb", description: "USB DAC"),
+      (name: "hdmi", description: "HDMI\tOut"),
+    ])
+    #expect(shared.readText(.configPath) == "/home/me/.config/dspmonitor/config.json")
+    #expect(shared.readText(.devices) == "USB DAC\talsa_output.usb\nHDMI Out\thdmi\n")
   }
 
   @Test func renderEngineUsesTheBlock() throws {

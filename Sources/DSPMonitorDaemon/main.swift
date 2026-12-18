@@ -142,8 +142,15 @@ private func shareControl(with engine: DSPEngine, configURL: URL) async -> Share
     return nil
   }
   await engine.attach(shared)
+  shared.publishConfigPath(configURL.path)
   Task.detached(priority: .utility) {
+    var tick = 0
     while true {
+      // The sinks change rarely; once a second is plenty.
+      if tick % 4 == 0, let sinks = try? PipeWireBackend.sinks() {
+        shared.publishDevices(sinks)
+      }
+      tick &+= 1
       let status = await engine.getStatus()
       let device = await engine.deviceName() ?? "Default output"
       let chunkSize = await engine.chunkSize() ?? 0
