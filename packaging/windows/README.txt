@@ -18,6 +18,9 @@ after them) and backs up everything it changes. Run it again to add
 DSPMonitor to another device or to update it. Windows Audio restarts
 during installation, so sound stops for a moment.
 
+The DSPMonitor control app is installed too: open DSPMonitor from the
+Start menu to build the pipeline, move the faders and watch the levels.
+
 Configure
 ---------
 Edit C:\ProgramData\DSPMonitor\config.json. DSPMonitor applies it as soon
@@ -45,9 +48,9 @@ in stereo, building every filter, and lists what is wrong at each rate:
 Uninstall
 ---------
 Run Uninstall.cmd (also copied to C:\Program Files\DSPMonitor). It restores
-the devices' original effects. Add -RemoveConfig to uninstall.ps1 to delete
-C:\ProgramData\DSPMonitor too, or -Device "..." to remove DSPMonitor from
-one device only.
+the devices' original effects and removes the app. Add -RemoveConfig to
+uninstall.ps1 to delete C:\ProgramData\DSPMonitor too, or -Device "..." to
+remove DSPMonitor from one device only.
 
 Notes
 -----

@@ -4,7 +4,8 @@ Removes DSPMonitor from Windows.
 
 .DESCRIPTION
 Restores the effects of every output device DSPMonitor was installed on,
-unregisters it, and deletes its program files. The configuration and log
+unregisters it, and deletes its program files, control app and Start menu
+entry. The configuration and log
 in %ProgramData%\DSPMonitor are kept unless -RemoveConfig is given.
 
 .PARAMETER Device
@@ -77,6 +78,8 @@ try {
       foreach ($key in @($APOKey, $ClassKey, $StateKey)) {
         if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
       }
+      Stop-App
+      if (Test-Path -LiteralPath $ShortcutPath) { Remove-Item -LiteralPath $ShortcutPath -Force }
       if (Test-Path -LiteralPath $InstallDir) {
         # This script may be running from there; Windows deletes it after we exit.
         Get-ChildItem -LiteralPath $InstallDir | Where-Object { $_.FullName -ne $PSCommandPath -and $_.Name -ne 'common.ps1' } |

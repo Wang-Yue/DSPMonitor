@@ -3,8 +3,9 @@
 Installs DSPMonitor as an audio effect on one output device.
 
 .DESCRIPTION
-Copies DSPMonitor to Program Files, registers it with Windows, and adds it
-to the chosen output device's effects, keeping any effects already there.
+Copies DSPMonitor and its control app to Program Files, registers it with
+Windows, and adds it to the chosen output device's effects, keeping any
+effects already there. The app gets a Start menu entry.
 Everything it changes is backed up for uninstall.ps1. Run it again to add
 DSPMonitor to another device, or to update an installation.
 
@@ -97,6 +98,23 @@ function Install-Files([string]$Dll) {
     $source = Join-Path $PSScriptRoot $script
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $InstallDir -Force }
   }
+}
+
+# The control app, if the package has it (build.ps1 -NoApp leaves it out).
+function Install-App {
+  $source = Join-Path $PSScriptRoot 'app'
+  if (-not (Test-Path -LiteralPath (Join-Path $source 'DSPMonitor.exe'))) { return $false }
+  Stop-App
+  # Replace it whole, so no libraries of an older Qt stay behind.
+  if (Test-Path -LiteralPath $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force }
+  Copy-Item -LiteralPath $source -Destination $AppDir -Recurse -Force
+  $shell = New-Object -ComObject WScript.Shell
+  $shortcut = $shell.CreateShortcut($ShortcutPath)
+  $shortcut.TargetPath = $AppExe
+  $shortcut.WorkingDirectory = $AppDir
+  $shortcut.Description = 'Configure and monitor DSPMonitor'
+  $shortcut.Save()
+  $true
 }
 
 function Register-APO {
@@ -211,6 +229,7 @@ try {
   Stop-Audio
   try {
     Install-Files $dll
+    $hasApp = Install-App
     Register-APO
     Backup-Endpoint $endpoint.Id
     Add-Effect $endpoint.Id
@@ -224,6 +243,7 @@ try {
   Write-Host "  Configuration: $ConfigPath (applied whenever it is saved)"
   Write-Host "  This device's: $(Join-Path $DevicesDir "$($endpoint.Id.ToLowerInvariant()).json") (used instead, if present)"
   Write-Host "  Log:           $LogPath"
+  if ($hasApp) { Write-Host "  Control app:   DSPMonitor in the Start menu ($AppExe)" }
   Write-Host "  Check config:  $(Join-Path $InstallDir 'Check.cmd')"
   Write-Host "  Uninstall:     $(Join-Path $InstallDir 'Uninstall.cmd')"
   Wait-ForKey $Elevated

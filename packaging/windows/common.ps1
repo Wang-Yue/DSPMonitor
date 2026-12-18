@@ -19,6 +19,10 @@ $DataDir = Join-Path $env:ProgramData 'DSPMonitor'
 $ConfigPath = Join-Path $DataDir 'config.json'
 $DevicesDir = Join-Path $DataDir 'devices'
 $LogPath = Join-Path $DataDir 'DSPMonitorAPO.log'
+# The control app (DSPMonitor.exe and its Qt libraries), and its Start menu entry.
+$AppDir = Join-Path $InstallDir 'app'
+$AppExe = Join-Path $AppDir 'DSPMonitor.exe'
+$ShortcutPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\DSPMonitor.lnk'
 
 $StateKey = 'HKLM:\SOFTWARE\DSPMonitor'
 $BackupKey = "$StateKey\EndpointBackups"
@@ -163,6 +167,17 @@ function Start-Audio {
   Write-Host 'Starting Windows Audio...'
   Start-Service -Name AudioEndpointBuilder
   Start-Service -Name Audiosrv
+}
+
+# Close the control app if it runs from the installation, so its files can
+# be replaced or removed.
+function Stop-App {
+  $running = @(Get-Process -Name DSPMonitor -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith($AppDir, [StringComparison]::OrdinalIgnoreCase) })
+  if ($running.Count -eq 0) { return }
+  Write-Host 'Closing the DSPMonitor app...'
+  $running | Stop-Process -Force
+  $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
 }
 
 function Wait-ForKey([bool]$Elevated) {

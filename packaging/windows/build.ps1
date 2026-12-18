@@ -5,8 +5,13 @@ Builds the DSPMonitor APO and packages it for installation.
 .DESCRIPTION
 Finds Swift and vcpkg, installs FFTW through vcpkg if it is missing,
 builds DSPMonitorAPO.dll (one self-contained DLL: Swift runtime and FFTW
-linked in), and writes dist\DSPMonitor-windows-<arch>\ and a .zip of it.
-Copy the folder or zip to any PC and run Install.cmd there.
+linked in) and the control app (gui\, with its Qt libraries in app\), and
+writes dist\DSPMonitor-windows-<arch>\ and a .zip of it. Copy the folder or
+zip to any PC and run Install.cmd there.
+
+The app needs Qt 6 for the target architecture (Core, Widgets, Network,
+Concurrent and Multimedia), CMake and the Visual Studio C++ tools. Qt is
+looked for in -QtDir, QT_ROOT_DIR, Qt6_DIR and C:\Qt\<version>\msvc*.
 
 vcpkg is looked for in VCPKG_ROOT, on PATH, and in %USERPROFILE%\vcpkg;
 without one, a private copy is set up in .build\vcpkg (needs git).
@@ -18,16 +23,24 @@ target; the other one is cross-compiled (the toolchain ships both SDKs).
 .PARAMETER Test
 Also run the Swift test suite (only for this PC's own architecture).
 
+.PARAMETER QtDir
+The Qt installation to build the app with, such as C:\Qt\6.8.3\msvc2022_64.
+
+.PARAMETER NoApp
+Leave the control app out of the package (no Qt needed).
+
 .EXAMPLE
 .\packaging\windows\build.ps1
 
 .EXAMPLE
-.\packaging\windows\build.ps1 -Arch x64
+.\packaging\windows\build.ps1 -Arch x64 -NoApp
 #>
 [CmdletBinding()]
 param(
   [ValidateSet('arm64', 'x64')][string]$Arch,
-  [switch]$Test
+  [switch]$Test,
+  [string]$QtDir,
+  [switch]$NoApp
 )
 
 Set-StrictMode -Version 3
@@ -61,6 +74,64 @@ function Find-Vcpkg {
   $root
 }
 
+# A Qt installation for `$Arch` (the folder with bin\windeployqt.exe).
+function Find-Qt([string]$Arch) {
+  $suffix = if ($Arch -eq 'arm64') { '_arm64' } else { '_64' }
+  $candidates = @()
+  if ($QtDir) { $candidates += $QtDir }
+  if ($env:QT_ROOT_DIR) { $candidates += $env:QT_ROOT_DIR }
+  # Qt6_DIR points at lib\cmake\Qt6.
+  if ($env:Qt6_DIR) { $candidates += (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $env:Qt6_DIR))) }
+  if (Test-Path -LiteralPath 'C:\Qt') {
+    $candidates += @(Get-ChildItem -Path 'C:\Qt\*\msvc*' -Directory -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name.EndsWith($suffix) } |
+      Sort-Object { try { [version]$_.Parent.Name } catch { [version]'0.0' } } -Descending |
+      ForEach-Object FullName)
+  }
+  foreach ($root in $candidates) {
+    if (Test-Path -LiteralPath (Join-Path $root 'bin\windeployqt.exe')) { return $root }
+  }
+  if ($QtDir) { throw "$QtDir is not a Qt installation (no bin\windeployqt.exe)." }
+  throw ("Qt 6 for $Arch was not found, so the control app cannot be built. Install it " +
+    "(https://www.qt.io/download-qt-installer, with Qt Multimedia), pass -QtDir, or pass -NoApp to leave the app out.")
+}
+
+# CMake on PATH, or the one that comes with Visual Studio.
+function Find-CMake {
+  $onPath = Get-Command cmake.exe -ErrorAction SilentlyContinue
+  if ($onPath) { return $onPath.Source }
+  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+  if (Test-Path -LiteralPath $vswhere) {
+    $vs = & $vswhere -latest -products * -property installationPath
+    if ($vs) {
+      $bundled = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+      if (Test-Path -LiteralPath $bundled) { return $bundled }
+    }
+  }
+  throw 'CMake was not found. Install it (or the C++ CMake tools in Visual Studio), or pass -NoApp.'
+}
+
+# Build the control app into `$Destination` with the Qt libraries it needs.
+function Build-App([string]$Arch, [string]$Destination) {
+  $qt = Find-Qt $Arch
+  $cmake = Find-CMake
+  $build = Join-Path $repository ".build\app-$Arch"
+  $platform = if ($Arch -eq 'arm64') { 'ARM64' } else { 'x64' }
+  Write-Host "Building the control app for $Arch with Qt from $qt..."
+  # The Visual Studio generator finds the compiler without a developer prompt.
+  Invoke-Checked 'Configuring the app' {
+    & $cmake -S (Join-Path $repository 'gui') -B $build -A $platform "-DCMAKE_PREFIX_PATH=$qt"
+  }
+  Invoke-Checked 'Building the app' { & $cmake --build $build --config Release --parallel }
+  New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $build 'Release\DSPMonitor.exe') -Destination $Destination
+  # The C++ runtime is installed system-wide, as the APO needs it too.
+  Invoke-Checked 'windeployqt' {
+    & (Join-Path $qt 'bin\windeployqt.exe') --release --no-translations --no-compiler-runtime `
+      --no-system-d3d-compiler --no-opengl-sw (Join-Path $Destination 'DSPMonitor.exe')
+  }
+}
+
 if (-not (Get-Command swift.exe -ErrorAction SilentlyContinue)) {
   throw 'Swift was not found. Install it from https://www.swift.org/install/windows/ and open a new terminal.'
 }
@@ -74,6 +145,15 @@ $hostArch = switch -Wildcard ($hostTriple) {
 $arch = if ($Arch) { $Arch } else { $hostArch }
 if ($Test -and $arch -ne $hostArch) {
   throw "Tests run only for this PC's architecture ($hostArch), not $arch."
+}
+# Cross-building a Qt app needs a second, host Qt for its tools.
+if (-not $NoApp -and $arch -ne $hostArch) {
+  throw "The control app builds only for this PC's architecture ($hostArch). Pass -NoApp to package $arch without it."
+}
+# Fail before the long Swift build, not after it.
+if (-not $NoApp) {
+  $null = Find-Qt $arch
+  $null = Find-CMake
 }
 $targetFlags = @()
 if ($arch -ne $hostArch) {
@@ -118,6 +198,7 @@ foreach ($file in @('install.ps1', 'uninstall.ps1', 'common.ps1', 'check.ps1', '
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $package
 }
 Copy-Item -LiteralPath (Join-Path $repository 'packaging\config.json') -Destination $package
+if (-not $NoApp) { Build-App $arch (Join-Path $package 'app') }
 
 $zip = Join-Path $dist "$name.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }

@@ -47,18 +47,24 @@ Convolution and the Matrix Mixer.
 ## Building
 
 You need CMake 3.20 or later, a C++17 compiler and Qt 6 (Core, Widgets,
-Network, Concurrent and Multimedia).
+Network, Concurrent and Multimedia). The project's own build scripts build
+it with the engine:
+
+- **Linux:** `make` builds it into `.build/gui`, `make gui` builds only it, and
+  `make install` installs `~/.local/bin/dspmonitor-gui` with its menu entry
+  and icon. `GUI=0` leaves it out.
+- **Windows:** `packaging\windows\build.ps1` builds it and puts it, with
+  its Qt libraries, in the package's `app` folder; `Install.cmd` copies it to
+  `C:\Program Files\DSPMonitor\app` and adds a Start menu entry. `-NoApp`
+  leaves it out, and `-QtDir` names the Qt to use.
+
+By hand:
 
 ```bash
-# Debian / Ubuntu
-sudo apt install cmake g++ qt6-base-dev qt6-multimedia-dev
-
+sudo apt install cmake g++ qt6-base-dev qt6-multimedia-dev   # Debian / Ubuntu
 cmake -S gui -B .build/gui -DCMAKE_BUILD_TYPE=Release
 cmake --build .build/gui -j
-sudo cmake --install .build/gui     # Linux: binary, .desktop entry and icon
 ```
 
-On Windows, point CMake at your Qt installation, for example with
-`-DCMAKE_PREFIX_PATH=C:\Qt\6.8.0\msvc2022_64`, and run `windeployqt` on the
-built `DSPMonitor.exe`. On macOS the app builds for development only; there
-the SwiftUI app is the one to use.
+On macOS the app builds for development only; there the SwiftUI app is the
+one to use.

@@ -4,9 +4,11 @@ MODE ?= release
 ifeq ($(MODE),release)
 	SWIFT_FLAGS = -c release
 	BUILD_DIR = release
+	CMAKE_BUILD_TYPE = Release
 else
 	SWIFT_FLAGS = -c debug
 	BUILD_DIR = debug
+	CMAKE_BUILD_TYPE = Debug
 endif
 
 UNAME_S := $(shell uname -s)
@@ -26,13 +28,17 @@ else
 	BINDIR ?= $(PREFIX)/bin
 	SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
 	CONFIG_DIR ?= $(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME),$(HOME)/.config)/dspmonitor
+	# The Qt control app (gui/); GUI=0 leaves it out of build and install.
+	GUI ?= 1
+	GUI_BUILD_DIR = .build/gui
 endif
 
 # Tools
 SWIFT := swift
+CMAKE ?= cmake
 SWIFT_SRCS := $(shell find Sources -type f -name "*.swift")
 
-.PHONY: all build app run clean install help test bench
+.PHONY: all build app gui run clean install help test bench
 
 # Default target
 ifeq ($(UNAME_S),Darwin)
@@ -46,8 +52,13 @@ $(EXECUTABLE): $(SWIFT_SRCS) Package.swift
 	@echo "🔨 Building $(APP_NAME) ($(MODE))..."
 	$(SWIFT) build $(SWIFT_FLAGS)
 
-## build: Build the binary with incremental tracking
+## build: Build the binary with incremental tracking (and on Linux the control app)
+ifeq ($(UNAME_S),Darwin)
 build: $(EXECUTABLE)
+else
+build: $(EXECUTABLE) $(if $(filter 1,$(GUI)),gui)
+endif
+build:
 	@echo ""
 	@echo "✅ Build Complete!"
 	@echo "📍 Binary location: $(EXECUTABLE)"
@@ -84,13 +95,27 @@ run: app
 	@echo "🚀 Running $(APP_NAME)..."
 	open $(APP_BUNDLE)
 else
-## install: Install dspmonitor, default config, and systemd user service
+## gui: Build the control app (Qt 6, CMake)
+gui:
+	@echo "🔨 Building the control app ($(MODE))..."
+	@$(CMAKE) -S gui -B $(GUI_BUILD_DIR) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) || { \
+		echo "❌ The control app needs CMake and Qt 6, e.g. sudo apt install cmake qt6-base-dev qt6-multimedia-dev"; \
+		echo "   or build without it: make GUI=0"; \
+		exit 1; }
+	$(CMAKE) --build $(GUI_BUILD_DIR) --parallel
+
+## install: Install dspmonitor, default config, systemd user services and the control app
 install: build
 	@echo "📦 Installing $(APP_NAME) to $(BINDIR)/..."
 	install -Dm755 $(EXECUTABLE) $(BINDIR)/$(APP_NAME)
 	@echo "📄 Installing systemd user service to $(SYSTEMD_USER_DIR)/dspmonitor.service..."
 	install -Dm644 packaging/linux/dspmonitor.service $(SYSTEMD_USER_DIR)/dspmonitor.service
 	install -Dm644 packaging/linux/dspmonitor@.service $(SYSTEMD_USER_DIR)/dspmonitor@.service
+ifeq ($(GUI),1)
+	@echo "📦 Installing the control app to $(PREFIX)/bin/dspmonitor-gui and its menu entry..."
+	$(CMAKE) --install $(GUI_BUILD_DIR) --prefix $(PREFIX)
+	@update-desktop-database "$(PREFIX)/share/applications" 2>/dev/null || true
+endif
 	@if [ ! -f "$(CONFIG_DIR)/config.json" ]; then \
 		echo "⚙️  Installing default DSP config to $(CONFIG_DIR)/config.json..."; \
 		install -Dm644 packaging/config.json $(CONFIG_DIR)/config.json; \

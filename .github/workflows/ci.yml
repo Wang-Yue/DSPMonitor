@@ -55,11 +55,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ALSA only for the reference implementation's audio backend.
-      - name: Install PipeWire, FFTW and Rust
+      # ALSA only for the reference implementation's audio backend; CMake and
+      # Qt for the control app.
+      - name: Install PipeWire, FFTW, Qt and Rust
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends libpipewire-0.3-dev libfftw3-dev libasound2-dev pkg-config curl ca-certificates build-essential
+          apt-get install -y --no-install-recommends libpipewire-0.3-dev libfftw3-dev libasound2-dev pkg-config curl ca-certificates build-essential cmake qt6-base-dev qt6-multimedia-dev
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
@@ -74,6 +75,12 @@ jobs:
 
       - name: Check the example config
         run: .build/release/dspmonitor --check packaging/config.json
+
+      - name: Install the control app into a staging folder
+        run: |
+          cmake --install .build/gui --prefix "$RUNNER_TEMP/stage"
+          test -x "$RUNNER_TEMP/stage/bin/dspmonitor-gui"
+          test -f "$RUNNER_TEMP/stage/share/applications/dspmonitor-gui.desktop"
 
   windows:
     name: Windows ${{ matrix.arch }}
@@ -95,6 +102,15 @@ jobs:
           swift-build: 6.4.4-RELEASE
           build_arch: ${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}
 
+      # The control app; the package carries its Qt libraries.
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: ${{ matrix.arch == 'x64' && 'windows' || 'windows_arm64' }}
+          arch: ${{ matrix.arch == 'x64' && 'win64_msvc2022_64' || 'win64_msvc2022_arm64' }}
+          modules: qtmultimedia
+          cache: true
+
       # FFTW takes minutes to build; keep vcpkg's output between runs.
       - uses: actions/cache@v4
         with:
@@ -113,6 +129,14 @@ jobs:
       - name: Check the example config
         shell: pwsh
         run: .\dist\DSPMonitor-windows-${{ matrix.arch }}\check.ps1 packaging\config.json
+
+      - name: Check the package has the control app
+        shell: pwsh
+        run: |
+          $app = ".\dist\DSPMonitor-windows-${{ matrix.arch }}\app"
+          foreach ($file in @('DSPMonitor.exe', 'Qt6Core.dll', 'Qt6Multimedia.dll', 'platforms\qwindows.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $app $file))) { throw "The package lacks app\$file." }
+          }
 
       - uses: actions/upload-artifact@v4
         with:

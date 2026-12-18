@@ -39,11 +39,15 @@ Requires Swift 6.2 or later, PipeWire with WirePlumber, and FFTW:
 ```bash
 sudo apt install libpipewire-0.3-dev libfftw3-dev pkg-config     # Debian/Ubuntu
 sudo dnf install pipewire-devel fftw-devel pkgconf-pkg-config    # Fedora
+# the control app also needs CMake and Qt 6:
+sudo apt install cmake g++ qt6-base-dev qt6-multimedia-dev       # Debian/Ubuntu
+sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtmultimedia-devel  # Fedora
 ```
 
 ```bash
-make            # builds .build/release/dspmonitor
-make install    # installs and starts it as a systemd user service
+make            # builds .build/release/dspmonitor and the control app
+make install    # installs both, and starts the daemon as a systemd user service
+make GUI=0      # without the control app (and make install GUI=0)
 ```
 
 `make install` installs:
@@ -52,6 +56,8 @@ make install    # installs and starts it as a systemd user service
 - `~/.config/systemd/user/dspmonitor.service`
 - `~/.config/systemd/user/dspmonitor@.service`, for [more devices](#more-than-one-device)
 - `~/.config/dspmonitor/config.json` (only if it doesn't exist yet)
+- `~/.local/bin/dspmonitor-gui`, the [control app](#control-app-linux-and-windows),
+  with its menu entry and icon under `~/.local/share`
 
 It then enables and starts the service with `systemctl --user`. Use
 `make run` to run the daemon in the foreground instead.
@@ -98,26 +104,31 @@ signal.
 
 Runs on Windows 10 version 1803 or later, x64 or ARM64, and needs the
 Microsoft Visual C++ runtime for that architecture. Building needs Swift 6.2
-or later, the Visual Studio C++ tools, the Windows SDK and git. The build
-script fetches vcpkg and FFTW if needed.
+or later, the Visual Studio C++ tools, the Windows SDK and git, and for the
+control app CMake and Qt 6 for the same architecture (with Qt Multimedia).
+The build script fetches vcpkg and FFTW if needed, and finds Qt under
+`C:\Qt` (or pass `-QtDir`).
 
 **Build.** From PowerShell in the repository:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1             # this PC's architecture
 powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Test       # also run the tests
-powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Arch x64   # cross-compile (x64 or arm64)
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -NoApp      # without the control app
+powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1 -Arch x64 -NoApp  # cross-compile (x64 or arm64)
 ```
 
 This builds one self-contained `DSPMonitorAPO.dll`, with the Swift runtime
-and FFTW linked in statically. It stages a package in
-`dist\DSPMonitor-windows-<arch>` and also zips it.
+and FFTW linked in statically, and the control app with its Qt libraries
+(`app\`). It stages a package in `dist\DSPMonitor-windows-<arch>` and also
+zips it. The app builds only for the PC's own architecture.
 
 **Install.** Copy the package to the target PC and double-click
 `Install.cmd`. It asks for administrator rights, lists your playback devices,
 and installs DSPMonitor on the one you pick. The installer:
 
-- copies the APO to `C:\Program Files\DSPMonitor`;
+- copies the APO to `C:\Program Files\DSPMonitor`, and the control app to
+  its `app` folder with a Start menu entry;
 - adds it after any effects the device already has;
 - saves the device's previous settings;
 - restarts Windows Audio.
@@ -157,13 +168,8 @@ instance, each with its own pipeline. On Linux it also picks the output device
 and chunk size. The engine keeps running without the app; the
 app never starts or stops it.
 
-```bash
-sudo apt install cmake g++ qt6-base-dev qt6-multimedia-dev   # Debian/Ubuntu
-cmake -S gui -B .build/gui -DCMAKE_BUILD_TYPE=Release
-cmake --build .build/gui -j
-```
-
-See [gui/README.md](gui/README.md) for details and Windows notes.
+`make` and `make install` build and install it on Linux, and the Windows
+package carries it. See [gui/README.md](gui/README.md) for details.
 
 ## Configuration
 
