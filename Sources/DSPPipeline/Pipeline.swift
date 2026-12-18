@@ -39,9 +39,77 @@ public enum PipelineError: Error, Sendable, CustomStringConvertible {
 enum PipelineStep: Sendable {
   /// Run filter chain `chain` (an index into `Pipeline.chains`) on `channel`.
   case filter(channel: Int, chain: Int)
+  /// Run the chains of a `LaneGroup` together; see `LaneGroup`.
+  case lanes(LaneGroup)
   /// Re-route channels into the next working buffer with
   /// `Pipeline.mixers[mixer]`.
   case mixer(Int)
+}
+
+/// Channels whose chains have the same shape (the same kinds of filter in
+/// the same order, and cascades of the same length), run together.
+///
+/// Their biquad cascades run in one multi-channel kernel, one channel per
+/// SIMD lane (`BiquadCascade.process(lanes:...)`); other filters run one
+/// channel at a time as usual. Output is bit-identical to running the
+/// chains one by one.
+struct LaneGroup: Sendable {
+  /// 2 or 4.
+  var count: Int
+  var channels: InlineArray<4, Int>
+  var chains: InlineArray<4, Int>
+
+  /// Groups the `.filter` steps of one stretch between mixers. Chains of
+  /// equal shape that contain a biquad cascade are packed four at a time,
+  /// then two; everything else stays a `.filter` step. Channels don't
+  /// interact between mixers, so the steps may be reordered.
+  static func grouped(
+    _ steps: [(channel: Int, chain: Int)], chains: [[AnyFilter]], channelCount: Int
+  ) -> [PipelineStep] {
+    var classes: [[Int]: [(channel: Int, chain: Int)]] = [:]
+    var order: [[Int]] = []
+    var result: [PipelineStep] = []
+    for step in steps {
+      let shape = chains[step.chain].map(Self.shape)
+      // Out-of-range channels are skipped at run time; leave them alone.
+      guard step.channel < channelCount, shape.contains(where: { $0 > 0 }) else {
+        result.append(.filter(channel: step.channel, chain: step.chain))
+        continue
+      }
+      if classes[shape] == nil { order.append(shape) }
+      classes[shape, default: []].append(step)
+    }
+    for shape in order {
+      var members = classes[shape]![...]
+      while members.count >= 2 {
+        let count = members.count >= 4 ? 4 : 2
+        var group = LaneGroup(
+          count: count, channels: InlineArray(repeating: 0), chains: InlineArray(repeating: 0))
+        for k in 0..<count {
+          let member = members.removeFirst()
+          group.channels[k] = member.channel
+          group.chains[k] = member.chain
+        }
+        result.append(.lanes(group))
+      }
+      for member in members {
+        result.append(.filter(channel: member.channel, chain: member.chain))
+      }
+    }
+    return result
+  }
+
+  /// A cascade's section count, or a negative code for other filters.
+  private static func shape(_ filter: AnyFilter) -> Int {
+    switch filter {
+    case .biquads(let cascade): cascade.count
+    case .gain: -1
+    case .loudness: -2
+    case .volume: -3
+    case .delay: -4
+    case .convolution: -5
+    }
+  }
 }
 
 /// Identity of one stateful filter instance, stable across pipeline
@@ -229,7 +297,27 @@ public struct Pipeline: Sendable {
       merged.append(result)
     }
 
-    self.steps = steps
+    // Group channels with equally shaped chains so their biquads run
+    // several channels at once, one stretch between mixers at a time.
+    var grouped: [PipelineStep] = []
+    var stretch: [(channel: Int, chain: Int)] = []
+    var stretchChannels = inputChannels
+    for step in steps {
+      switch step {
+      case .filter(let channel, let chain):
+        stretch.append((channel, chain))
+      case .mixer(let mixer):
+        grouped += LaneGroup.grouped(stretch, chains: merged, channelCount: stretchChannels)
+        stretch.removeAll()
+        grouped.append(step)
+        stretchChannels = mixers[mixer].channelsOut
+      case .lanes:
+        grouped.append(step)
+      }
+    }
+    grouped += LaneGroup.grouped(stretch, chains: merged, channelCount: stretchChannels)
+
+    self.steps = grouped
     self.chains = merged
     self.slots = slots.sorted { $0.id < $1.id }
     self.mixers = mixers
@@ -313,6 +401,12 @@ public struct Pipeline: Sendable {
         }
         swap(&filters, &chains[chain])
 
+      case .lanes(let group):
+        var all: [[AnyFilter]] = []
+        swap(&all, &chains)
+        runLanes(group, chains: &all, current: current)
+        swap(&all, &chains)
+
       case .mixer(let mixer):
         let next = current + 1
         // Move both chunks out: reading `buffers[current]` in place would
@@ -340,5 +434,45 @@ public struct Pipeline: Sendable {
       output.copyChannel(from: buffers[current], ch, to: ch)
     }
     output.validFrames = frames
+  }
+
+  /// Runs a `LaneGroup`'s chains (taken out of `chains`) on `buffers[current]`.
+  private mutating func runLanes(
+    _ group: LaneGroup, chains: inout [[AnyFilter]], current: Int
+  ) {
+    let frames = buffers[current].validFrames
+    let stride = buffers[current].frames
+    var starts = InlineArray<4, Int>(repeating: 0)
+    for lane in 0..<group.count { starts[lane] = group.channels[lane] * stride }
+    let first = group.chains[0]
+    for position in chains[first].indices {
+      if case .biquads(let template) = chains[first][position] {
+        // BiquadCascade is a plain value (inline storage), so this copies
+        // no references.
+        var cascades = InlineArray<4, BiquadCascade>(repeating: template)
+        for lane in 0..<group.count {
+          // Move each cascade out so the kernel owns the only copy.
+          var filter = AnyFilter.gain(GainFilter.unity)
+          swap(&filter, &chains[group.chains[lane]][position])
+          guard case .biquads(let cascade) = consume filter else { preconditionFailure() }
+          cascades[lane] = cascade
+        }
+        buffers[current].withMutableChannels { samples in
+          BiquadCascade.process(
+            lanes: &cascades, count: group.count, starts: starts, frames: frames,
+            samples: &samples)
+        }
+        for lane in 0..<group.count {
+          chains[group.chains[lane]][position] = .biquads(cascades[lane])
+        }
+      } else {
+        for lane in 0..<group.count {
+          var filter = AnyFilter.gain(GainFilter.unity)
+          swap(&filter, &chains[group.chains[lane]][position])
+          buffers[current].withMutableChannel(group.channels[lane]) { filter.process(&$0) }
+          swap(&filter, &chains[group.chains[lane]][position])
+        }
+      }
+    }
   }
 }

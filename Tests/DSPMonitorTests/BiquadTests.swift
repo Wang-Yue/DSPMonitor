@@ -475,6 +475,44 @@ func isCloseRelative(_ left: Double, _ right: Double, _ maxdiff: Double) -> Bool
     }
   }
 
+  @Test(arguments: [2, 4], 1...8)
+  func LanesMatchPerChannelCascadesExactly(lanes: Int, count: Int) {
+    // Each lane gets its own section order, so lanes can't be swapped.
+    func cascade(lane: Int) -> BiquadCascade {
+      let order = (0..<count).map { Self.sections[($0 + lane) % Self.sections.count] }
+      var cascade = BiquadCascade(BiquadFilter(coefficients: order[0]))
+      for c in order.dropFirst() { _ = cascade.append(BiquadFilter(coefficients: c)) }
+      return cascade
+    }
+    var reference = (0..<lanes).map(cascade(lane:))
+    var cascades = InlineArray<4, BiquadCascade>(repeating: reference[0])
+    for lane in 0..<lanes { cascades[lane] = reference[lane] }
+
+    // Five channels of 160 frames; the lanes use channels out of order and
+    // leave one alone. Chunks shorter than the skew depth included.
+    let stride = 160
+    let channels = [3, 0, 4, 1].prefix(lanes)
+    var starts = InlineArray<4, Int>(repeating: 0)
+    for (lane, channel) in channels.enumerated() { starts[lane] = channel * stride }
+    for (i, frames) in [128, 1, 2, 3, 77, 160].enumerated() {
+      var buffer = noise(5 * stride, seed: UInt64(i + 1))
+      var expected = buffer
+      for (lane, channel) in channels.enumerated() {
+        var samples = Array(expected[(channel * stride)..<(channel * stride + frames)])
+        reference[lane].process(waveform: &samples)
+        expected.replaceSubrange((channel * stride)..<(channel * stride + frames), with: samples)
+      }
+      var span = buffer.mutableSpan
+      BiquadCascade.process(
+        lanes: &cascades, count: lanes, starts: starts, frames: frames, samples: &span)
+      #expect(buffer == expected, "chunk \(i), \(frames) frames")
+      for lane in 0..<lanes {
+        let state = { (c: BiquadCascade) in c.sections.flatMap { [$0.delayLine.0, $0.delayLine.1] } }
+        #expect(state(cascades[lane]) == state(reference[lane]))
+      }
+    }
+  }
+
   @Test func AppendStopsAtCapacity() {
     var cascade = BiquadCascade(BiquadFilter(coefficients: .passthrough))
     for _ in 1..<BiquadCascade.capacity {

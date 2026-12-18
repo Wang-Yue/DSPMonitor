@@ -95,6 +95,17 @@ public struct AudioChunk: Sendable {
     return try body(&span)
   }
 
+  /// Mutable view of every channel at once, for kernels that walk several
+  /// channels together. Channel `c` starts at `c * frames`; only its first
+  /// `validFrames` samples are valid.
+  @inlinable
+  public mutating func withMutableChannels<R, E: Error>(
+    _ body: (inout MutableSpan<PrcFmt>) throws(E) -> R
+  ) throws(E) -> R {
+    var all = storage.mutableSpan
+    return try body(&all)
+  }
+
   /// Copy the valid frames of `source`'s channel `from` into this chunk's
   /// channel `to`, and adopt the source's frame count.
   public mutating func copyChannel(from source: borrowing AudioChunk, _ from: Int, to: Int) {

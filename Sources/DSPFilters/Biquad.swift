@@ -108,7 +108,18 @@ public struct BiquadFilter: Filter {
     // Work on a local copy so the state lives in registers for the loop.
     var f = self
     for i in samples.indices { samples[i] = f.tick(samples[i]) }
+    f.flushSubnormals()
     self = f
+  }
+
+  /// Zero a delay line that has decayed into the subnormal range. Once the
+  /// input goes silent the state decays towards zero, and x86 CPUs take
+  /// a slow microcode path for every operation on a subnormal (ARM does
+  /// not). Flushing once per chunk keeps silence at full speed.
+  @inline(__always)
+  mutating func flushSubnormals() {
+    if s1.isSubnormal { s1 = 0 }
+    if s2.isSubnormal { s2 = 0 }
   }
 
   /// One sample through the section. The loop is bound by the
@@ -168,8 +179,15 @@ public struct BiquadFilter: Filter {
     return (numerator / denominator).squareRoot()
   }
 
-  /// The delay line, for tests.
-  var delayLine: (PrcFmt, PrcFmt) { (s1, s2) }
+  /// The delay line. Settable for the multi-channel kernel, which runs
+  /// the section on its own copy of the state.
+  var delayLine: (PrcFmt, PrcFmt) {
+    get { (s1, s2) }
+    set { (s1, s2) = newValue }
+  }
+
+  /// The section's coefficients.
+  var coefficients: BiquadCoefficients { c }
 
   static func computeCoefficients(_ params: BiquadParameters, sampleRate: Int) throws
     -> BiquadCoefficients
@@ -228,6 +246,12 @@ public struct BiquadCascade: Filter {
 
   /// One section, by value.
   func section(_ index: Int) -> BiquadFilter { storage[index] }
+
+  /// Section `index`, in place.
+  subscript(section index: Int) -> BiquadFilter {
+    get { storage[index] }
+    set { storage[index] = newValue }
+  }
 
   /// Continue section `index` from `source`'s delay line.
   mutating func takeState(section index: Int, from source: BiquadFilter) {
@@ -293,6 +317,7 @@ public struct BiquadCascade: Filter {
         storage[7]
       ) = (a, b, c, d, e, f, g, h)
     }
+    for k in 0..<count { storage[k].flushSubnormals() }
   }
 }
 
