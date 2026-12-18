@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DSPMonitor
+GenericName=Audio DSP Control
+Comment=Configure and monitor the DSPMonitor audio engine
+Exec=dspmonitor-gui
+Icon=dspmonitor-gui
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=true
+StartupWMClass=dspmonitor-gui
