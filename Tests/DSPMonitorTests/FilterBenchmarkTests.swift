@@ -7,8 +7,8 @@ import Testing
 
 @Suite(.serialized) struct FilterBenchmarkTests {
   private static let sampleRate = 48_000
-  private static let chunkSizes = [128, 512, 1024]
-  private static let tapSizes = [1_024, 4_096, 16_384]
+  private static let chunkSizes = [128, 512, 1024, 2048, 4096]
+  private static let tapSizes = [1_024, 4_096, 16_384, 65_536, 262_144]
   private static let biquadParameters = BiquadParameters(
     type: .free,
     a1: -0.1462978543780541,
@@ -38,7 +38,7 @@ import Testing
   @Test func filterBenchmarks() throws {
     guard let rust = RustBenchmark() else { return }
     print("\nFilter benchmark (ns/frame; Swift vs reference Rust)")
-    print("Filter       Taps  Chunk       Swift          Rust   Rust/Swift")
+    print("Filter       Taps   Chunk       Swift          Rust   Rust/Swift")
 
     for chunkSize in Self.chunkSizes {
       try measureFilter(
@@ -82,7 +82,7 @@ import Testing
   @Test func pipelineBenchmarks() throws {
     guard let rust = RustBenchmark() else { return }
     print("\nPipeline benchmark (ms/chunk; Swift vs reference Rust, single-threaded)")
-    print("Pipeline       Taps  Chunk       Swift          Rust   Rust/Swift")
+    print("Pipeline     Taps   Chunk       Swift          Rust   Rust/Swift")
 
     for chunkSize in Self.chunkSizes {
       try measurePipeline(
@@ -137,7 +137,7 @@ import Testing
     #expect(rustNsPerFrame.isFinite && rustNsPerFrame > 0)
     let tapLabel = taps.map(String.init) ?? "-"
     print(
-      "\(label.padding(toLength: 12, withPad: " ", startingAt: 0)) \(tapLabel.padding(toLength: 5, withPad: " ", startingAt: 0)) \(chunkSize) \(format(swiftNsPerFrame, decimals: 2)) \(format(rustNsPerFrame, decimals: 2)) \(format(rustNsPerFrame / swiftNsPerFrame, decimals: 2))x"
+      "\(label.padding(toLength: 12, withPad: " ", startingAt: 0)) \(tapLabel.padding(toLength: 6, withPad: " ", startingAt: 0)) \(chunkSize) \(format(swiftNsPerFrame, decimals: 2)) \(format(rustNsPerFrame, decimals: 2)) \(format(rustNsPerFrame / swiftNsPerFrame, decimals: 2))x"
     )
   }
 
@@ -172,7 +172,7 @@ import Testing
     let label = taps == nil ? "Biquad" : "Biquad+Conv"
     let tapLabel = taps.map(String.init) ?? "-"
     print(
-      "\(label.padding(toLength: 12, withPad: " ", startingAt: 0)) \(tapLabel.padding(toLength: 5, withPad: " ", startingAt: 0)) \(chunkSize) \(format(swiftMsPerChunk, decimals: 3)) \(format(rustMsPerChunk, decimals: 3)) \(format(rustMsPerChunk / swiftMsPerChunk, decimals: 2))x"
+      "\(label.padding(toLength: 12, withPad: " ", startingAt: 0)) \(tapLabel.padding(toLength: 6, withPad: " ", startingAt: 0)) \(chunkSize) \(format(swiftMsPerChunk, decimals: 3)) \(format(rustMsPerChunk, decimals: 3)) \(format(rustMsPerChunk / swiftMsPerChunk, decimals: 2))x"
     )
   }
 
