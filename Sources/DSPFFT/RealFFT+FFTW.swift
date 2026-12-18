@@ -1,19 +1,25 @@
 // RealFFT backend on FFTW (non-Apple systems, or the `FFTW` trait):
 // libfftw3 for double precision, libfftw3f for single.
 //
-// Plans are split-format r2c and c2r transforms (guru interface): N/2 + 1
-// real parts and N/2 + 1 imaginary parts in separate arrays. FFTW runs them
-// as fast as its interleaved ones, and split spectra multiply faster (see
-// SplitSpectrumMath), so that is also the native layout of FFTSpectra:
-// real parts, then imaginary parts, each padded to a 64-byte multiple.
-// productScale is 1/N.
+// The native layout of FFTSpectra is split: N/2 + 1 real parts, then
+// N/2 + 1 imaginary parts, each padded to a 64-byte multiple, because split
+// spectra multiply faster (see SplitSpectrumMath). productScale is 1/N.
 //
-// The plans are made on buffers the backend owns. Native transforms run
-// directly on the caller's arrays (FFTW's new-array execute) when those
-// match what the plans were made for: the same alignment and, for split
-// bins, the same distance between real and imaginary parts. Anything else
-// (the separate arrays of the bin-by-bin API, say) goes through the
-// backend's buffers.
+// The plans themselves are FFTW's ordinary interleaved r2c and c2r
+// transforms, not its split (guru) ones: split plans take about twice as
+// long (x86 with AVX2, N = 2048: 21 µs against 11 µs per forward and
+// inverse), far more than the one pass that converts the engine's
+// interleaved buffer to or from split bins. That conversion stays inside the
+// engine, so callers see the same split layout as before.
+//
+// The plans are made on buffers the engine owns. The complex side always
+// runs on the engine's buffer; the inverse writes straight into the
+// caller's output (FFTW's new-array execute) when its alignment matches the
+// planned one, and through the engine's sample buffer otherwise.
+//
+// Everything per sample goes through FFTWScalar's concrete conformances or
+// raw memory copies: the engine is generic and reached through an
+// existential, so generic per-element loops in it would run unspecialized.
 //
 // FFTW's planner is not thread-safe, so plan creation and destruction take
 // a process-wide lock; executing a plan does not.
@@ -43,26 +49,33 @@
     }
   }
 
-  /// The FFTW routines the engine needs, in one precision.
+  /// The FFTW routines the engine needs, in one precision. `complex`
+  /// buffers hold N/2 + 1 interleaved complex values (re, im, re, im, ...).
   protocol FFTWScalar: SplitSpectrumMath {
     static func fftwAllocate(_ count: Int) -> UnsafeMutablePointer<Self>?
     static func fftwFree(_ pointer: UnsafeMutablePointer<Self>)
     static func alignment(of pointer: UnsafeMutablePointer<Self>) -> Int32
     static func planForward(
-      _ dim: inout fftw_iodim, _ samples: UnsafeMutablePointer<Self>,
-      _ real: UnsafeMutablePointer<Self>, _ imag: UnsafeMutablePointer<Self>
+      _ n: Int32, _ samples: UnsafeMutablePointer<Self>, _ complex: UnsafeMutablePointer<Self>
     ) -> OpaquePointer?
     static func planInverse(
-      _ dim: inout fftw_iodim, _ real: UnsafeMutablePointer<Self>,
-      _ imag: UnsafeMutablePointer<Self>, _ samples: UnsafeMutablePointer<Self>
+      _ n: Int32, _ complex: UnsafeMutablePointer<Self>, _ samples: UnsafeMutablePointer<Self>
     ) -> OpaquePointer?
     static func executeForward(
       _ plan: OpaquePointer, _ samples: UnsafeMutablePointer<Self>,
-      _ real: UnsafeMutablePointer<Self>, _ imag: UnsafeMutablePointer<Self>)
+      _ complex: UnsafeMutablePointer<Self>)
     static func executeInverse(
-      _ plan: OpaquePointer, _ real: UnsafeMutablePointer<Self>,
-      _ imag: UnsafeMutablePointer<Self>, _ samples: UnsafeMutablePointer<Self>)
+      _ plan: OpaquePointer, _ complex: UnsafeMutablePointer<Self>,
+      _ samples: UnsafeMutablePointer<Self>)
     static func destroy(_ plan: OpaquePointer)
+    /// `count` interleaved complex values at `complex` to split parts.
+    static func split(
+      _ complex: UnsafePointer<Self>, into real: UnsafeMutablePointer<Self>,
+      _ imag: UnsafeMutablePointer<Self>, count: Int)
+    /// `count` split complex values to interleaved ones at `complex`.
+    static func interleave(
+      _ real: UnsafePointer<Self>, _ imag: UnsafePointer<Self>,
+      into complex: UnsafeMutablePointer<Self>, count: Int)
   }
 
   // Estimated, not measured, plans: FFTW_MEASURE times real transforms for
@@ -80,26 +93,38 @@
       unsafe fftw_alignment_of(pointer)
     }
     static func planForward(
-      _ dim: inout fftw_iodim, _ samples: UnsafeMutablePointer<Double>,
-      _ real: UnsafeMutablePointer<Double>, _ imag: UnsafeMutablePointer<Double>
+      _ n: Int32, _ samples: UnsafeMutablePointer<Double>, _ complex: UnsafeMutablePointer<Double>
     ) -> OpaquePointer? {
-      unsafe fftw_plan_guru_split_dft_r2c(1, &dim, 0, nil, samples, real, imag, flags)
+      unsafe fftw_plan_dft_r2c_1d(n, samples, Self.complex(complex), flags)
     }
     static func planInverse(
-      _ dim: inout fftw_iodim, _ real: UnsafeMutablePointer<Double>,
-      _ imag: UnsafeMutablePointer<Double>, _ samples: UnsafeMutablePointer<Double>
+      _ n: Int32, _ complex: UnsafeMutablePointer<Double>, _ samples: UnsafeMutablePointer<Double>
     ) -> OpaquePointer? {
-      unsafe fftw_plan_guru_split_dft_c2r(1, &dim, 0, nil, real, imag, samples, flags)
+      unsafe fftw_plan_dft_c2r_1d(n, Self.complex(complex), samples, flags)
     }
     static func executeForward(
       _ plan: OpaquePointer, _ samples: UnsafeMutablePointer<Double>,
-      _ real: UnsafeMutablePointer<Double>, _ imag: UnsafeMutablePointer<Double>
-    ) { unsafe fftw_execute_split_dft_r2c(plan, samples, real, imag) }
+      _ complex: UnsafeMutablePointer<Double>
+    ) { unsafe fftw_execute_dft_r2c(plan, samples, Self.complex(complex)) }
     static func executeInverse(
-      _ plan: OpaquePointer, _ real: UnsafeMutablePointer<Double>,
-      _ imag: UnsafeMutablePointer<Double>, _ samples: UnsafeMutablePointer<Double>
-    ) { unsafe fftw_execute_split_dft_c2r(plan, real, imag, samples) }
+      _ plan: OpaquePointer, _ complex: UnsafeMutablePointer<Double>,
+      _ samples: UnsafeMutablePointer<Double>
+    ) { unsafe fftw_execute_dft_c2r(plan, Self.complex(complex), samples) }
     static func destroy(_ plan: OpaquePointer) { unsafe fftw_destroy_plan(plan) }
+    static func split(
+      _ complex: UnsafePointer<Double>, into real: UnsafeMutablePointer<Double>,
+      _ imag: UnsafeMutablePointer<Double>, count: Int
+    ) { unsafe deinterleave(complex, real, imag, count) }
+    static func interleave(
+      _ real: UnsafePointer<Double>, _ imag: UnsafePointer<Double>,
+      into complex: UnsafeMutablePointer<Double>, count: Int
+    ) { unsafe DSPFFT.interleave(real, imag, complex, count) }
+
+    private static func complex(_ p: UnsafeMutablePointer<Double>)
+      -> UnsafeMutablePointer<fftw_complex>
+    {
+      unsafe UnsafeMutableRawPointer(p).assumingMemoryBound(to: fftw_complex.self)
+    }
   }
 
   extension Float: FFTWScalar {
@@ -111,26 +136,60 @@
       unsafe fftwf_alignment_of(pointer)
     }
     static func planForward(
-      _ dim: inout fftw_iodim, _ samples: UnsafeMutablePointer<Float>,
-      _ real: UnsafeMutablePointer<Float>, _ imag: UnsafeMutablePointer<Float>
+      _ n: Int32, _ samples: UnsafeMutablePointer<Float>, _ complex: UnsafeMutablePointer<Float>
     ) -> OpaquePointer? {
-      unsafe fftwf_plan_guru_split_dft_r2c(1, &dim, 0, nil, samples, real, imag, flags)
+      unsafe fftwf_plan_dft_r2c_1d(n, samples, Self.complex(complex), flags)
     }
     static func planInverse(
-      _ dim: inout fftw_iodim, _ real: UnsafeMutablePointer<Float>,
-      _ imag: UnsafeMutablePointer<Float>, _ samples: UnsafeMutablePointer<Float>
+      _ n: Int32, _ complex: UnsafeMutablePointer<Float>, _ samples: UnsafeMutablePointer<Float>
     ) -> OpaquePointer? {
-      unsafe fftwf_plan_guru_split_dft_c2r(1, &dim, 0, nil, real, imag, samples, flags)
+      unsafe fftwf_plan_dft_c2r_1d(n, Self.complex(complex), samples, flags)
     }
     static func executeForward(
       _ plan: OpaquePointer, _ samples: UnsafeMutablePointer<Float>,
-      _ real: UnsafeMutablePointer<Float>, _ imag: UnsafeMutablePointer<Float>
-    ) { unsafe fftwf_execute_split_dft_r2c(plan, samples, real, imag) }
+      _ complex: UnsafeMutablePointer<Float>
+    ) { unsafe fftwf_execute_dft_r2c(plan, samples, Self.complex(complex)) }
     static func executeInverse(
-      _ plan: OpaquePointer, _ real: UnsafeMutablePointer<Float>,
-      _ imag: UnsafeMutablePointer<Float>, _ samples: UnsafeMutablePointer<Float>
-    ) { unsafe fftwf_execute_split_dft_c2r(plan, real, imag, samples) }
+      _ plan: OpaquePointer, _ complex: UnsafeMutablePointer<Float>,
+      _ samples: UnsafeMutablePointer<Float>
+    ) { unsafe fftwf_execute_dft_c2r(plan, Self.complex(complex), samples) }
     static func destroy(_ plan: OpaquePointer) { unsafe fftwf_destroy_plan(plan) }
+    static func split(
+      _ complex: UnsafePointer<Float>, into real: UnsafeMutablePointer<Float>,
+      _ imag: UnsafeMutablePointer<Float>, count: Int
+    ) { unsafe deinterleave(complex, real, imag, count) }
+    static func interleave(
+      _ real: UnsafePointer<Float>, _ imag: UnsafePointer<Float>,
+      into complex: UnsafeMutablePointer<Float>, count: Int
+    ) { unsafe DSPFFT.interleave(real, imag, complex, count) }
+
+    private static func complex(_ p: UnsafeMutablePointer<Float>)
+      -> UnsafeMutablePointer<fftwf_complex>
+    {
+      unsafe UnsafeMutableRawPointer(p).assumingMemoryBound(to: fftwf_complex.self)
+    }
+  }
+
+  @inline(__always)
+  private func deinterleave<T: FFTScalar>(
+    _ c: UnsafePointer<T>, _ re: UnsafeMutablePointer<T>, _ im: UnsafeMutablePointer<T>,
+    _ count: Int
+  ) {
+    for k in 0..<count {
+      unsafe re[k] = c[2 &* k]
+      unsafe im[k] = c[2 &* k &+ 1]
+    }
+  }
+
+  @inline(__always)
+  private func interleave<T: FFTScalar>(
+    _ re: UnsafePointer<T>, _ im: UnsafePointer<T>, _ c: UnsafeMutablePointer<T>,
+    _ count: Int
+  ) {
+    for k in 0..<count {
+      unsafe c[2 &* k] = re[k]
+      unsafe c[2 &* k &+ 1] = im[k]
+    }
   }
 
   @safe final class FFTWEngine<T: FFTWScalar>: FFTEngine {
@@ -138,13 +197,12 @@
     private let layout: SplitLayout
     /// N samples.
     private let samples: UnsafeMutablePointer<T>
-    /// One spectrum in the native layout: real parts at 0, imaginary parts
-    /// at `layout.imag`.
-    private let spectrum: UnsafeMutablePointer<T>
+    /// N/2 + 1 interleaved complex values, what the plans transform.
+    private let complex: UnsafeMutablePointer<T>
     private let forwardPlan: OpaquePointer
     private let inversePlan: OpaquePointer
-    /// What `fftw_alignment_of` returned for the planning buffers; other
-    /// arrays must match it to be transformed in place of them.
+    /// What `fftw_alignment_of` returned for the planning sample buffer;
+    /// other sample arrays must match it to be transformed in its place.
     private let planAlignment: Int32
 
     init?(length n: Int) {
@@ -155,16 +213,15 @@
       let padded = (bins + perLine - 1) / perLine * perLine
       let layout = SplitLayout(imag: padded, bins: bins, stride: 2 * padded)
       guard let samples = unsafe T.fftwAllocate(n) else { return nil }
-      guard let spectrum = unsafe T.fftwAllocate(layout.stride) else {
+      guard let complex = unsafe T.fftwAllocate(2 * bins) else {
         unsafe T.fftwFree(samples)
         return nil
       }
-      var dim = fftw_iodim(n: Int32(n), is: 1, os: 1)
       var forward: OpaquePointer?
       var inverse: OpaquePointer?
       planner.withLock { _ in
-        unsafe forward = T.planForward(&dim, samples, spectrum, spectrum + layout.imag)
-        unsafe inverse = T.planInverse(&dim, spectrum, spectrum + layout.imag, samples)
+        unsafe forward = T.planForward(Int32(n), samples, complex)
+        unsafe inverse = T.planInverse(Int32(n), complex, samples)
       }
       guard let forward = unsafe forward, let inverse = unsafe inverse else {
         planner.withLock { _ in
@@ -172,13 +229,13 @@
           if let p = unsafe inverse { unsafe T.destroy(p) }
         }
         unsafe T.fftwFree(samples)
-        unsafe T.fftwFree(spectrum)
+        unsafe T.fftwFree(complex)
         return nil
       }
       length = n
       self.layout = layout
       unsafe self.samples = samples
-      unsafe self.spectrum = spectrum
+      unsafe self.complex = complex
       unsafe forwardPlan = forward
       unsafe inversePlan = inverse
       planAlignment = unsafe T.alignment(of: samples)
@@ -190,30 +247,17 @@
         unsafe T.destroy(inversePlan)
       }
       unsafe T.fftwFree(samples)
-      unsafe T.fftwFree(spectrum)
-    }
-
-    private func isPlanAligned(_ p: UnsafeMutablePointer<T>) -> Bool {
-      unsafe T.alignment(of: p) == planAlignment
-    }
-
-    /// Whether split bins at `re` and `im` can stand in for the planned
-    /// ones: same alignment, and (FFTW's rule for split arrays) the same
-    /// distance from real to imaginary parts.
-    private func isPlanLayout(_ re: UnsafeMutablePointer<T>, _ im: UnsafeMutablePointer<T>)
-      -> Bool
-    {
-      unsafe re.distance(to: im) == layout.imag && isPlanAligned(re)
+      unsafe T.fftwFree(complex)
     }
 
     // MARK: Split bins 0...N/2
 
     func forward(_ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>) {
-      loadSamples(input)
+      unsafe transformForward(input)
       let bins = layout.bins
       real.withUnsafeMutableBufferPointer { re in
         imag.withUnsafeMutableBufferPointer { im in
-          unsafe transformForward(into: re.baseAddress!, im.baseAddress!)
+          unsafe T.split(complex, into: re.baseAddress!, im.baseAddress!, count: bins)
           unsafe im[0] = 0
           unsafe im[bins - 1] = 0
         }
@@ -221,11 +265,13 @@
     }
 
     func inverse(real: Span<T>, imag: Span<T>, into output: inout MutableSpan<T>) {
-      // c2r overwrites its input, so the caller's bins are copied first.
-      let (bins, re, im) = unsafe (layout.bins, spectrum, spectrum + layout.imag)
-      real.withUnsafeBufferPointer { unsafe re.update(from: $0.baseAddress!, count: bins) }
-      imag.withUnsafeBufferPointer { unsafe im.update(from: $0.baseAddress!, count: bins) }
-      unsafe transformInverse(from: re, im, into: &output)
+      let bins = layout.bins
+      real.withUnsafeBufferPointer { re in
+        imag.withUnsafeBufferPointer { im in
+          unsafe T.interleave(re.baseAddress!, im.baseAddress!, into: complex, count: bins)
+        }
+      }
+      unsafe transformInverse(into: &output)
     }
 
     // MARK: Native (split) spectra
@@ -235,18 +281,19 @@
     var productScale: T { 1 / T(length) }
 
     func forward(_ input: Span<T>, spectrum out: inout MutableSpan<T>) {
-      loadSamples(input)
-      let imag = layout.imag
+      unsafe transformForward(input)
+      let (imag, bins) = (layout.imag, layout.bins)
       out.withUnsafeMutableBufferPointer { s in
-        unsafe transformForward(into: s.baseAddress!, s.baseAddress! + imag)
+        unsafe T.split(complex, into: s.baseAddress!, s.baseAddress! + imag, count: bins)
       }
     }
 
     func inverse(spectrum input: inout MutableSpan<T>, into output: inout MutableSpan<T>) {
-      let imag = layout.imag
+      let (imag, bins) = (layout.imag, layout.bins)
       input.withUnsafeMutableBufferPointer { s in
-        unsafe transformInverse(from: s.baseAddress!, s.baseAddress! + imag, into: &output)
+        unsafe T.interleave(s.baseAddress!, s.baseAddress! + imag, into: complex, count: bins)
       }
+      unsafe transformInverse(into: &output)
     }
 
     func multiply(_ x: Span<T>, _ y: Span<T>, into z: inout MutableSpan<T>, accumulate: Bool) {
@@ -280,55 +327,35 @@
 
     // MARK: Transforms
 
-    /// The planned sample buffer to split bins `re` and `im`.
-    private func transformForward(
-      into re: UnsafeMutablePointer<T>, _ im: UnsafeMutablePointer<T>
-    ) {
-      if unsafe isPlanLayout(re, im) {
-        unsafe T.executeForward(forwardPlan, samples, re, im)
-      } else {
-        let (own, bins) = unsafe (spectrum, layout.bins)
-        unsafe T.executeForward(forwardPlan, samples, own, own + layout.imag)
-        unsafe re.update(from: own, count: bins)
-        unsafe im.update(from: own + layout.imag, count: bins)
-      }
-    }
-
-    /// Split bins `re` and `im` (overwritten) to `output`.
-    private func transformInverse(
-      from re: UnsafeMutablePointer<T>, _ im: UnsafeMutablePointer<T>,
-      into output: inout MutableSpan<T>
-    ) {
-      let (own, bins) = unsafe (spectrum, layout.bins)
-      var (re, im) = unsafe (re, im)
-      if unsafe !isPlanLayout(re, im) {
-        unsafe own.update(from: re, count: bins)
-        unsafe (own + layout.imag).update(from: im, count: bins)
-        unsafe (re, im) = (own, own + layout.imag)
-      }
-      // The imaginary parts of DC and Nyquist are 0 for a real signal.
-      unsafe im[0] = 0
-      unsafe im[bins - 1] = 0
-      let length = length
-      output.withUnsafeMutableBufferPointer { y in
-        let y = y.baseAddress!
-        if unsafe isPlanAligned(y) {
-          unsafe T.executeInverse(inversePlan, re, im, y)
-        } else {
-          unsafe T.executeInverse(inversePlan, re, im, samples)
-          unsafe y.update(from: samples, count: length)
+    /// `input` (at most N samples), zero-padded to N, into the complex
+    /// buffer.
+    private func transformForward(_ input: Span<T>) {
+      let (samples, count, size) = unsafe (samples, input.count, MemoryLayout<T>.stride)
+      input.withUnsafeBufferPointer { x in
+        if let x = x.baseAddress {
+          unsafe UnsafeMutableRawPointer(samples).copyMemory(from: x, byteCount: count * size)
         }
       }
+      unsafe UnsafeMutableRawPointer(samples + count).initializeMemory(
+        as: UInt8.self, repeating: 0, count: (length - count) * size)
+      unsafe T.executeForward(forwardPlan, samples, complex)
     }
 
-    /// `input`, zero-padded to N, into the planned sample buffer.
-    private func loadSamples(_ input: Span<T>) {
-      let samples = unsafe samples
-      let count = input.count
-      input.withUnsafeBufferPointer { x in
-        if let x = x.baseAddress { unsafe samples.update(from: x, count: count) }
+    /// The complex buffer (overwritten) to `output`.
+    private func transformInverse(into output: inout MutableSpan<T>) {
+      // The imaginary parts of DC and Nyquist are 0 for a real signal.
+      unsafe complex[1] = 0
+      unsafe complex[2 * layout.bins - 1] = 0
+      let (samples, size) = unsafe (samples, length * MemoryLayout<T>.stride)
+      output.withUnsafeMutableBufferPointer { y in
+        let y = y.baseAddress!
+        if unsafe T.alignment(of: y) == planAlignment {
+          unsafe T.executeInverse(inversePlan, complex, y)
+        } else {
+          unsafe T.executeInverse(inversePlan, complex, samples)
+          unsafe UnsafeMutableRawPointer(y).copyMemory(from: samples, byteCount: size)
+        }
       }
-      unsafe (samples + count).update(repeating: 0, count: length - count)
     }
   }
 
