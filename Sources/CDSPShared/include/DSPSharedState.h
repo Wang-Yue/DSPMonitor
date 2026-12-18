@@ -153,7 +153,70 @@ static inline uint64_t dspm_load64(const uint64_t *p) {
 static inline void dspm_store64(uint64_t *p, uint64_t v) {
   __atomic_store_n(p, v, __ATOMIC_RELEASE);
 }
+static inline char dspm_load8_relaxed(const char *p) {
+  return __atomic_load_n(p, __ATOMIC_RELAXED);
+}
+static inline void dspm_store8_relaxed(char *p, char v) {
+  __atomic_store_n(p, v, __ATOMIC_RELAXED);
+}
 static inline void dspm_fence(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+
+#elif defined(_MSC_VER)
+
+// MSVC (a control app built with it): aligned accesses through
+// __iso_volatile_* are single-copy atomic and never get the /volatile:ms
+// barriers, so the ordering is explicit. x64 orders loads and stores
+// already (only the compiler needs holding back); ARM64 needs dmb.
+#include <intrin.h>
+
+#if defined(_M_ARM64) || defined(_M_ARM64EC)
+#define DSPM_BARRIER() __dmb(_ARM64_BARRIER_ISH)
+#define DSPM_FULL_FENCE() __dmb(_ARM64_BARRIER_ISH)
+#elif defined(_M_X64)
+#define DSPM_BARRIER() _ReadWriteBarrier()
+#define DSPM_FULL_FENCE() _mm_mfence()
+#else
+#error "DSPSharedState.h supports x64 and ARM64 with MSVC"
+#endif
+
+static inline uint32_t dspm_load32(const uint32_t *p) {
+  uint32_t v = (uint32_t)__iso_volatile_load32((const volatile __int32 *)p);
+  DSPM_BARRIER();
+  return v;
+}
+static inline void dspm_store32(uint32_t *p, uint32_t v) {
+  DSPM_BARRIER();
+  __iso_volatile_store32((volatile __int32 *)p, (__int32)v);
+}
+static inline uint32_t dspm_load32_relaxed(const uint32_t *p) {
+  return (uint32_t)__iso_volatile_load32((const volatile __int32 *)p);
+}
+static inline void dspm_store32_relaxed(uint32_t *p, uint32_t v) {
+  __iso_volatile_store32((volatile __int32 *)p, (__int32)v);
+}
+static inline uint32_t dspm_add32(uint32_t *p, uint32_t v) {
+  return (uint32_t)_InterlockedExchangeAdd((volatile long *)p, (long)v) + v;
+}
+static inline uint64_t dspm_load64(const uint64_t *p) {
+  uint64_t v = (uint64_t)__iso_volatile_load64((const volatile __int64 *)p);
+  DSPM_BARRIER();
+  return v;
+}
+static inline void dspm_store64(uint64_t *p, uint64_t v) {
+  DSPM_BARRIER();
+  __iso_volatile_store64((volatile __int64 *)p, (__int64)v);
+}
+static inline char dspm_load8_relaxed(const char *p) {
+  return (char)__iso_volatile_load8((const volatile __int8 *)p);
+}
+static inline void dspm_store8_relaxed(char *p, char v) {
+  __iso_volatile_store8((volatile __int8 *)p, (__int8)v);
+}
+static inline void dspm_fence(void) { DSPM_FULL_FENCE(); }
+
+#else
+#error "DSPSharedState.h needs clang, GCC or MSVC"
+#endif
 
 static inline float dspm_bits_to_float(uint32_t bits) {
   union {
@@ -181,8 +244,6 @@ static inline dspm_side *dspm_playback(dspm_shared *s) { return &s->playback; }
 static inline uint32_t *dspm_side_rms(dspm_side *d, int ch) { return &d->rms_bits[ch]; }
 static inline uint32_t *dspm_side_peak(dspm_side *d, int ch) { return &d->peak_bits[ch]; }
 static inline uint32_t *dspm_side_history(dspm_side *d, int ch) { return d->history[ch]; }
-
-#endif
 
 #ifdef __cplusplus
 }

@@ -231,7 +231,7 @@ void dspm_write_text(dspm_shared *s, int field, const char *text) {
   dspm_fence();
   for (size_t i = 0; i < DSPM_TEXT_BYTES; i++) {
     char c = i + 1 < DSPM_TEXT_BYTES ? text[i] : 0;
-    __atomic_store_n(&out[i], c, __ATOMIC_RELAXED);
+    dspm_store8_relaxed(&out[i], c);
     if (!c) break;
   }
   dspm_fence();
@@ -247,7 +247,7 @@ int dspm_read_text(const dspm_shared *s, int field, char *out) {
     uint32_t before = dspm_load32(seq_word);
     if (before & 1) continue;
     for (size_t i = 0; i < DSPM_TEXT_BYTES; i++) {
-      out[i] = __atomic_load_n(&in[i], __ATOMIC_RELAXED);
+      out[i] = dspm_load8_relaxed(&in[i]);
       if (!out[i]) break;
     }
     dspm_fence();
