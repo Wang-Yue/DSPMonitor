@@ -19,10 +19,14 @@
 //   * `telemetry` — levels and sample history for the UI, atomic cells the
 //     IO thread only stores into. Off unless a UI asks for it: measuring
 //     every chunk costs CPU that a headless host has no use for.
+//   * `shared` — the block a control app talks through (headless hosts
+//     only): faders are read from it every chunk, and the signal is
+//     published into it while an app is watching.
 
 import DSPAudio
 import DSPBackend
 import DSPPipeline
+import DSPShared
 import Synchronization
 
 /// What the IO thread publishes about the signal, for the UI.
@@ -63,6 +67,8 @@ final class RenderEngine: Sendable {
 
   private let output: PlaybackQueue
   let telemetry: Telemetry
+  private let shared: SharedState?
+  private let processingParams: ProcessingParameters?
   private let chunkSize: Int
   private let channels: Int
 
@@ -71,7 +77,12 @@ final class RenderEngine: Sendable {
   private let skippedCycles = Atomic<Int>(0)
   private let paused = Atomic<Bool>(false)
 
-  init(pipeline: Pipeline, output: PlaybackQueue, silence: SilenceDetector) {
+  init(
+    pipeline: Pipeline, output: PlaybackQueue, silence: SilenceDetector,
+    shared: SharedState? = nil, processingParams: ProcessingParameters? = nil
+  ) {
+    self.shared = shared
+    self.processingParams = processingParams
     let chunkSize = pipeline.framesPerChunk
     self.chunkSize = chunkSize
     self.channels = pipeline.inputChannels
@@ -132,6 +143,9 @@ final class RenderEngine: Sendable {
     let silent = state.silence.isSilent(afterPeakDb: state.input.peakDB())
     paused.store(silent, ordering: .relaxed)
     output.isPaused = silent
+    if let shared, let processingParams { shared.applyFaders(to: processingParams) }
+    let sharing = shared?.isTelemetryActive ?? false
+    if sharing { shared?.publishCapture(state.input) }
     let publish = telemetry.enabled.load(ordering: .relaxed)
     if publish {
       telemetry.captureLevels.update(state.input)
@@ -146,6 +160,9 @@ final class RenderEngine: Sendable {
       if publish {
         telemetry.playbackLevels.clear()
         telemetry.playbackHistory.writeSilence(frames: chunkSize)
+      }
+      if sharing {
+        shared?.publishPlaybackSilence(frames: chunkSize, channels: state.output.channels)
       }
       return
     }
@@ -162,6 +179,7 @@ final class RenderEngine: Sendable {
       telemetry.playbackLevels.update(state.output)
       telemetry.playbackHistory.write(state.output)
     }
+    if sharing { shared?.publishPlayback(state.output) }
     let dropped = output.ring.write(state.output)
     if dropped > 0 { droppedFrames.wrappingAdd(dropped, ordering: .relaxed) }
   }

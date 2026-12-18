@@ -10,10 +10,15 @@
 // blocks, or logs. Its state is behind a `Mutex` only that thread locks
 // (try-locked), and new pipelines reach it through a `PipelineHandoff`.
 // `apply` runs on the control side.
+//
+// With a `SharedState`, the faders a control app sets are applied every
+// call, and while the app watches, the signal before and after the
+// pipeline is published (by one processor at a time).
 
 import DSPAudio
 import DSPConfig
 import DSPPipeline
+import DSPShared
 import Synchronization
 
 public final class APOProcessor: Sendable {
@@ -42,13 +47,18 @@ public final class APOProcessor: Sendable {
   private let fault = Mutex<PipelineError?>(nil)
   private let skippedCycles = Atomic<Int>(0)
   private let processingParams = ProcessingParameters()
+  private let shared: SharedState?
+  /// Telemetry publisher identity within this process.
+  private let publisherID = APOProcessor.nextID.add(1, ordering: .relaxed).newValue
+  private static let nextID = Atomic<Int>(0)
 
   /// A processor that passes audio through unchanged until a configuration
   /// is applied.
-  public init(format: StreamFormat, maxFrames: Int) throws {
+  public init(format: StreamFormat, maxFrames: Int, shared: SharedState? = nil) throws {
     guard format.isValid, maxFrames > 0 else {
       throw ConfigError.validationError("Unusable APO format \(format), \(maxFrames) frames")
     }
+    self.shared = shared
     self.format = format
     self.maxFrames = maxFrames
     var control = Control()
@@ -62,6 +72,11 @@ public final class APOProcessor: Sendable {
         input: AudioChunk(frames: maxFrames, channels: format.channels),
         output: AudioChunk(frames: maxFrames, channels: format.channels)))
   }
+
+  deinit { shared?.releasePublisher(publisherID) }
+
+  /// Whether this processor is the one publishing telemetry.
+  public var isPublishing: Bool { shared?.claimPublisher(publisherID) ?? false }
 
   // MARK: Control side
 
@@ -130,6 +145,14 @@ public final class APOProcessor: Sendable {
           }
         }
       }
+      let sharing: SharedState? =
+        if let shared, shared.isTelemetryActive, shared.claimPublisher(publisherID) {
+          shared
+        } else {
+          nil
+        }
+      shared?.applyFaders(to: processingParams)
+      sharing?.publishCapture(state.input)
       do throws(PipelineError) {
         try state.pipeline.process(input: state.input, into: &state.output)
       } catch {
@@ -138,6 +161,7 @@ public final class APOProcessor: Sendable {
         }
         return false
       }
+      sharing?.publishPlayback(state.output)
       for channel in 0..<channels {
         state.output.withChannel(channel) { source in
           for i in 0..<frames { samples[i * channels + channel] = Float(source[i]) }

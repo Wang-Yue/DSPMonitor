@@ -11,6 +11,7 @@
 @_exported import DSPMixer
 @_exported import DSPPipeline
 @_exported import DSPRoomCorrection
+@_exported import DSPShared
 
 #if canImport(DSPCoreAudio)
   @_exported import DSPCoreAudio

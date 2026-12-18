@@ -114,7 +114,8 @@ and installs DSPMonitor on the one you pick. The installer:
 
 The config is `%ProgramData%\DSPMonitor\config.json`, and errors are logged
 to `%ProgramData%\DSPMonitor\DSPMonitorAPO.log`. The installer writes a
-default config only if none exists.
+default config only if none exists, and lets signed-in users edit it without
+administrator rights.
 
 The APO only sees shared-mode playback. Exclusive-mode streams bypass the
 Windows audio engine and are not processed.
@@ -553,6 +554,33 @@ Logging goes through `Logger` from the `DSPLogging` module, which sends each
 record to a single process-wide handler. The app installs a handler that
 buffers records and publishes them to the console view in batches at 10 Hz.
 
+### Shared control block
+
+On Linux and Windows a control app talks to the running engine through one
+block of shared memory: POSIX shared memory `/dspmonitor-<uid>` from the
+daemon, and the named file mapping `Global\DSPMonitor` from the APO (which
+signed-in users may read and write). Its layout is the C struct in
+`Sources/CDSPShared/include/DSPSharedState.h`, which the app compiles too.
+
+- **Engine to app.** A heartbeat, the state, sample rate, chunk size and
+  device, and the result of the last configuration load (`config_generation`
+  counts loads; `config_status` and the message say whether it applied).
+  The text fields are guarded by a sequence lock.
+- **App to engine.** The five faders. The app writes their levels and then
+  bumps `fader_generation`. The audio thread applies the block's faders to
+  `ProcessingParameters` every chunk, so the block is the source of truth.
+  Once they have settled, the engine saves them to `faders.json` next to the
+  config, and a new block starts from that file.
+- **Telemetry.** While the app bumps `viewer_heartbeat` at least every
+  500 ms, the audio thread publishes per-channel RMS and peak levels and the
+  last 32768 frames of input and output in two rings. With no viewer it
+  publishes nothing. On Windows only one stream (the first to claim it)
+  publishes.
+
+All fields are accessed atomically, and floats are stored as their bit
+patterns. An app should map the block again when the heartbeat stops,
+because a restarted engine creates a new one.
+
 ### Module layout
 
 Each module lives in `Sources/<Module>`. Apps and the daemon import only
@@ -568,6 +596,7 @@ Each module lives in `Sources/<Module>`. Apps and the daemon import only
 | `DSPMixer` | Channel routing and summing |
 | `DSPPipeline` | Config parsing and the `Pipeline` graph |
 | `DSPBackend` | The `AudioBackend` protocol the engine drives |
+| `DSPShared` | `SharedState`: the shared control block (layout and mapping in the C module `CDSPShared`) |
 | `DSPEngine` | `RenderEngine` (real-time core), `EngineSession`, `SwiftDSPEngine` |
 | `DSPRoomCorrection` | Sweeps, deconvolution, target curves, FIR design and PEQ fitting |
 | `DSPCoreAudio` | macOS backend: device queries, process tap, IOProcs, device watching |

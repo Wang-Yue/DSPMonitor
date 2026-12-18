@@ -181,6 +181,10 @@ function Initialize-DataDirectory {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'config.json') -Destination $ConfigPath
     Write-Host "Created $ConfigPath (no processing yet)."
   }
+  # Signed-in users may edit the config (the DSPMonitor app saves it in
+  # place), without administrator rights.
+  & icacls.exe $ConfigPath /grant '*S-1-5-4:M' /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Cannot let signed-in users edit $ConfigPath." }
 }
 
 try {

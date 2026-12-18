@@ -12,6 +12,7 @@ import DSPBackend
 import DSPConfig
 import DSPLogging
 import DSPPipeline
+import DSPShared
 import Foundation
 
 public actor SwiftDSPEngine {
@@ -21,6 +22,8 @@ public actor SwiftDSPEngine {
   private let processingParams = ProcessingParameters()
   /// Whether sessions publish levels and history (see `setTelemetryEnabled`).
   private var telemetryEnabled = false
+  /// The block a control app talks through, if the host shares one.
+  private var shared: SharedState?
   private static let monitorInterval: Duration = .milliseconds(500)
   private static let monitorLeeway: Duration = .milliseconds(50)
   /// How often to look for the device again while waiting for it.
@@ -109,6 +112,20 @@ public actor SwiftDSPEngine {
     monitorTask = nil
     end(.none)
   }
+
+  /// Take faders from `shared` and publish the signal into it while an app
+  /// watches, from the next session on. For headless hosts; the setters
+  /// below are then overridden by the app's faders at the next chunk.
+  public func attach(_ shared: SharedState) {
+    self.shared = shared
+    if let wanted { try? open(wanted) }
+  }
+
+  /// Chunk size of the configuration being run (or waited for), if any.
+  public var chunkSize: Int? { wanted?.device.chunksize }
+
+  /// Device named by the configuration being run (`nil`: the default).
+  public var deviceName: String? { wanted?.device.name }
 
   // MARK: Controls
 
@@ -237,6 +254,7 @@ public actor SwiftDSPEngine {
       try ConfigLoader.validate(config, for: format)
       session = try EngineSession(
         backend: backend, config: config, format: format, processingParams: processingParams,
+        shared: shared,
         onEvent: { [weak self] in
           Task { await self?.poll() }
         })

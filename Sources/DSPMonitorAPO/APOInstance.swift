@@ -7,6 +7,7 @@
 
 import CDSPMonitorAPO
 import DSPConfig
+import DSPShared
 import DSPWindowsAPO
 import Synchronization
 
@@ -70,6 +71,9 @@ final class APOInstance: Sendable {
 
   private var isLocked: Bool { control.withLock { $0.processor != nil } }
 
+  /// The locked processor, for status reports.
+  var processor: APOProcessor? { control.withLock { $0.processor } }
+
   // MARK: Control calls
 
   func initialize() -> HRESULT {
@@ -118,7 +122,7 @@ final class APOInstance: Sendable {
       }
       let processor: APOProcessor
       do {
-        processor = try APOProcessor(format: format, maxFrames: maxFrames)
+        processor = try APOProcessor(format: format, maxFrames: maxFrames, shared: SharedBlock.state)
       } catch {
         APOLog.write("[\(slot)] Cannot process \(format): \(error)")
         return DSPAPO_ERR_INVALID_CONNECTION_FORMAT
@@ -159,13 +163,16 @@ final class APOInstance: Sendable {
     switch text {
     case .failure(let error):
       APOLog.write("[\(slot)] \(error); keeping the running configuration")
+      SharedBlock.state?.reportConfig(applied: false, message: "\(error)")
     case .success(let json):
       do {
         if try processor.apply(configJson: json) == .applied {
           APOLog.write("[\(slot)] Applied \(ConfigFile.path)")
         }
+        SharedBlock.state?.reportConfig(applied: true, message: "Applied \(ConfigFile.path)")
       } catch {
         APOLog.write("[\(slot)] \(ConfigFile.path) not applied: \(error)")
+        SharedBlock.state?.reportConfig(applied: false, message: "\(error)")
       }
     }
   }

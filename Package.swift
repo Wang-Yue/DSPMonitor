@@ -8,7 +8,7 @@ let libSettings: [SwiftSetting] = [.strictMemorySafety()]
 /// The platform-independent library modules, one per folder in Sources/.
 let coreModules: [Target.Dependency] = [
   "DSPAudio", "DSPBackend", "DSPConfig", "DSPEngine", "DSPFFT", "DSPFilters",
-  "DSPLogging", "DSPMixer", "DSPPipeline", "DSPRoomCorrection",
+  "DSPLogging", "DSPMixer", "DSPPipeline", "DSPRoomCorrection", "DSPShared",
 ]
 
 /// DSPLib is the public face of the library: the engine API, re-exporting
@@ -50,7 +50,9 @@ func dspLib(backend: Target.Dependency) -> Target {
     .target(name: "CDSPMonitorAPO", linkerSettings: [.linkedLibrary("ole32")]),
     .target(
       name: "DSPMonitorAPO",
-      dependencies: ["CDSPMonitorAPO", "DSPWindowsAPO", "DSPConfig", "DSPPipeline", "DSPLogging"],
+      dependencies: [
+        "CDSPMonitorAPO", "DSPWindowsAPO", "DSPConfig", "DSPPipeline", "DSPLogging", "DSPShared",
+      ],
       swiftSettings: libSettings
     ),
   ]
@@ -125,9 +127,19 @@ let package = Package(
       swiftSettings: libSettings
     ),
     .target(name: "DSPBackend", dependencies: ["DSPConfig", "DSPAudio"], swiftSettings: libSettings),
+    // The shared memory block through which a control app sets faders and
+    // watches status and telemetry. The C layout is shared with the GUI.
+    .target(name: "CDSPShared", linkerSettings: [.linkedLibrary("advapi32", .when(platforms: [.windows]))]),
+    .target(
+      name: "DSPShared",
+      dependencies: ["CDSPShared", "DSPConfig", "DSPAudio"],
+      swiftSettings: libSettings
+    ),
     .target(
       name: "DSPEngine",
-      dependencies: ["DSPConfig", "DSPAudio", "DSPFFT", "DSPPipeline", "DSPBackend", "DSPLogging"],
+      dependencies: [
+        "DSPConfig", "DSPAudio", "DSPFFT", "DSPPipeline", "DSPBackend", "DSPLogging", "DSPShared",
+      ],
       swiftSettings: libSettings
     ),
     // Measurement math for room correction: sweeps, deconvolution, FIR
@@ -141,7 +153,7 @@ let package = Package(
     // every platform.
     .target(
       name: "DSPWindowsAPO",
-      dependencies: ["DSPConfig", "DSPAudio", "DSPPipeline"],
+      dependencies: ["DSPConfig", "DSPAudio", "DSPPipeline", "DSPShared"],
       swiftSettings: libSettings
     ),
 

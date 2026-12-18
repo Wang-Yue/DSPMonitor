@@ -128,6 +128,41 @@ private func check(_ options: Options) -> Never {
   exit(result.passed ? 0 : 1)
 }
 
+/// Open the shared block a control app uses, with the faders saved next to
+/// the config, and keep it up to date: status and heartbeat every 250 ms,
+/// and the faders saved whenever the app has changed them. Without the
+/// block the daemon still runs, at unity gain.
+private func shareControl(with engine: DSPEngine, configURL: URL) async -> SharedState? {
+  let fadersPath = configURL.deletingLastPathComponent().appendingPathComponent("faders.json").path
+  let shared: SharedState
+  do {
+    shared = try SharedState.create(restoring: SavedFaders.load(from: fadersPath))
+  } catch {
+    logger.warning("No control app can connect: \(error)")
+    return nil
+  }
+  await engine.attach(shared)
+  Task.detached(priority: .utility) {
+    while true {
+      let status = await engine.getStatus()
+      let device = await engine.deviceName() ?? "Default output"
+      let chunkSize = await engine.chunkSize() ?? 0
+      shared.publish(
+        SharedState.Status(
+          state: status.state, format: status.format, chunkSize: chunkSize, device: device))
+      if let faders = shared.housekeep() {
+        do {
+          try SavedFaders.save(faders, to: fadersPath)
+        } catch {
+          logger.warning("Cannot save faders to \(fadersPath): \(error)")
+        }
+      }
+      try? await Task.sleep(for: .milliseconds(250))
+    }
+  }
+  return shared
+}
+
 @main
 struct DSPMonitorDaemon {
   static func main() async {
@@ -153,6 +188,7 @@ struct DSPMonitorDaemon {
     }
 
     let engine = DSPEngine()
+    let shared = await shareControl(with: engine, configURL: configURL)
 
     do {
       try ensureConfigExists(at: configURL)
@@ -181,8 +217,10 @@ struct DSPMonitorDaemon {
       do {
         try await engine.start(configJson: json)
         logger.info("Applied config from \(configURL.path)")
+        shared?.reportConfig(applied: true, message: "Applied \(configURL.path)")
       } catch {
         logger.error("Config from \(configURL.path) not applied: \(error)")
+        shared?.reportConfig(applied: false, message: "\(error)")
       }
     }
 

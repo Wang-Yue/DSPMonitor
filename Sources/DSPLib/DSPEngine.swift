@@ -5,6 +5,7 @@
 import DSPBackend
 import DSPConfig
 import DSPEngine
+import DSPShared
 import Foundation
 
 #if canImport(DSPCoreAudio)
@@ -38,6 +39,22 @@ public actor DSPEngine {
 
   public func stop() async {
     await engine.stop()
+  }
+
+  /// Let a control app set faders and watch the signal through `shared`
+  /// (headless hosts; see `SharedState`).
+  public func attach(_ shared: SharedState) async {
+    await engine.attach(shared)
+  }
+
+  /// Chunk size of the configuration being run, if any.
+  public func chunkSize() async -> Int? {
+    await engine.chunkSize
+  }
+
+  /// Device named by the configuration being run (`nil`: the default).
+  public func deviceName() async -> String? {
+    await engine.deviceName
   }
 
   public func setVolume(_ db: Float) async {

@@ -5,6 +5,7 @@ import DSPAudio
 import DSPBackend
 import DSPConfig
 import DSPPipeline
+import DSPShared
 
 /// Owned by the `SwiftDSPEngine` actor; never shared across threads (the IO
 /// threads only see the `Sendable` render core and output queue).
@@ -41,6 +42,7 @@ final class EngineSession {
     config: DSPConfiguration,
     format: StreamFormat,
     processingParams: ProcessingParameters,
+    shared: SharedState? = nil,
     onEvent: @escaping @Sendable () -> Void
   ) throws(OpenError) {
     let device = config.device
@@ -56,7 +58,8 @@ final class EngineSession {
     let output = PlaybackQueue(channels: format.channels, chunkSize: device.chunksize)
     let render = RenderEngine(
       pipeline: pipeline, output: output,
-      silence: Self.silenceDetector(device, sampleRate: format.sampleRate))
+      silence: Self.silenceDetector(device, sampleRate: format.sampleRate),
+      shared: shared, processingParams: processingParams)
     let stream: any AudioStream
     do throws(BackendError) {
       stream = try backend.openStream(
