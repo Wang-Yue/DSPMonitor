@@ -192,8 +192,11 @@ On Linux and Windows the pipeline is a JSON file. A minimal one:
   - On Linux, `name` is matched against a sink's description (as shown in
     Sound Settings) or its `node.name`. Without a name, the filter follows the
     default sink and moves when the default changes.
-  - On Windows the section is optional and ignored. The APO is attached to
-    devices by the installer, and the audio engine sets the chunk size.
+  - On Windows the section is optional and only `follow_system_volume` is
+    read. The APO is attached to devices by the installer, and the audio
+    engine sets the chunk size.
+  - **`follow_system_volume`** (default `false`) makes the main fader follow
+    the device's own volume and mute (see [System volume](#system-volume)).
 - **`filters`** and **`mixers`** define named processing blocks. Filters are
   `Gain`, `Volume`, `Loudness`, `Delay`, `Conv`, `Biquad` and `BiquadCombo`.
   Mixers route and sum channels and can change the channel count.
@@ -228,6 +231,23 @@ is built for a format. So `fir_$samplerate$` becomes `fir_44100`, and
 `/path/to/filter_$samplerate$.raw` becomes `/path/to/filter_44100.raw`.
 After a format change the configuration is resolved again and picks up the
 files for the new rate.
+
+### System volume
+
+With `device.follow_system_volume` set (the "Main fader follows system
+volume" switch in the apps' device settings), the main fader shows the
+volume and mute of the output device as the system has them: the macOS
+output device, the PipeWire sink, or the Windows endpoint. On a device whose
+channels differ, it shows the loudest one. The link only reads: DSPMonitor
+never sets the system volume, and the system applies it, so the main fader
+passes the signal at unity while it is linked. Loudness compensation still
+follows the real level.
+
+While linked, the apps show the main fader but do not let it move; turn the
+system volume instead. When the link ends (the option is turned off, or the
+device stops), the main fader goes back to 0 dB, unmuted. A device with no
+volume control of its own (some USB DACs on macOS) keeps the manual main
+fader.
 
 ### Live reload
 
@@ -298,6 +318,7 @@ valid at every format, and with 1 if any format fails.
 - **Faders**: a main volume plus four aux faders. A Volume stage applies an
   aux fader to the channels you choose, for example to trim a subwoofer, with
   smooth ramps and a level limit. Loudness compensation can follow any fader.
+  The main fader can instead follow the device's system volume.
 - **Live editing**: slider moves update the running chain without a restart
   or a click.
 
@@ -518,6 +539,16 @@ The design enforces this as follows:
   pipeline starts at the faders' levels, and a rebuilt one continues the
   running ramps. Loudness follows the current volume of the fader its
   parameters name (Main by default).
+- **System volume.** With `follow_system_volume`, the engine reads the
+  device's volume in dB and its mute: Core Audio's per-channel volume in dB
+  on macOS, the sink's `Props` on Linux (`volume` times the loudest of
+  `channelVolumes`), and on Windows the APO's volume notifications
+  (`IAudioProcessingObjectNotifications`, which Windows 11 offers only to an
+  APO with `IAudioSystemEffects3`) plus one `IAudioEndpointVolume` read after
+  `Initialize`. It writes that to the Main fader, and marks the fader as
+  applied by the system: its ramp goes to unity while `currentVolume` still
+  reports the system's level for Loudness. The engine never writes the
+  system volume.
 - **Configuration changes.** The app builds a `DSPConfiguration` (device,
   filters, mixers, pipeline steps) and sends it
   as JSON.
@@ -633,7 +664,9 @@ tell its device). Its layout is the C struct in
   `ProcessingParameters` every chunk, so the block is the source of truth.
   Once they have settled, the engine saves them next to the config
   (`faders.json`, or `<name>.faders.json` for a named instance or device),
-  and a new block starts from that file.
+  and a new block starts from that file. While `main_linked` is 1 the
+  engine owns the main fader: it writes the system volume there and
+  overrides the app's writes.
 - **Telemetry.** While the app bumps `viewer_heartbeat` at least every
   500 ms, the audio thread publishes per-channel RMS and peak levels and the
   last 32768 frames of input and output in two rings. With no viewer it
