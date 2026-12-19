@@ -68,7 +68,7 @@ public enum RealFFTError: Error, Equatable, CustomStringConvertible {
   }
 }
 
-public final class RealFFT<Scalar: FFTScalar>: @unchecked Sendable {
+public final class RealFFT<Scalar: FFTScalar> {
   /// Time-domain length N.
   public let length: Int
   /// Number of complex bins, N/2 + 1.

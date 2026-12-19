@@ -114,6 +114,25 @@ private func wav(format: UInt16, bits: Int, channels: Int, samples: [[UInt8]]) -
     #expect(maxError(run(&filter, x, chunk: 100), x) < 1e-12)
   }
 
+  @Test func copiesRunConcurrently() async throws {
+    // Copies start out sharing one FFT and its scratch buffers; each must
+    // take its own before processing.
+    let x = noise(20000, seed: 1)
+    let h = noise(500, seed: 2)
+    let expected = directConvolution(x, h)
+    let filter = try conv(h, chunk: 64)
+    let errors = await withTaskGroup(of: Double.self) { group in
+      for _ in 0..<4 {
+        group.addTask {
+          var copy = filter
+          return maxError(run(&copy, x, chunk: 64), expected)
+        }
+      }
+      return await group.reduce(into: [Double]()) { $0.append($1) }
+    }
+    #expect(errors.allSatisfy { $0 < 1e-9 }, "\(errors)")
+  }
+
   @Test func kernelUsesAGoodFFTLength() throws {
     let kernel = try ConvolutionKernel(taps: noise(1000, seed: 2), segmentLength: 441)
     #expect(kernel.segments == 3)

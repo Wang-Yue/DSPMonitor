@@ -83,8 +83,10 @@ public final class ConvolutionKernelCache {
 /// block. All buffers are allocated when the filter is built.
 public struct ConvolutionFilter: Filter {
   public let kernel: ConvolutionKernel
-  /// Not reentrant; this filter is its only user.
-  private let fft: RealFFT<Double>
+  /// Not reentrant, so copied on write like the buffers: a copy of the
+  /// filter makes its own before it first processes (see `process`). That
+  /// keeps each one with a single user, which makes sending it safe.
+  nonisolated(unsafe) private var fft: RealFFT<Double>
   /// Spectra of past input blocks, one per kernel segment; `newest` is the
   /// latest.
   private var history: FFTSpectra<Double>
@@ -98,7 +100,8 @@ public struct ConvolutionFilter: Filter {
 
   public init(kernel: ConvolutionKernel) throws {
     self.kernel = kernel
-    fft = try RealFFT<Double>(length: kernel.fftLength)
+    let fft = try RealFFT<Double>(length: kernel.fftLength)
+    unsafe self.fft = fft
     history = fft.makeSpectra(count: kernel.segments)
     sum = fft.makeSpectra(count: 1)
     result = [Double](repeating: 0, count: kernel.fftLength)
@@ -106,6 +109,10 @@ public struct ConvolutionFilter: Filter {
   }
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+    if unsafe !isKnownUniquelyReferenced(&fft) {
+      // The length was accepted when this filter was built.
+      unsafe fft = try! RealFFT<Double>(length: kernel.fftLength)
+    }
     let n = kernel.segmentLength
     var start = 0
     while start < samples.count {
@@ -122,6 +129,7 @@ public struct ConvolutionFilter: Filter {
     let n = kernel.segmentLength
     let segments = kernel.segments
     newest = newest + 1 == segments ? 0 : newest + 1
+    let fft = unsafe fft
 
     // 1. Transform the zero-padded block into history slot `newest`.
     fft.forward(samples.span.extracting(start..<start + count), into: &history, at: newest)

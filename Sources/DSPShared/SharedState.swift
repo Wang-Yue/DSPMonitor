@@ -25,11 +25,10 @@ import Synchronization
   import Darwin
 #endif
 
-@safe public final class SharedState: @unchecked Sendable {
-  // @unchecked: `block` points at shared memory that every field of is
-  // accessed atomically (see the C helpers), and `control` is a Mutex.
-
-  let block: UnsafeMutablePointer<dspm_shared>
+@safe public final class SharedState: Sendable {
+  /// Shared memory whose every field is accessed atomically (see the C
+  /// helpers), so any thread may use it; `control` is a Mutex.
+  nonisolated(unsafe) let block: UnsafeMutablePointer<dspm_shared>
   private let owned: Bool
   /// Who may publish telemetry: the Windows audio engine runs several APO
   /// instances in one process, and only one should fill the history.
