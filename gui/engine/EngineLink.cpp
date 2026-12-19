@@ -275,6 +275,10 @@ bool EngineLink::isFaderMuted(Fader fader) const {
     return dspm_load32(dspm_fader_muted(m_block, static_cast<int>(fader))) != 0;
 }
 
+bool EngineLink::isMainLinked() const {
+    return isConnected() && dspm_load32(&m_block->main_linked) != 0;
+}
+
 // MARK: Status
 
 StateUpdate EngineLink::getStatus() const {

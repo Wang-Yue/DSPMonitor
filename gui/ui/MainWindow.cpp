@@ -750,10 +750,14 @@ void MainWindow::updateMuteDisplay() {
     bool muted = m_settings->getMuted(Fader::Main);
     m_toolbarMuteBtn->setIcon(style()->standardIcon(muted ? QStyle::SP_MediaVolumeMuted : QStyle::SP_MediaVolume));
     m_toolbarMuteBtn->setText("");
+    // Linked to the system volume, the main fader only shows it.
+    bool followsSystem = m_settings->mainFollowsSystem;
+    m_toolbarMuteBtn->setEnabled(!followsSystem);
 
     if (m_trayMuteAction) {
         m_trayMuteAction->setChecked(muted);
         m_trayMuteAction->setText(muted ? "🔊 Unmute" : "🔇 Mute");
+        m_trayMuteAction->setEnabled(!followsSystem);
     }
 }
 
@@ -766,6 +770,10 @@ void MainWindow::updateVolumeDisplay() {
     }
 
     m_gainValueLabel->setText(QString::asprintf("%+.1f dB", gain));
+    m_headerVolumeSlider->setEnabled(!m_settings->mainFollowsSystem);
+    m_headerVolumeSlider->setToolTip(m_settings->mainFollowsSystem
+                                         ? tr("Follows the system volume")
+                                         : tr("Master Output Volume (-60 dB to +20 dB)"));
     if (gain > 0.0f) {
         m_gainValueLabel->setStyleSheet("color: #ff3b30; font-weight: bold;");
     } else {

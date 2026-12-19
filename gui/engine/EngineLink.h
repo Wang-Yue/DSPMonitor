@@ -45,6 +45,9 @@ public:
     void setFaderMute(Fader fader, bool mute);
     float getFaderVolume(Fader fader) const;
     bool isFaderMuted(Fader fader) const;
+    /// The engine sets the main fader from the device's own volume: it is
+    /// read only then.
+    bool isMainLinked() const;
 
     StateUpdate getStatus() const;
     /// Levels in dBFS over the signal since the previous call.

@@ -60,6 +60,7 @@ signals:
 private:
     void applyConfigNow();
     void pullFadersFromEngine();
+    void adoptLinkedMain();
 
     std::shared_ptr<EngineLink> m_engine;
     std::shared_ptr<AudioDeviceManager> m_devices;

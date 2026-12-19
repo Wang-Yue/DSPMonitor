@@ -116,6 +116,12 @@ void DashboardView::updateFaderUi() {
         row.muteBtn->blockSignals(false);
         row.muteBtn->setIcon(style()->standardIcon(muted ? QStyle::SP_MediaVolumeMuted : QStyle::SP_MediaVolume));
         row.muteBtn->setText("");
+
+        // Linked to the system volume, the main fader only shows it.
+        bool followsSystem = row.fader == Fader::Main && s->mainFollowsSystem;
+        row.slider->setEnabled(!followsSystem);
+        row.muteBtn->setEnabled(!followsSystem);
+        row.slider->setToolTip(followsSystem ? tr("Follows the system volume") : QString());
     }
 }
 

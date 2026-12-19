@@ -6,6 +6,7 @@
 
 #include <QSettings>        // for QSettings
 #include <QString>          // for QString
+#include <cmath>            // for abs
 #include <functional>       // for function
 #include <initializer_list> // for initializer_list
 #include <map>              // for map
@@ -73,6 +74,7 @@ void DSPEngineController::setMonitoringController(std::shared_ptr<MonitoringCont
                 pullFadersFromEngine();
                 applyConfig();
             }
+            adoptLinkedMain();
             bool stateChanged = (newStatus != status);
             status = newStatus;
             lastStopReason = stopReason;
@@ -95,6 +97,7 @@ DSPConfiguration DSPEngineController::buildConfiguration() const {
         if (!m_devices->deviceName().empty())
             config.device.name = m_devices->deviceName();
         config.device.chunksize = m_devices->chunkSize();
+        config.device.followSystemVolume = m_devices->followSystemVolume();
     }
     if (m_settings && m_settings->silenceTimeout > 0) {
         config.device.silenceThreshold = static_cast<double>(m_settings->silenceThreshold);
@@ -149,6 +152,9 @@ void DSPEngineController::applyConfigNow() {
 }
 
 void DSPEngineController::setFaderVolume(Fader fader, float db, bool instant) {
+    // Linked, the main fader only shows the system volume.
+    if (fader == Fader::Main && m_settings && m_settings->mainFollowsSystem)
+        return;
     if (m_settings) {
         m_settings->setVolume(db, fader);
     }
@@ -158,6 +164,8 @@ void DSPEngineController::setFaderVolume(Fader fader, float db, bool instant) {
 }
 
 void DSPEngineController::setFaderMute(Fader fader, bool mute) {
+    if (fader == Fader::Main && m_settings && m_settings->mainFollowsSystem)
+        return;
     if (m_settings) {
         m_settings->setMuted(mute, fader);
     }
@@ -174,6 +182,24 @@ void DSPEngineController::pullFadersFromEngine() {
     for (Fader f : {Fader::Main, Fader::Aux1, Fader::Aux2, Fader::Aux3, Fader::Aux4}) {
         m_settings->setVolume(m_engine->getFaderVolume(f), f);
         m_settings->setMuted(m_engine->isFaderMuted(f), f);
+    }
+}
+
+// While the engine links the main fader to the system volume, it writes the
+// level into the block; show it. Unlinked, it resets the fader to 0 dB.
+void DSPEngineController::adoptLinkedMain() {
+    if (!m_settings || !m_engine)
+        return;
+    bool linked = m_engine->isMainLinked();
+    bool wasLinked = m_settings->mainFollowsSystem;
+    if (!linked && !wasLinked)
+        return;
+    m_settings->mainFollowsSystem = linked;
+    float db = m_engine->getFaderVolume(Fader::Main);
+    bool muted = m_engine->isFaderMuted(Fader::Main);
+    if (linked != wasLinked || std::abs(db - m_settings->volume) > 0.05f || muted != m_settings->isMuted) {
+        m_settings->volume = db;
+        m_settings->setMuted(muted, Fader::Main); // saves, tells the views
     }
 }
 

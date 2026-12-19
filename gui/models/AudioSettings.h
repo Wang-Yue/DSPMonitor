@@ -19,6 +19,12 @@ public:
     /// follows the default device.
     std::string deviceName;
     int chunkSize = DeviceSettings::defaultChunkSize;
+    /// The main fader follows the device's own volume; per device (see
+    /// loadFollowSystemVolume).
+    bool followSystemVolume = false;
+    /// The engine reports the main fader linked to the system volume: it
+    /// is read only then. Not saved.
+    bool mainFollowsSystem = false;
 
     float volume = 0.0f;
     bool isMuted = false;
@@ -60,6 +66,8 @@ public:
     /// Re-read the device and chunk size, which each engine instance has
     /// its own of (see EngineInstances).
     void loadDevicePreferences();
+    /// Re-read `followSystemVolume` for the current `deviceName`.
+    void loadFollowSystemVolume();
     void savePreferences();
     void saveFaderPreferences();
 

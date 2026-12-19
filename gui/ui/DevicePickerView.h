@@ -12,6 +12,7 @@
 #include "models/AudioDeviceManager.h" // for AudioDeviceManager
 #include "models/AudioSettings.h"      // for AudioSettings
 
+#include <QCheckBox>        // for QCheckBox
 #include <QComboBox>        // for QComboBox
 #include <QLabel>           // for QLabel
 #include <QObject>          // for Q_OBJECT
@@ -42,6 +43,7 @@ private:
     QComboBox* m_instanceCombo = nullptr;
     QComboBox* m_deviceCombo = nullptr;
     QComboBox* m_chunkCombo = nullptr;
+    QCheckBox* m_followVolumeCheck = nullptr;
     QLabel* m_latencyLabel = nullptr;
 
     QLabel* m_stateLabel = nullptr;

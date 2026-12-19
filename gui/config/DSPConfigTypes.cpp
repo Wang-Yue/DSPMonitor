@@ -327,6 +327,7 @@ DeviceSettings DeviceSettings::fromJson(const QJsonObject& json) {
         d.silenceThreshold = json["silence_threshold"].toDouble();
     if (json.contains("silence_timeout"))
         d.silenceTimeout = json["silence_timeout"].toDouble();
+    d.followSystemVolume = json["follow_system_volume"].toBool(false);
     return d;
 }
 
@@ -339,6 +340,8 @@ QJsonObject DeviceSettings::toJson() const {
         obj["silence_threshold"] = *silenceThreshold;
     if (silenceTimeout.has_value())
         obj["silence_timeout"] = *silenceTimeout;
+    if (followSystemVolume)
+        obj["follow_system_volume"] = true;
     return obj;
 }
 

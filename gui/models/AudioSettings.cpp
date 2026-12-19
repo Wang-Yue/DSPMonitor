@@ -5,6 +5,7 @@
 #include <QSettings> // for QSettings
 #include <QString>   // for QString
 #include <QVariant>  // for QVariant
+#include <QVariantMap> // for QVariantMap
 
 AudioSettings::AudioSettings(QObject* parent) : QObject(parent) {
     loadPreferences();
@@ -120,6 +121,14 @@ void AudioSettings::loadDevicePreferences() {
     if (chunkSize <= 0)
         chunkSize = 1024;
     deviceName = EngineInstances::ownValue("deviceName").toString().toStdString();
+    loadFollowSystemVolume();
+}
+
+// Kept per device the instance has filtered, by device name ("" for the
+// default device).
+void AudioSettings::loadFollowSystemVolume() {
+    QVariantMap follow = EngineInstances::ownValue("followSystemVolume").toMap();
+    followSystemVolume = follow.value(QString::fromStdString(deviceName), false).toBool();
 }
 
 void AudioSettings::loadPreferences() {
@@ -157,6 +166,13 @@ void AudioSettings::savePreferences() {
     QSettings s;
     EngineInstances::setValue("chunksize", chunkSize);
     EngineInstances::setValue("deviceName", QString::fromStdString(deviceName));
+    QVariantMap follow = EngineInstances::ownValue("followSystemVolume").toMap();
+    QString device = QString::fromStdString(deviceName);
+    if (followSystemVolume)
+        follow[device] = true;
+    else
+        follow.remove(device);
+    EngineInstances::setValue("followSystemVolume", follow);
     s.setValue("volume", volume);
     s.setValue("isMuted", isMuted);
     s.setValue("fader1Volume", fader1Volume);

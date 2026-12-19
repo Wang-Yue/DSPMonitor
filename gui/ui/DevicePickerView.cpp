@@ -145,6 +145,19 @@ void DevicePickerView::setupUi() {
                                        "and cost more processor time."),
                                     deviceGroup));
     }
+
+    m_followVolumeCheck = new QCheckBox(tr("Main fader follows system volume"), deviceGroup);
+    connect(m_followVolumeCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_refreshing || !m_devices)
+            return;
+        m_devices->setFollowSystemVolume(on);
+    });
+    deviceForm->addRow(QString(), m_followVolumeCheck);
+    deviceForm->addRow(makeNote(tr("The main fader shows the device's own volume and mute, and the device applies "
+                                   "them: DSPMonitor does not change the level again, so Loudness compensation "
+                                   "sees the real listening level. Devices without a volume control keep the "
+                                   "fader as it is."),
+                                deviceGroup));
     mainLayout->addWidget(deviceGroup);
 
     // 2. What the engine runs
@@ -245,6 +258,13 @@ void DevicePickerView::refreshStatus() {
         return;
     auto engine = m_devices->engine();
     bool connected = engine && engine->isConnected();
+
+    // Per device: another device has its own choice.
+    if (m_followVolumeCheck) {
+        m_refreshing = true;
+        m_followVolumeCheck->setChecked(m_devices->followSystemVolume());
+        m_refreshing = false;
+    }
 
     if (m_latencyLabel)
         m_latencyLabel->setText(tr("≈ %1 ms").arg(m_devices->latencyMs(), 0, 'f', 1));

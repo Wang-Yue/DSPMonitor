@@ -163,13 +163,15 @@ struct DeviceSettings {
     /// Pause processing after `silenceTimeout` seconds below this level (dB).
     std::optional<double> silenceThreshold;
     std::optional<double> silenceTimeout;
+    /// The main fader follows the device's own volume, read only.
+    bool followSystemVolume = false;
 
     QJsonObject toJson() const;
     static DeviceSettings fromJson(const QJsonObject& json);
 
     bool operator==(const DeviceSettings& o) const {
         return name == o.name && chunksize == o.chunksize && silenceThreshold == o.silenceThreshold &&
-               silenceTimeout == o.silenceTimeout;
+               silenceTimeout == o.silenceTimeout && followSystemVolume == o.followSystemVolume;
     }
     bool operator!=(const DeviceSettings& o) const { return !(*this == o); }
 };

@@ -131,6 +131,7 @@ void AudioDeviceManager::setDeviceName(const std::string& name) {
     if (!m_settings || m_settings->deviceName == name)
         return;
     m_settings->deviceName = name;
+    m_settings->loadFollowSystemVolume();
     m_settings->savePreferences();
     notifyConfigChanged();
 }
@@ -144,6 +145,18 @@ void AudioDeviceManager::setChunkSize(int frames) {
     if (!m_settings || m_settings->chunkSize == frames)
         return;
     m_settings->chunkSize = frames;
+    m_settings->savePreferences();
+    notifyConfigChanged();
+}
+
+bool AudioDeviceManager::followSystemVolume() const {
+    return m_settings && m_settings->followSystemVolume;
+}
+
+void AudioDeviceManager::setFollowSystemVolume(bool follow) {
+    if (!m_settings || m_settings->followSystemVolume == follow)
+        return;
+    m_settings->followSystemVolume = follow;
     m_settings->savePreferences();
     notifyConfigChanged();
 }

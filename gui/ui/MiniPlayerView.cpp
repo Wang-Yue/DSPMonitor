@@ -316,6 +316,11 @@ void MiniPlayerView::onFaderChanged(int index) {
                                    : "QPushButton { background: transparent; color: rgba(255, 255, 255, 0.5); border: "
                                      "none; font-size: 10px; padding: 0px; margin: 0px; } "
                                      "QPushButton:hover { color: rgba(255, 255, 255, 0.9); }");
+    // Linked to the system volume, the main fader only shows it.
+    bool followsSystem = f == Fader::Main && m_settings->mainFollowsSystem;
+    m_volSlider->setEnabled(!followsSystem);
+    m_muteBtn->setEnabled(!followsSystem);
+    m_volSlider->setToolTip(followsSystem ? tr("Follows the system volume") : QString());
 }
 
 void MiniPlayerView::updateEngineStatus(ProcessingState state) {
@@ -487,7 +492,7 @@ void MiniPlayerView::setupUi() {
         Fader f = currentFader();
         bool muted = m_settings->getMuted(f);
         m_dsp->setFaderMute(f, !muted);
-        m_muteBtn->setText(!muted ? "🔇" : "🔊");
+        onFaderChanged(0);
     });
     volLayout->addWidget(m_muteBtn);
 
@@ -691,9 +696,7 @@ void MiniPlayerView::keyPressEvent(QKeyEvent* event) {
             Fader f = currentFader();
             bool muted = m_settings->getMuted(f);
             m_dsp->setFaderMute(f, !muted);
-            if (m_muteBtn) {
-                m_muteBtn->setText(!muted ? "🔇" : "🔊");
-            }
+            onFaderChanged(0);
         }
         event->accept();
         return;

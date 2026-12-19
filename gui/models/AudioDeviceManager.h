@@ -50,6 +50,9 @@ public:
     void setDeviceName(const std::string& name);
     int chunkSize() const;
     void setChunkSize(int frames);
+    /// The main fader follows the device's own volume (per device).
+    bool followSystemVolume() const;
+    void setFollowSystemVolume(bool follow);
 
     /// Latency the chunk size adds, at the current rate.
     double latencyMs() const;
