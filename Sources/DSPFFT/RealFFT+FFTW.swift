@@ -253,7 +253,7 @@
     // MARK: Split bins 0...N/2
 
     func forward(_ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>) {
-      unsafe transformForward(input)
+      transformForward(input)
       let bins = layout.bins
       real.withUnsafeMutableBufferPointer { re in
         imag.withUnsafeMutableBufferPointer { im in
@@ -271,7 +271,7 @@
           unsafe T.interleave(re.baseAddress!, im.baseAddress!, into: complex, count: bins)
         }
       }
-      unsafe transformInverse(into: &output)
+      transformInverse(into: &output)
     }
 
     // MARK: Native (split) spectra
@@ -281,7 +281,7 @@
     var productScale: T { 1 / T(length) }
 
     func forward(_ input: Span<T>, spectrum out: inout MutableSpan<T>) {
-      unsafe transformForward(input)
+      transformForward(input)
       let (imag, bins) = (layout.imag, layout.bins)
       out.withUnsafeMutableBufferPointer { s in
         unsafe T.split(complex, into: s.baseAddress!, s.baseAddress! + imag, count: bins)
@@ -293,7 +293,7 @@
       input.withUnsafeMutableBufferPointer { s in
         unsafe T.interleave(s.baseAddress!, s.baseAddress! + imag, into: complex, count: bins)
       }
-      unsafe transformInverse(into: &output)
+      transformInverse(into: &output)
     }
 
     func multiply(_ x: Span<T>, _ y: Span<T>, into z: inout MutableSpan<T>, accumulate: Bool) {

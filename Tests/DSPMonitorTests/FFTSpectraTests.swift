@@ -127,7 +127,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
 
     var shifted = [Double](repeating: 0, count: n + 1)
     var all = shifted.mutableSpan
-    var offset = all.extracting(1...)
+    var offset = all._mutatingExtracting(1...)
     fft.inverse(&copy, at: 0, into: &offset)
     #expect(Array(shifted[1...]) == aligned)
   }
