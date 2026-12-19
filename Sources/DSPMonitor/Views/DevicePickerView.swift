@@ -32,27 +32,13 @@ struct DevicePickerView: View {
             HStack {
               Text("Sample Rate")
                 .frame(width: 100, alignment: .leading)
-              if devices.rateOptions.count > 1 {
-                Picker(
-                  "",
-                  selection: Binding(
-                    get: { devices.sampleRate },
-                    set: { devices.setSampleRate($0) })
-                ) {
-                  ForEach(devices.rateOptions, id: \.self) { rate in
-                    Text(formatRate(rate)).tag(rate)
-                  }
-                }
-                .labelsHidden()
-              } else {
-                Text(formatRate(devices.sampleRate))
-                  .font(.system(.body, design: .monospaced))
-                  .foregroundStyle(.secondary)
-              }
+              Text(formatRate(devices.sampleRate))
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
             }
 
             Text(
-              "Input is captured from this output using a CoreAudio tap. Processing follows the device's own sample rate and channel count; changing the rate here switches the device."
+              "Input is captured from this output using a CoreAudio tap. Processing follows the device's own sample rate and channel count, and restarts when the device changes them (for example in Audio MIDI Setup)."
             )
             .font(.caption)
             .foregroundStyle(.secondary)

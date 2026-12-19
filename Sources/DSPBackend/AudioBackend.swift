@@ -154,10 +154,6 @@ public protocol AudioBackend: Sendable {
   /// The format `deviceName` (`nil` = default output) runs at now.
   func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat
 
-  /// Ask the device to run at `sampleRate`. A running stream notices the
-  /// change like any other and the engine follows.
-  func setSampleRate(_ sampleRate: Int, deviceName: String?) throws(BackendError)
-
   /// Open `deviceName` for processing at `format` (from `currentFormat`).
   ///
   /// - Parameters:
@@ -178,10 +174,4 @@ public protocol AudioBackend: Sendable {
   func makeDeviceListWatcher(
     _ handler: @escaping @Sendable () -> Void
   ) -> any AudioDeviceListWatcher
-}
-
-extension AudioBackend {
-  public func setSampleRate(_ sampleRate: Int, deviceName: String?) throws(BackendError) {
-    throw .unsupported("\(name) cannot change the device sample rate")
-  }
 }

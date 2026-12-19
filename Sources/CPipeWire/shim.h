@@ -170,11 +170,6 @@ static inline void dsp_pw_metadata_add_listener(
   pw_metadata_add_listener(metadata, hook, events, data);
 }
 
-static inline int dsp_pw_metadata_set(
-    struct pw_metadata *metadata, uint32_t subject, const char *key, const char *value) {
-  return pw_metadata_set_property(metadata, subject, key, NULL, value);
-}
-
 static inline void dsp_pw_proxy_destroy(void *proxy) {
   pw_proxy_destroy((struct pw_proxy *)proxy);
 }

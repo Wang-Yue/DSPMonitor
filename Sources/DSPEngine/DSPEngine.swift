@@ -175,15 +175,6 @@ public actor SwiftDSPEngine {
     }
   }
 
-  /// Switch the device's sample rate. A running session follows.
-  public func setDeviceSampleRate(_ sampleRate: Int, name: String?) throws {
-    do {
-      try backend.setSampleRate(sampleRate, deviceName: name)
-    } catch {
-      throw AudioBackendError.device(message: error.description)
-    }
-  }
-
   // MARK: Telemetry
 
   /// Turn signal telemetry (levels, spectrum, samples) on or off. Off by

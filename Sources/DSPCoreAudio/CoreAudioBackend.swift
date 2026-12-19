@@ -26,15 +26,6 @@ public struct CoreAudioBackend: AudioBackend {
     return format
   }
 
-  public func setSampleRate(_ sampleRate: Int, deviceName: String?) throws(BackendError) {
-    guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
-      throw .deviceNotFound("Output device '\(deviceName ?? "default")' not found")
-    }
-    guard CoreAudioDevice.setNominalSampleRate(device, Double(sampleRate)) else {
-      throw .initializationFailed("Output device cannot run at \(sampleRate) Hz")
-    }
-  }
-
   public func openStream(
     deviceName: String?,
     format: StreamFormat,

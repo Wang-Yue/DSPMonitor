@@ -45,12 +45,6 @@ public struct PipeWireBackend: AudioBackend {
     return StreamFormat(sampleRate: graph.rate(of: sink), channels: sink.channels)
   }
 
-  /// PipeWire runs the whole graph at one rate, so this pins the graph
-  /// (`clock.force-rate`); the sink and the filter follow.
-  public func setSampleRate(_ sampleRate: Int, deviceName: String?) throws(BackendError) {
-    try PipeWireConnection.current().forceRate(sampleRate)
-  }
-
   public func openStream(
     deviceName: String?,
     format: StreamFormat,

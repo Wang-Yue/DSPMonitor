@@ -117,9 +117,4 @@ public actor DSPEngine {
   public func deviceFormat(name: String?) async throws -> StreamFormat {
     try await engine.deviceFormat(name: name)
   }
-
-  /// Switch the device's sample rate; a running engine follows.
-  public func setDeviceSampleRate(_ sampleRate: Int, name: String?) async throws {
-    try await engine.setDeviceSampleRate(sampleRate, name: name)
-  }
 }

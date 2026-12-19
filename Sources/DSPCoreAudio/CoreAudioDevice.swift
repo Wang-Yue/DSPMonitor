@@ -170,20 +170,6 @@ enum CoreAudioDevice {
     get(device, address(kAudioDevicePropertyNominalSampleRate), initial: Float64(0))
   }
 
-  /// Set the nominal rate and wait (up to ~250 ms) for the HAL to apply it,
-  /// since the change is asynchronous. Returns whether the device now runs
-  /// at `rate`.
-  @discardableResult
-  static func setNominalSampleRate(_ device: AudioDeviceID, _ rate: Double) -> Bool {
-    if let current = nominalSampleRate(device), abs(current - rate) < 0.5 { return true }
-    guard set(device, address(kAudioDevicePropertyNominalSampleRate), Float64(rate)) else {
-      return false
-    }
-    return waitFor(seconds: 0.25) {
-      nominalSampleRate(device).map { abs($0 - rate) < 0.5 } ?? false
-    }
-  }
-
   @discardableResult
   static func setBufferFrameSize(_ device: AudioDeviceID, _ frames: Int, scope: CoreAudioScope)
     -> Bool

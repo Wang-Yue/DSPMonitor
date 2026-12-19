@@ -3,8 +3,9 @@
 //
 // The device's format is not a setting. It is read from the device, and
 // from the engine while it runs, so the pipeline is always built for what
-// the device really does. Changing the sample rate here changes the
-// device's own rate; the engine follows.
+// the device really does. The rate is the device's own (set in Audio MIDI
+// Setup, or by the player); when it changes, the engine and the config
+// follow.
 
 import DSPLib
 import Foundation
@@ -40,21 +41,11 @@ final class AudioDeviceManager {
 
   /// The format the device runs at, as last read.
   private(set) var format = StreamFormat(sampleRate: 48000, channels: 2)
-  /// Rates and channel counts the device supports.
-  private(set) var capabilities: AudioDeviceDescriptor?
 
   @ObservationIgnored private var deviceListWatcher: DeviceListWatcher?
 
   var channels: Int { format.channels }
   var sampleRate: Int { format.sampleRate }
-
-  /// Rates the device supports at its current channel count.
-  var rateOptions: [Int] {
-    guard let set = capabilities?.capability_sets.first else { return [] }
-    let matching = set.capabilities.filter { $0.channels == channels }
-    let source = matching.isEmpty ? set.capabilities : matching
-    return Set(source.flatMap { $0.samplerates.map(\.samplerate) }).sorted()
-  }
 
   var latencyMs: Double {
     Double(settings.chunkSize) / Double(sampleRate) * 1000.0
@@ -80,10 +71,9 @@ final class AudioDeviceManager {
     Task { await fetchDevices() }
   }
 
-  /// Re-read the selected device's capabilities and format.
+  /// Re-read the selected device's format.
   func refreshDevice() async {
     let name = deviceName
-    capabilities = if let name { await engine.deviceCapabilities(name: name) } else { nil }
     do {
       adopt(try await engine.deviceFormat(name: name))
     } catch {
@@ -98,20 +88,6 @@ final class AudioDeviceManager {
     log.info("\(deviceName ?? "Default output") runs at \(newFormat)")
     format = newFormat
     onConfigChanged?()
-  }
-
-  /// Ask the device to run at `rate`.
-  func setSampleRate(_ rate: Int) {
-    guard rate != sampleRate else { return }
-    let name = deviceName
-    Task {
-      do {
-        try await engine.setDeviceSampleRate(rate, name: name)
-      } catch {
-        log.error("Cannot switch to \(rate) Hz: \(error.localizedDescription)")
-      }
-      await refreshDevice()
-    }
   }
 
   // MARK: - Helpers

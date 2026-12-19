@@ -213,8 +213,8 @@ no sample-rate conversion.
   the streams keep running. When the channel count changes (a new card
   profile, say), the streams are reopened.
 - On Windows, the format is the one the audio engine negotiates with the APO.
-- On macOS, it is the device's format. The app's Sample Rate picker can change
-  it.
+- On macOS, it is the device's format, as set in Audio MIDI Setup or by the
+  player. The app shows it but does not change it.
 
 Because the format is only known at run time, these may contain the tokens
 `$samplerate$` and `$channels$`:
@@ -428,9 +428,8 @@ Only the code that moves audio in and out differs.
 
 There is no sample-rate conversion. The pipeline runs at the device's own
 rate and channel count, read when the session opens. DSPMonitor never sets
-the rate itself unless asked to (the app's Sample Rate picker); when the
-device changes format, the engine rebuilds for the new one (see *Session
-lifecycle and monitoring*).
+the rate itself; when the device changes format, the engine rebuilds for the
+new one (see *Session lifecycle and monitoring*).
 
 ### Linux and Windows
 

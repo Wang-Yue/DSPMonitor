@@ -46,8 +46,6 @@ let dspMonitorPIDKey = "dspmonitor.pid"
 
   /// Bound nodes and metadata, by global id.
   var proxies: [UInt32: UnsafeMutablePointer<ProxyListener>] = unsafe [:]
-  /// The `settings` metadata, for `clock.force-rate`.
-  var settings: OpaquePointer?
   /// Last `done` sequence number from the core.
   var doneSeq: Int32 = -1
 }
@@ -192,19 +190,6 @@ final class PipeWireConnection: Sendable {
     }
     return true
   }
-
-  /// Pin the graph to `sampleRate` (`clock.force-rate`).
-  func forceRate(_ sampleRate: Int) throws(BackendError) {
-    try unsafe withLoop { (state) throws(BackendError) in
-      guard let settings = unsafe state.pointee.settings else {
-        throw .unsupported("PipeWire has no settings metadata")
-      }
-      let result = unsafe dsp_pw_metadata_set(settings, 0, "clock.force-rate", "\(sampleRate)")
-      guard result >= 0 else {
-        throw .initializationFailed("Setting clock.force-rate failed: \(result)")
-      }
-    }
-  }
 }
 
 // MARK: - Spa helpers
@@ -304,7 +289,6 @@ private let registryGlobal:
     case .node:
       unsafe dsp_pw_node_watch(proxy, listener.pointee.hook, state.pointee.nodeEvents, listener)
     case .settings, .defaults:
-      if kind == .settings { unsafe state.pointee.settings = proxy }
       unsafe dsp_pw_metadata_add_listener(
         proxy, listener.pointee.hook, state.pointee.metadataEvents, listener)
     }
@@ -315,7 +299,6 @@ private let registryRemove: @convention(c) (UnsafeMutableRawPointer?, UInt32) ->
   guard let state = unsafe data?.assumingMemoryBound(to: LoopState.self),
     let listener = unsafe state.pointee.proxies.removeValue(forKey: id)
   else { return }
-  if unsafe listener.pointee.kind == .settings { unsafe state.pointee.settings = nil }
   unsafe destroy(listener)
   unsafe state.pointee.graph.update {
     $0.sinks[id] = nil
