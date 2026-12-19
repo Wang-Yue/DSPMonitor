@@ -41,13 +41,12 @@ public final class APOProcessor: Sendable {
   private struct Control: Sendable {
     /// The text the running pipeline was built from (`nil` until one was).
     var json: String?
-    /// Filter identities across rebuilds, so state carries over.
-    var registry = FilterSlotRegistry()
+    /// Builds every pipeline of this lock, so state carries over.
+    var builder: PipelineBuilder
     /// The running configuration asks the main fader to follow the system
     /// volume.
     var followsSystemVolume = false
-    /// The main fader follows it now.
-    var mainLinked = false
+    var mainLink: MainFaderLink
   }
 
   private let state: Mutex<State>
@@ -70,10 +69,11 @@ public final class APOProcessor: Sendable {
     self.shared = shared
     self.format = format
     self.maxFrames = maxFrames
-    var control = Control()
-    let pipeline = try Pipeline(
-      config: Self.passThrough(maxFrames: maxFrames), format: format,
-      processingParams: processingParams, registry: &control.registry)
+    var control = Control(
+      builder: PipelineBuilder(processingParams: processingParams),
+      mainLink: MainFaderLink(params: processingParams, shared: shared))
+    let pipeline = try control.builder.build(
+      Self.passThrough(maxFrames: maxFrames), format: format, inheritingState: false)
     self.control = Mutex(control)
     state = Mutex(
       State(
@@ -111,10 +111,7 @@ public final class APOProcessor: Sendable {
       var config = try ConfigLoader.parse(json: json)
       config.device.chunksize = maxFrames
       try ConfigLoader.validate(config, for: format)
-      var pipeline = try Pipeline(
-        config: config, format: format, processingParams: processingParams,
-        registry: &control.registry)
-      pipeline.inheritsState = true
+      let pipeline = try control.builder.build(config, format: format, inheritingState: true)
       handoff.install(pipeline)
       control.json = json
       control.followsSystemVolume = config.device.followsSystemVolume
@@ -123,51 +120,20 @@ public final class APOProcessor: Sendable {
   }
 
   /// While the configuration asks for it and the endpoint's volume is
-  /// known, set the main fader to it (overriding anything else that set
-  /// it) and leave the gain to the endpoint. Otherwise give the fader its
-  /// own gain back. The endpoint volume is only read. Control side.
-  public func syncSystemVolume(_ system: SystemVolume?) {
+  /// known, the main fader follows it (see `MainFaderLink`). Control side.
+  @discardableResult
+  public func syncSystemVolume(_ system: SystemVolume?) -> MainFaderLink.Change? {
     control.withLock { control in
-      guard control.followsSystemVolume, let system else { return unlinkMain(&control) }
-      if !control.mainLinked {
-        control.mainLinked = true
-        processingParams.fader(.main).isAppliedBySystem = true
-        shared?.isMainLinked = true
-      }
-      let level = system.asFader
-      if !level.matches(mainFader) { setMainFader(level) }
+      control.mainLink.sync(follows: control.followsSystemVolume, system: system)
     }
   }
 
   /// Whether the main fader follows the system volume.
-  public var isMainLinked: Bool { control.withLock { $0.mainLinked } }
+  public var isMainLinked: Bool { control.withLock { $0.mainLink.isLinked } }
 
   /// The processor is done (unlocked): leave the fader as the block's own.
-  public func unlinkMain() { control.withLock { unlinkMain(&$0) } }
-
-  /// The fader returns to 0 dB, unmuted: the endpoint volume stays where
-  /// it is, and keeps applying.
-  private func unlinkMain(_ control: inout Control) {
-    guard control.mainLinked else { return }
-    control.mainLinked = false
-    processingParams.fader(.main).isAppliedBySystem = false
-    shared?.isMainLinked = false
-    setMainFader(SystemVolume(volume: ProcessingParameters.defaultVolume, muted: false))
-  }
-
-  private var mainFader: SystemVolume {
-    if let shared {
-      let level = shared.fader(.main)
-      return SystemVolume(volume: Double(level.volume), muted: level.mute)
-    }
-    return SystemVolume(volume: processingParams.targetVolume, muted: processingParams.isMuted)
-  }
-
-  private func setMainFader(_ level: SystemVolume) {
-    shared?.setFader(.main, SharedState.FaderLevel(volume: Float(level.volume), mute: level.muted))
-    processingParams.targetVolume = level.volume
-    processingParams.isMuted = level.muted
-  }
+  @discardableResult
+  public func unlinkMain() -> MainFaderLink.Change? { control.withLock { $0.mainLink.unlink() } }
 
   /// The first processing error since the last call.
   public func takeFault() -> PipelineError? { fault.withLock { $0.take() } }

@@ -44,8 +44,8 @@ public actor SwiftDSPEngine {
   private let captureAnalyzer = SpectrumAnalyzer()
   private let playbackAnalyzer = SpectrumAnalyzer()
 
-  /// Whether the main fader follows the system volume now.
-  private var mainLinked = false
+  /// The main fader's link to the system volume.
+  private var mainLink: MainFaderLink
 
   // Stall watchdog: no input IO cycle for `stallTimeout` means stalled.
   private static let stallTimeout: Duration = .milliseconds(500)
@@ -61,6 +61,7 @@ public actor SwiftDSPEngine {
 
   public init(backend: any AudioBackend) {
     self.backend = backend
+    mainLink = MainFaderLink(params: processingParams, shared: nil)
   }
 
   // MARK: Configuration
@@ -127,7 +128,9 @@ public actor SwiftDSPEngine {
   /// watches, from the next session on. For headless hosts; the setters
   /// below are then overridden by the app's faders at the next chunk.
   public func attach(_ shared: SharedState) {
+    unlinkMain()
     self.shared = shared
+    mainLink = MainFaderLink(params: processingParams, shared: shared)
     if let wanted { try? open(wanted) }
   }
 
@@ -161,13 +164,13 @@ public actor SwiftDSPEngine {
     guard let session else {
       return StateUpdate(
         state: .inactive, stopReason: lastStopReason ?? .none,
-        linkedMain: mainLinked ? mainFader : nil)
+        linkedMain: mainLink.isLinked ? mainLink.level : nil)
     }
     let state: ProcessingState =
       stalled ? .stalled : session.render.isPaused ? .paused : .running
     return StateUpdate(
       state: state, stopReason: .none, format: session.format,
-      linkedMain: mainLinked ? mainFader : nil)
+      linkedMain: mainLink.isLinked ? mainLink.level : nil)
   }
 
   // MARK: Devices
@@ -350,54 +353,19 @@ public actor SwiftDSPEngine {
 
   // MARK: System volume
 
-  /// The main fader, from the app's block if there is one.
-  private var mainFader: SystemVolume {
-    if let shared {
-      let level = shared.fader(.main)
-      return SystemVolume(volume: Double(level.volume), muted: level.mute)
-    }
-    return SystemVolume(volume: processingParams.targetVolume, muted: processingParams.isMuted)
-  }
-
-  private func setMainFader(_ level: SystemVolume) {
-    if let shared {
-      shared.setFader(.main, SharedState.FaderLevel(volume: Float(level.volume), mute: level.muted))
-    }
-    // Also with a block, so the next chunk already has it.
-    processingParams.targetVolume = level.volume
-    processingParams.isMuted = level.muted
-  }
-
-  /// While the configuration asks for it and the device has a volume
-  /// control, set the main fader to the system volume (overriding anything
-  /// else that set it) and leave the gain to the system. The system volume
-  /// is only read.
+  /// Follow the system volume while the configuration asks for it and the
+  /// device has a volume control (see `MainFaderLink`).
   private func syncSystemVolume(_ stream: any AudioStream) {
-    guard wanted?.device.followsSystemVolume == true, let system = stream.systemVolume else {
-      return unlinkMain()
-    }
-    if !mainLinked {
-      mainLinked = true
-      processingParams.fader(.main).isAppliedBySystem = true
-      shared?.isMainLinked = true
-      logger.info("Main fader follows the system volume (now \(system))")
-    }
-    let level = system.asFader
-    if !level.matches(mainFader) {
-      logger.debug("Main fader follows the system volume to \(level)")
-      setMainFader(level)
-    }
+    let change = mainLink.sync(
+      follows: wanted?.device.followsSystemVolume == true, system: stream.systemVolume)
+    log(change)
   }
 
-  /// Give the main fader its own gain back. It returns to 0 dB, unmuted:
-  /// the system volume stays where it is, and keeps applying.
-  private func unlinkMain() {
-    guard mainLinked else { return }
-    mainLinked = false
-    processingParams.fader(.main).isAppliedBySystem = false
-    shared?.isMainLinked = false
-    setMainFader(SystemVolume(volume: ProcessingParameters.defaultVolume, muted: false))
-    logger.info("Main fader no longer follows the system volume")
+  private func unlinkMain() { log(mainLink.unlink()) }
+
+  private func log(_ change: MainFaderLink.Change?) {
+    guard let change else { return }
+    if change.isRoutine { logger.debug("\(change)") } else { logger.info("\(change)") }
   }
 
   /// The device moved to `newFormat`: follow it in place if the backend can

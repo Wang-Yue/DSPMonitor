@@ -16,10 +16,9 @@ final class EngineSession {
   let render: RenderEngine
   let output: PlaybackQueue
   let stream: any AudioStream
-  private let processingParams: ProcessingParameters
-  /// Filter identities for every pipeline built in this session, so a
-  /// rebuilt pipeline can take over the running one's filter state.
-  private var registry = FilterSlotRegistry()
+  /// Builds every pipeline of this session, so a rebuilt pipeline can take
+  /// over the running one's filter state.
+  private var builder: PipelineBuilder
 
   /// Why opening a session failed: the configuration cannot run at the
   /// device's format, or the device itself failed.
@@ -46,11 +45,10 @@ final class EngineSession {
     onEvent: @escaping @Sendable () -> Void
   ) throws(OpenError) {
     let device = config.device
-    var registry = FilterSlotRegistry()
+    var builder = PipelineBuilder(processingParams: processingParams)
     let pipeline: Pipeline
     do {
-      pipeline = try Pipeline(
-        config: config, format: format, processingParams: processingParams, registry: &registry)
+      pipeline = try builder.build(config, format: format, inheritingState: false)
     } catch {
       throw .configuration(error)
     }
@@ -72,8 +70,7 @@ final class EngineSession {
 
     self.config = config
     self.format = format
-    self.processingParams = processingParams
-    self.registry = registry
+    self.builder = builder
     self.render = render
     self.output = output
     self.stream = stream
@@ -95,9 +92,7 @@ final class EngineSession {
   /// change).
   func reload(_ newConfig: DSPConfiguration, change: ConfigChange) throws {
     precondition(change < .device, "a device change needs a new session")
-    var pipeline = try Pipeline(
-      config: newConfig, format: format, processingParams: processingParams, registry: &registry)
-    pipeline.inheritsState = true
+    let pipeline = try builder.build(newConfig, format: format, inheritingState: true)
     render.collectRetired()
     render.install(pipeline)
     config = newConfig
@@ -109,8 +104,7 @@ final class EngineSession {
   /// `config` must already be validated for `newFormat`.
   func follow(_ newFormat: StreamFormat) throws -> Bool {
     guard newFormat.channels == format.channels else { return false }
-    let pipeline = try Pipeline(
-      config: config, format: newFormat, processingParams: processingParams, registry: &registry)
+    let pipeline = try builder.build(config, format: newFormat, inheritingState: false)
     guard stream.follow(newFormat) else { return false }
     render.collectRetired()
     render.install(

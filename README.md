@@ -475,7 +475,11 @@ buffers at a fixed format and processes them in place, so there is no ring.
 `APOProcessor` (in `DSPWindowsAPO`, free of COM so it is tested on every
 platform) runs the pipeline on the audio engine's thread. It follows the
 same real-time rules as below, and gets new pipelines through the same
-`PipelineHandoff`. The COM object is a small C shim (`CDSPMonitorAPO`) over
+`PipelineHandoff`. The two hosts share the rest of the control logic too:
+`PipelineBuilder` builds every pipeline of a run (so rebuilds carry filter
+state over), and `MainFaderLink` keeps the main fader on the system volume
+(see [System volume](#system-volume)). What stays per host is who owns the
+device and who drives the audio thread. The COM object is a small C shim (`CDSPMonitorAPO`) over
 Swift exports in `DSPMonitorAPO`.
 
 ### Threads and ownership
@@ -696,9 +700,9 @@ Each module lives in `Sources/<Module>`. Apps and the daemon import only
 | `DSPLogging` | `Logger` and the log handler |
 | `DSPFilters` | Biquads and cascades, gain, volume, loudness, delay, convolution |
 | `DSPMixer` | Channel routing and summing |
-| `DSPPipeline` | Config parsing and the `Pipeline` graph |
+| `DSPPipeline` | Config parsing, the `Pipeline` graph and `PipelineBuilder` |
 | `DSPBackend` | The `AudioBackend` protocol the engine drives |
-| `DSPShared` | `SharedState`: the shared control block (layout and mapping in the C module `CDSPShared`) |
+| `DSPShared` | `SharedState`: the shared control block (layout and mapping in the C module `CDSPShared`); `MainFaderLink` |
 | `DSPEngine` | `RenderEngine` (real-time core), `EngineSession`, `SwiftDSPEngine` |
 | `DSPRoomCorrection` | Sweeps, deconvolution, target curves, FIR design and PEQ fitting |
 | `DSPCoreAudio` | macOS backend: device queries, process tap, IOProcs, device watching |

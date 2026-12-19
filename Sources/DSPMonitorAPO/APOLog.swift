@@ -48,6 +48,10 @@ enum APOLog {
     logger.info(message)
   }
 
+  static func debug(_ message: String) {
+    logger.debug(message)
+  }
+
   private struct Mirror: Sendable {
     var blocks: [SharedState] = []
     /// The latest lines, for blocks opened later.
