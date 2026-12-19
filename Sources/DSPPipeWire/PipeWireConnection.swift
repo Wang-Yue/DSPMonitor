@@ -1,9 +1,10 @@
 // The process's connection to the PipeWire daemon.
 //
 // One `pw_thread_loop` runs the PipeWire main loop on its own thread. A
-// registry listener binds every `Audio/Sink` node (for its properties and
-// its running `Format`) and the `settings` and `default` metadata (for the
-// clock rate and the default sink), and keeps a `PipeWireGraph` up to date.
+// registry listener binds every `Audio/Sink` node (for its properties, its
+// running `Format` and its volume `Props`) and the `settings` and `default`
+// metadata (for the clock rate and the default sink), and keeps a
+// `PipeWireGraph` up to date.
 //
 // Locking: PipeWire calls back on the loop thread with the loop lock held,
 // and any other thread must hold that lock to touch PipeWire objects.
@@ -342,11 +343,11 @@ private let nodeInfo:
       }
       let positions = parsePositions(props["audio.position"])
       graph.update { state in
-        let rate = state.sinks[id]?.runningRate
+        let old = state.sinks[id]
         state.sinks[id] = PipeWireSink(
           id: id, name: name, description: props["node.description"] ?? name,
           channels: channels, positions: positions.count == channels ? positions : [],
-          runningRate: rate)
+          runningRate: old?.runningRate, volume: old?.volume)
       }
     }
     if mask & nodeChangeParams != 0 {
@@ -358,14 +359,24 @@ private let nodeInfo:
 private let nodeParam:
   @convention(c) (UnsafeMutableRawPointer?, Int32, UInt32, UInt32, UInt32, UnsafePointer<spa_pod>?)
     -> Void = { data, _, paramID, _, _, param in
-    guard let listener = unsafe data?.assumingMemoryBound(to: ProxyListener.self),
-      paramID == SPA_PARAM_Format.rawValue
-    else { return }
+    guard let listener = unsafe data?.assumingMemoryBound(to: ProxyListener.self) else { return }
+    let id = unsafe listener.pointee.id
+    let graph = unsafe listener.pointee.state.pointee.graph
+    if paramID == SPA_PARAM_Props.rawValue {
+      var linear: Float = -1
+      var muted = false
+      guard unsafe dsp_pw_parse_volume(param, &linear, &muted) > 0, linear >= 0 else { return }
+      let volume = SinkVolume(linear: linear, muted: muted)
+      // Only a change wakes the observers.
+      guard graph.snapshot.sinks[id].map({ $0.volume != volume }) == true else { return }
+      graph.update { $0.sinks[id]?.volume = volume }
+      return
+    }
+    guard paramID == SPA_PARAM_Format.rawValue else { return }
     var rate: UInt32 = 0
     var channels: UInt32 = 0
     guard unsafe dsp_pw_parse_rate_channels(param, &rate, &channels) == 0, rate > 0 else { return }
-    let id = unsafe listener.pointee.id
-    unsafe listener.pointee.state.pointee.graph.update { $0.sinks[id]?.runningRate = Int(rate) }
+    graph.update { $0.sinks[id]?.runningRate = Int(rate) }
   }
 
 private struct DefaultNode: Decodable { let name: String }

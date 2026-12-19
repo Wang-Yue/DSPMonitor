@@ -119,6 +119,12 @@ final class FilterStatus: Sendable {
     return true
   }
 
+  /// The target sink's volume, as Sound Settings sets it. Read only.
+  public var systemVolume: SystemVolume? {
+    guard let volume = connection.graph.snapshot.sinks[target.id]?.volume else { return nil }
+    return SystemVolume(volume: volume.decibels, muted: volume.muted)
+  }
+
   /// Idle while nothing plays to the sink: the graph is suspended and no
   /// cycles run. That is not a stall.
   public var isIdle: Bool { !status.streaming.load(ordering: .relaxed) }

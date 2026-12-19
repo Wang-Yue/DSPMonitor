@@ -3,6 +3,7 @@
 // `PipeWireConnection` fills this in from its registry and node listeners
 // on the PipeWire loop thread; everything else reads snapshots of it.
 
+import Foundation
 import Synchronization
 
 /// An output node (media.class `Audio/Sink`) that DSPMonitor can sit in
@@ -19,12 +20,23 @@ public struct PipeWireSink: Sendable, Equatable {
   public let positions: [String]
   /// The rate the node runs at, while it runs.
   public var runningRate: Int?
+  /// The volume Sound Settings shows for it, from its `Props`.
+  public var volume: SinkVolume?
 
   /// Does `name` (from the config) refer to this sink? Either the node
   /// name or the description is accepted.
   func matches(_ name: String) -> Bool {
     name == self.name || name == description
   }
+}
+
+/// A sink's volume: linear gain (the loudest channel) and mute.
+public struct SinkVolume: Sendable, Equatable {
+  public var linear: Float
+  public var muted: Bool
+
+  /// In dB; silence is `-inf`.
+  public var decibels: Double { 20 * log10(Double(linear)) }
 }
 
 /// A filter another DSPMonitor process runs (by node id in the graph).

@@ -13,9 +13,11 @@
 #include <spa/debug/types.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/audio/type-info.h>
+#include <spa/param/props.h>
 #include <spa/pod/builder.h>
 #include <spa/utils/dict.h>
 #include <spa/utils/result.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -53,6 +55,41 @@ static inline int dsp_pw_parse_rate_channels(
   *rate = info.rate;
   *channels = info.channels;
   return 0;
+}
+
+/// The volume a `Props` param sets: `volume` times the loudest of
+/// `channelVolumes` (linear), and `mute`. Fields the param leaves out are
+/// not touched; returns how many were found.
+static inline int dsp_pw_parse_volume(
+    const struct spa_pod *param, float *linear, bool *mute) {
+  if (!param || !spa_pod_is_object(param)) return 0;
+  const struct spa_pod_object *object = (const struct spa_pod_object *)param;
+  const struct spa_pod_prop *prop;
+  float master = 1.0f, loudest = -1.0f;
+  int found = 0;
+  SPA_POD_OBJECT_FOREACH(object, prop) {
+    switch (prop->key) {
+    case SPA_PROP_volume:
+      if (spa_pod_get_float(&prop->value, &master) >= 0) found++;
+      break;
+    case SPA_PROP_mute:
+      if (spa_pod_get_bool(&prop->value, mute) >= 0) found++;
+      break;
+    case SPA_PROP_channelVolumes: {
+      float volumes[SPA_AUDIO_MAX_CHANNELS];
+      uint32_t count = spa_pod_copy_array(
+          &prop->value, SPA_TYPE_Float, volumes, SPA_AUDIO_MAX_CHANNELS);
+      for (uint32_t i = 0; i < count; i++)
+        if (volumes[i] > loudest) loudest = volumes[i];
+      if (count > 0) found++;
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  if (loudest >= 0.0f) *linear = master * loudest;
+  return found;
 }
 
 /// The channel position id of a short name such as "FL" or "AUX3", or
@@ -155,13 +192,14 @@ static inline struct pw_metadata *dsp_pw_registry_bind_metadata(
       registry, id, PW_TYPE_INTERFACE_Metadata, PW_VERSION_METADATA, 0);
 }
 
-/// Watch `node`'s info, and its current `Format` whenever it changes.
+/// Watch `node`'s info, and its current `Format` and `Props` whenever
+/// they change.
 static inline void dsp_pw_node_watch(
     struct pw_node *node, struct spa_hook *hook, const struct pw_node_events *events,
     void *data) {
   pw_node_add_listener(node, hook, events, data);
-  uint32_t ids[1] = { SPA_PARAM_Format };
-  pw_node_subscribe_params(node, ids, 1);
+  uint32_t ids[2] = { SPA_PARAM_Format, SPA_PARAM_Props };
+  pw_node_subscribe_params(node, ids, 2);
 }
 
 static inline void dsp_pw_metadata_add_listener(
