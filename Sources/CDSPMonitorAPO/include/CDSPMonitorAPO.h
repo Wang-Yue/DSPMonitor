@@ -85,7 +85,7 @@ typedef struct APOInitBaseStruct {
 BOOL dspapo_is_own_clsid(const CLSID *clsid);
 
 /// The playback device an APO serves, from the APOInitSystemEffects or
-/// APOInitSystemEffects2 structure `Initialize` received: the GUID part of
+/// APOInitSystemEffects2/3 structure `Initialize` received: the GUID part of
 /// its endpoint ID (`{...}`, as under the registry's MMDevices\Audio\Render
 /// key) and its friendly name, both NUL-terminated and cut to fit. Either
 /// may come back empty; returns whether the GUID was found.

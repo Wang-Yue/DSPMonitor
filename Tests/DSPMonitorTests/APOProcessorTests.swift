@@ -5,6 +5,7 @@ import Testing
 
 @testable import DSPConfig
 @testable import DSPPipeline
+@testable import DSPShared
 @testable import DSPWindowsAPO
 
 private let stereo = StreamFormat(sampleRate: 48000, channels: 2)
@@ -122,5 +123,74 @@ private func process(
     var second: [Float] = [0, 0, 0, 0]
     #expect(process(processor, &second, frames: 4))
     #expect(abs(second[2] - 0.5) < 1e-4, "\(first) \(second)")
+  }
+}
+
+/// The main fader following the endpoint volume, as the APO's housekeeping
+/// feeds it from volume notifications.
+@Suite struct APOSystemVolumeTests {
+  private func followingJson(_ follow: Bool) throws -> String {
+    let config = DSPConfiguration(device: DeviceSettings(chunksize: 64, followSystemVolume: follow))
+    return String(decoding: try JSONEncoder().encode(config), as: UTF8.self)
+  }
+
+  private func level(_ shared: SharedState) -> SystemVolume {
+    let fader = shared.fader(.main)
+    return SystemVolume(volume: Double(fader.volume), muted: fader.mute)
+  }
+
+  @Test func mainFaderFollowsTheEndpointVolume() throws {
+    let shared = SharedState.inMemory()
+    let processor = try APOProcessor(format: stereo, maxFrames: 64, shared: shared)
+    try processor.apply(configJson: followingJson(true))
+
+    processor.syncSystemVolume(SystemVolume(volume: -20, muted: false))
+    #expect(processor.isMainLinked)
+    #expect(shared.isMainLinked)
+    #expect(level(shared) == SystemVolume(volume: -20, muted: false))
+
+    // The app's own write is overridden on the next tick.
+    shared.setFader(.main, SharedState.FaderLevel(volume: -5, mute: true))
+    processor.syncSystemVolume(SystemVolume(volume: -20, muted: false))
+    #expect(level(shared) == SystemVolume(volume: -20, muted: false))
+
+    // The endpoint applies the level: the audio passes at unity.
+    var samples = [Float](repeating: 0.5, count: 128)
+    for _ in 0..<4 { #expect(process(processor, &samples, frames: 64)) }
+    #expect(samples.allSatisfy { abs($0 - 0.5) < 1e-4 })
+  }
+
+  @Test func unlinkingGivesTheFaderBackAtZero() throws {
+    let shared = SharedState.inMemory()
+    let processor = try APOProcessor(format: stereo, maxFrames: 64, shared: shared)
+    try processor.apply(configJson: followingJson(true))
+    processor.syncSystemVolume(SystemVolume(volume: -30, muted: true))
+    #expect(shared.isMainLinked)
+
+    try processor.apply(configJson: followingJson(false))
+    processor.syncSystemVolume(SystemVolume(volume: -30, muted: true))
+    #expect(!processor.isMainLinked)
+    #expect(!shared.isMainLinked)
+    #expect(level(shared) == SystemVolume(volume: 0, muted: false))
+  }
+
+  @Test func staysManualUntilTheVolumeIsKnown() throws {
+    let shared = SharedState.inMemory()
+    let processor = try APOProcessor(format: stereo, maxFrames: 64, shared: shared)
+    try processor.apply(configJson: followingJson(true))
+    shared.setFader(.main, SharedState.FaderLevel(volume: -6, mute: false))
+    processor.syncSystemVolume(nil)
+    #expect(!shared.isMainLinked)
+    #expect(level(shared) == SystemVolume(volume: -6, muted: false))
+  }
+
+  @Test func unlockingUnlinks() throws {
+    let shared = SharedState.inMemory()
+    let processor = try APOProcessor(format: stereo, maxFrames: 64, shared: shared)
+    try processor.apply(configJson: followingJson(true))
+    processor.syncSystemVolume(SystemVolume(volume: -12, muted: false))
+    processor.unlinkMain()
+    #expect(!shared.isMainLinked)
+    #expect(level(shared) == SystemVolume(volume: 0, muted: false))
   }
 }

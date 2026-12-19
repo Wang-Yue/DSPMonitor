@@ -4,6 +4,7 @@
 // structures, and hand plain Swift values to `APOInstance`.
 
 import CDSPMonitorAPO
+import DSPConfig
 import DSPWindowsAPO
 import WinSDK
 
@@ -48,6 +49,20 @@ func initialize(_ slot: Int32, _ size: UInt32, _ data: UnsafeMutablePointer<BYTE
     return DSPAPO_E_POINTER
   }
   return instance.initialize(endpoint: endpoint)
+}
+
+/// The endpoint's volume: the loudest channel in dB, and mute. From a
+/// volume notification, or (`initial`) read once after `Initialize`.
+@_cdecl("dspapo_swift_volume")
+func volume(_ slot: Int32, _ decibels: Float, _ muted: Int32, _ initial: Int32) {
+  APOInstance.at(slot)?.noteSystemVolume(
+    SystemVolume(volume: Double(decibels), muted: muted != 0), initial: initial != 0)
+}
+
+@_cdecl("dspapo_swift_volume_unreadable")
+func volumeUnreadable(_ slot: Int32, _ result: HRESULT) {
+  let code = String(UInt32(bitPattern: result), radix: 16, uppercase: true)
+  APOLog.write("[\(slot)] Cannot read the device's volume (0x\(code)); it is known after it next changes")
 }
 
 @_cdecl("dspapo_swift_is_format_supported")

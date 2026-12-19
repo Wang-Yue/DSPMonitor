@@ -135,8 +135,10 @@ function Register-APO {
     MinOutputConnections = @{ Kind = 'DWord'; Data = 1 }
     MaxOutputConnections = @{ Kind = 'DWord'; Data = 1 }
     MaxInstances = @{ Kind = 'DWord'; Data = [int32]-1 }
-    NumAPOInterfaces = @{ Kind = 'DWord'; Data = 1 }
-    APOInterface0 = @{ Kind = 'String'; Data = '{5FA00F27-ADD6-499a-8A9D-6B98521FA75B}' }
+    NumAPOInterfaces = @{ Kind = 'DWord'; Data = 3 }
+    APOInterface0 = @{ Kind = 'String'; Data = '{5FA00F27-ADD6-499a-8A9D-6B98521FA75B}' }  # IAudioSystemEffects
+    APOInterface1 = @{ Kind = 'String'; Data = '{C58B31CD-FC6A-4255-BC1F-AD29BB0A4A17}' }  # IAudioSystemEffects3
+    APOInterface2 = @{ Kind = 'String'; Data = '{56B0C76F-02FD-4B21-A52E-9F8219FC86E4}' }  # IAudioProcessingObjectNotifications
   }
   foreach ($entry in $values.GetEnumerator()) { Set-RegistryValue $APOKey $entry.Key $entry.Value -Create }
 }

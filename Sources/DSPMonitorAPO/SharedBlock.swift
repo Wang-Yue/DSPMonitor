@@ -3,7 +3,8 @@
 // opened when the first instance on that device locks. An instance that
 // cannot tell its device uses the unnamed block. Each block's faders are
 // saved next to the device's configuration, so they survive the audio
-// engine restarting.
+// engine restarting. While a device's main fader follows its volume, the
+// locked processor writes that fader here.
 
 import CDSPShared
 import DSPConfig
@@ -63,6 +64,7 @@ enum SharedBlock {
   static func housekeep() {
     let open = blocks.withLock { Array($0.open.values) }
     guard !open.isEmpty else { return }
+    for instance in APOInstance.locked { instance.syncSystemVolume() }
     let locked = APOInstance.locked.compactMap { instance in
       instance.processor.map { (key: key(instance.endpoint), processor: $0) }
     }

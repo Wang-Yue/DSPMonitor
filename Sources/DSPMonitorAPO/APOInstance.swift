@@ -26,6 +26,9 @@ final class APOInstance: Sendable {
     var endpoint: Endpoint?
     /// Set while locked.
     var processor: APOProcessor?
+    /// The device's volume, from the engine's notifications (nil until
+    /// the first one, or the initial reading, arrived).
+    var systemVolume: SystemVolume?
   }
 
   private let control = Mutex(Control())
@@ -61,7 +64,10 @@ final class APOInstance: Sendable {
       defer { control = Control() }
       return control.processor
     }
-    if let processor { report(processor) }
+    if let processor {
+      processor.unlinkMain()
+      report(processor)
+    }
     active.withLock { $0 = nil }
     claimed.store(false, ordering: .releasing)
   }
@@ -78,6 +84,26 @@ final class APOInstance: Sendable {
 
   /// The device it runs on (nil if unknown).
   var endpoint: Endpoint? { control.withLock { $0.endpoint } }
+
+  /// The device's volume changed (or was read when the object was made:
+  /// `initial`, which a notification that came first wins over).
+  func noteSystemVolume(_ volume: SystemVolume, initial: Bool) {
+    control.withLock { control in
+      if initial, control.systemVolume != nil { return }
+      if control.systemVolume == nil {
+        APOLog.write("[\(slot)] The device's volume is \(volume)")
+      }
+      control.systemVolume = volume
+    }
+  }
+
+  /// Let the locked processor's main fader follow the device's volume, if
+  /// its configuration asks (configuration watcher's thread).
+  func syncSystemVolume() {
+    control.withLock { control in
+      control.processor?.syncSystemVolume(control.systemVolume)
+    }
+  }
 
   // MARK: Control calls
 
@@ -144,6 +170,7 @@ final class APOInstance: Sendable {
       }
       APOLog.write("[\(slot)] Locked for \(format), up to \(maxFrames) frames per call")
       apply(ConfigFile.read(for: control.endpoint), to: processor, endpoint: control.endpoint)
+      processor.syncSystemVolume(control.systemVolume)
       control.processor = processor
       active.withLock { $0 = processor }
       return DSPAPO_S_OK
@@ -160,6 +187,7 @@ final class APOInstance: Sendable {
     }
     guard let processor else { return DSPAPO_ERR_ALREADY_UNLOCKED }
     active.withLock { $0 = nil }
+    processor.unlinkMain()
     report(processor)
     APOLog.write("[\(slot)] Unlocked")
     return DSPAPO_S_OK
@@ -171,6 +199,7 @@ final class APOInstance: Sendable {
       guard let processor = control.processor else { return }
       report(processor)
       apply(loaded, to: processor, endpoint: control.endpoint)
+      processor.syncSystemVolume(control.systemVolume)
     }
   }
 

@@ -3,11 +3,18 @@
 // engine uses), the class factory, and the two COM DLL exports. It holds no
 // APO logic: each APO method forwards to a Swift function (the
 // `dspapo_swift_*` declarations below) along with the instance's slot.
+//
+// It also reads the endpoint's volume for Swift, which never sets it: from
+// the engine's volume notifications (IAudioProcessingObjectNotifications,
+// which Windows 11 offers only to an APO with IAudioSystemEffects3), and
+// once after Initialize on a thread of its own, so the level is known
+// before the first notification (and on Windows 10, which sends none).
 
 #include "CDSPMonitorAPO.h"
 
 #define COBJMACROS
 #include <mmdeviceapi.h>
+#include <endpointvolume.h>
 
 #pragma comment(linker, "/EXPORT:DllGetClassObject,PRIVATE")
 #pragma comment(linker, "/EXPORT:DllCanUnloadNow,PRIVATE")
@@ -32,6 +39,14 @@ static const IID kIAudioProcessingObjectConfiguration = {
     0x0e5ed805, 0xaba6, 0x49c3, {0x8f, 0x9a, 0x2b, 0x8c, 0x88, 0x9c, 0x4f, 0xa8}};
 static const IID kIAudioSystemEffects = {
     0x5fa00f27, 0xadd6, 0x499a, {0x8a, 0x9d, 0x6b, 0x98, 0x52, 0x1f, 0xa7, 0x5b}};
+static const IID kIAudioSystemEffects2 = {
+    0xbafe99d2, 0x7436, 0x44ce, {0x9e, 0x0e, 0x4d, 0x89, 0xaf, 0xbf, 0xff, 0x56}};
+static const IID kIAudioSystemEffects3 = {
+    0xc58b31cd, 0xfc6a, 0x4255, {0xbc, 0x1f, 0xad, 0x29, 0xbb, 0x0a, 0x4a, 0x17}};
+static const IID kIAudioProcessingObjectNotifications = {
+    0x56b0c76f, 0x02fd, 0x4b21, {0xa5, 0x2e, 0x9f, 0x82, 0x19, 0xfc, 0x86, 0xe4}};
+static const IID kIAudioEndpointVolume = {
+    0x5cdf2c82, 0x841e, 0x4546, {0x97, 0x22, 0x0c, 0xf7, 0x40, 0x78, 0x22, 0x9a}};
 static const GUID kSubtypeIEEEFloat = {
     0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 
@@ -56,6 +71,38 @@ typedef struct InitSystemEffects {
   IMMDeviceCollection *devices;
 } InitSystemEffects;
 
+// APOInitSystemEffects3 (audioengineextensionapo.h), which Windows 11
+// passes to an APO with IAudioSystemEffects3: its device collection sits
+// one pointer earlier.
+typedef struct InitSystemEffects3 {
+  APOInitBaseStruct base;
+  IPropertyStore *endpointProperties;
+  IUnknown *serviceProvider;
+  IMMDeviceCollection *devices;
+  UINT softwareIoDevice;
+  UINT softwareIoConnector;
+  GUID processingMode;
+  BOOL discoveryOnly;
+} InitSystemEffects3;
+
+/// The device collection in an APOInitSystemEffects(2/3), or NULL, and
+/// (when `properties` is given) the endpoint's property store.
+static IMMDeviceCollection *init_devices(const BYTE *data, UINT32 size, IPropertyStore **properties) {
+  if (properties != NULL) *properties = NULL;
+  if (data == NULL) return NULL;
+  if (size == sizeof(InitSystemEffects3)) {
+    InitSystemEffects3 init;
+    CopyMemory(&init, data, sizeof init);
+    if (properties != NULL) *properties = init.endpointProperties;
+    return init.devices;
+  }
+  if (size < sizeof(InitSystemEffects)) return NULL;
+  InitSystemEffects init;
+  CopyMemory(&init, data, sizeof init);
+  if (properties != NULL) *properties = init.endpointProperties;
+  return init.devices;
+}
+
 // PKEY_Device_FriendlyName and PKEY_AudioEndpoint_GUID.
 static const PROPERTYKEY kFriendlyName = {
     {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
@@ -77,19 +124,29 @@ static void read_string(IPropertyStore *store, const PROPERTYKEY *key, WCHAR *ou
   PropVariantClear(&value);
 }
 
+/// The endpoint device, AddRef'd, or NULL.
+static IMMDevice *copy_endpoint_device(const BYTE *data, UINT32 size) {
+  IMMDeviceCollection *devices = init_devices(data, size, NULL);
+  UINT count = 0;
+  IMMDevice *device = NULL;
+  if (devices != NULL && SUCCEEDED(IMMDeviceCollection_GetCount(devices, &count)) &&
+      count > 0 && SUCCEEDED(IMMDeviceCollection_Item(devices, count - 1, &device))) {
+    return device;
+  }
+  return NULL;
+}
+
 BOOL dspapo_endpoint_identity(
     const BYTE *data, UINT32 size, WCHAR *guid, UINT32 guidLength, WCHAR *name, UINT32 nameLength) {
   if (guid != NULL && guidLength > 0) guid[0] = 0;
   if (name != NULL && nameLength > 0) name[0] = 0;
-  if (data == NULL || size < sizeof(InitSystemEffects)) return FALSE;
-  InitSystemEffects init;
-  CopyMemory(&init, data, sizeof init);
+  IPropertyStore *properties = NULL;
+  IMMDeviceCollection *devices = init_devices(data, size, &properties);
 
   UINT count = 0;
-  if (init.devices != NULL && SUCCEEDED(IMMDeviceCollection_GetCount(init.devices, &count)) &&
-      count > 0) {
+  if (devices != NULL && SUCCEEDED(IMMDeviceCollection_GetCount(devices, &count)) && count > 0) {
     IMMDevice *device = NULL;
-    if (SUCCEEDED(IMMDeviceCollection_Item(init.devices, count - 1, &device)) && device != NULL) {
+    if (SUCCEEDED(IMMDeviceCollection_Item(devices, count - 1, &device)) && device != NULL) {
       // An endpoint ID reads "{0.0.0.00000000}.{guid}".
       LPWSTR id = NULL;
       if (SUCCEEDED(IMMDevice_GetId(device, &id)) && id != NULL) {
@@ -105,8 +162,8 @@ BOOL dspapo_endpoint_identity(
       IMMDevice_Release(device);
     }
   }
-  read_string(init.endpointProperties, &kEndpointGUID, guid, guidLength);
-  read_string(init.endpointProperties, &kFriendlyName, name, nameLength);
+  read_string(properties, &kEndpointGUID, guid, guidLength);
+  read_string(properties, &kFriendlyName, name, nameLength);
   return guid != NULL && guidLength > 0 && guid[0] == L'{';
 }
 
@@ -153,6 +210,8 @@ HRESULT dspapo_swift_unlock(INT32 slot);
 void dspapo_swift_process(
     INT32 slot, UINT32 inputCount, APO_CONNECTION_PROPERTY **inputs, UINT32 outputCount,
     APO_CONNECTION_PROPERTY **outputs);
+void dspapo_swift_volume(INT32 slot, float decibels, BOOL muted, BOOL initial);
+void dspapo_swift_volume_unreadable(INT32 slot, HRESULT result);
 
 // MARK: The object
 
@@ -172,6 +231,9 @@ typedef struct IAudioProcessingObjectConfiguration {
 typedef struct IAudioSystemEffects {
   const struct IAudioSystemEffectsVtbl *lpVtbl;
 } IAudioSystemEffects;
+typedef struct IAudioProcessingObjectNotifications {
+  const struct IAudioProcessingObjectNotificationsVtbl *lpVtbl;
+} IAudioProcessingObjectNotifications;
 
 struct APOObject {
   /// The non-delegating IUnknown: the object's identity when aggregated.
@@ -180,11 +242,18 @@ struct APOObject {
   IAudioProcessingObjectRT rt;
   IAudioProcessingObjectConfiguration configuration;
   IAudioSystemEffects effects;
+  IAudioProcessingObjectNotifications notifications;
   /// Where the interfaces' IUnknown methods go: the aggregating object, or
   /// `inner` when not aggregated.
   IUnknown *outer;
   volatile LONG references;
   INT32 slot;
+  /// The endpoint (AddRef'd), from Initialize.
+  IMMDevice *endpoint;
+  /// A thread reading the endpoint volume runs; read once more.
+  volatile LONG reading;
+  volatile LONG readAgain;
+  BOOL readInitial;
 };
 
 #define OBJECT_OF(pointer, field) \
@@ -204,8 +273,11 @@ static HRESULT STDMETHODCALLTYPE InnerQueryInterface(IUnknown *self, REFIID iid,
     found = &object->rt;
   } else if (IsEqualIID(iid, &kIAudioProcessingObjectConfiguration)) {
     found = &object->configuration;
-  } else if (IsEqualIID(iid, &kIAudioSystemEffects)) {
+  } else if (IsEqualIID(iid, &kIAudioSystemEffects) || IsEqualIID(iid, &kIAudioSystemEffects2) ||
+             IsEqualIID(iid, &kIAudioSystemEffects3)) {
     found = &object->effects;
+  } else if (IsEqualIID(iid, &kIAudioProcessingObjectNotifications)) {
+    found = &object->notifications;
   }
   *out = found;
   if (found == NULL) return E_NOINTERFACE;
@@ -222,6 +294,7 @@ static ULONG STDMETHODCALLTYPE InnerRelease(IUnknown *self) {
   LONG remaining = InterlockedDecrement(&object->references);
   if (remaining == 0) {
     dspapo_swift_relinquish(object->slot);
+    if (object->endpoint != NULL) IMMDevice_Release(object->endpoint);
     CoTaskMemFree(object);
   }
   return (ULONG)remaining;
@@ -250,6 +323,7 @@ DELEGATING_UNKNOWN(IAudioProcessingObject, apo)
 DELEGATING_UNKNOWN(IAudioProcessingObjectRT, rt)
 DELEGATING_UNKNOWN(IAudioProcessingObjectConfiguration, configuration)
 DELEGATING_UNKNOWN(IAudioSystemEffects, effects)
+DELEGATING_UNKNOWN(IAudioProcessingObjectNotifications, notifications)
 
 #define SLOT(self, field) (OBJECT_OF(self, field)->slot)
 
@@ -270,7 +344,7 @@ typedef struct IAudioProcessingObjectVtbl {
   HRESULT(STDMETHODCALLTYPE *GetInputChannelCount)(IAudioProcessingObject *, UINT32 *);
 } IAudioProcessingObjectVtbl;
 
-/// APO_REG_PROPERTIES with room for one interface.
+/// APO_REG_PROPERTIES with room for three interfaces.
 typedef struct RegistrationProperties {
   CLSID clsid;
   INT32 flags;
@@ -284,7 +358,7 @@ typedef struct RegistrationProperties {
   UINT32 maxOutputConnections;
   UINT32 maxInstances;
   UINT32 interfaceCount;
-  IID interfaces[1];
+  IID interfaces[3];
 } RegistrationProperties;
 
 // APO_FLAG_INPLACE | APO_FLAG_DEFAULT (rate, channels and sample size
@@ -321,14 +395,24 @@ static HRESULT STDMETHODCALLTYPE APOGetRegistrationProperties(
   properties->minOutputConnections = 1;
   properties->maxOutputConnections = 1;
   properties->maxInstances = 0xffffffff;
-  properties->interfaceCount = 1;
+  properties->interfaceCount = 3;
   properties->interfaces[0] = kIAudioSystemEffects;
+  properties->interfaces[1] = kIAudioSystemEffects3;
+  properties->interfaces[2] = kIAudioProcessingObjectNotifications;
   return DSPAPO_S_OK;
 }
 
+static void request_volume_read(APOObject *object, BOOL initial);
+
 static HRESULT STDMETHODCALLTYPE APOInitialize(
     IAudioProcessingObject *self, UINT32 size, BYTE *data) {
-  return dspapo_swift_initialize(SLOT(self, apo), size, data);
+  HRESULT result = dspapo_swift_initialize(SLOT(self, apo), size, data);
+  APOObject *object = OBJECT_OF(self, apo);
+  if (SUCCEEDED(result) && object->endpoint == NULL) {
+    object->endpoint = copy_endpoint_device(data, size);
+    if (object->endpoint != NULL) request_volume_read(object, TRUE);
+  }
+  return result;
 }
 
 static HRESULT STDMETHODCALLTYPE APOIsInputFormatSupported(
@@ -419,16 +503,241 @@ static const IAudioProcessingObjectConfigurationVtbl kConfigurationVtbl = {
     ConfigurationLock, ConfigurationUnlock,
 };
 
-// MARK: IAudioSystemEffects (a marker: no methods of its own)
+// MARK: IAudioSystemEffects3 (and the IAudioSystemEffects2 and
+// IAudioSystemEffects it extends)
+//
+// Implementing it is what has Windows 11 offer the APO notifications
+// (IAudioProcessingObjectNotifications), and initialize it with
+// APOInitSystemEffects3. It lists no effects, and none the user can turn
+// off.
 
 typedef struct IAudioSystemEffectsVtbl {
   HRESULT(STDMETHODCALLTYPE *QueryInterface)(IAudioSystemEffects *, REFIID, void **);
   ULONG(STDMETHODCALLTYPE *AddRef)(IAudioSystemEffects *);
   ULONG(STDMETHODCALLTYPE *Release)(IAudioSystemEffects *);
+  // IAudioSystemEffects2
+  HRESULT(STDMETHODCALLTYPE *GetEffectsList)(IAudioSystemEffects *, GUID **, UINT *, HANDLE);
+  // IAudioSystemEffects3
+  HRESULT(STDMETHODCALLTYPE *GetControllableSystemEffectsList)(
+      IAudioSystemEffects *, void **, UINT *, HANDLE);
+  HRESULT(STDMETHODCALLTYPE *SetAudioSystemEffectState)(IAudioSystemEffects *, GUID, INT32);
 } IAudioSystemEffectsVtbl;
+
+static HRESULT STDMETHODCALLTYPE EffectsGetEffectsList(
+    IAudioSystemEffects *self, GUID **effects, UINT *count, HANDLE event) {
+  (void)self;
+  (void)event;
+  if (effects == NULL || count == NULL) return DSPAPO_E_POINTER;
+  *effects = NULL;
+  *count = 0;
+  return DSPAPO_S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE EffectsGetControllableList(
+    IAudioSystemEffects *self, void **effects, UINT *count, HANDLE event) {
+  (void)self;
+  (void)event;
+  if (effects == NULL || count == NULL) return DSPAPO_E_POINTER;
+  *effects = NULL;
+  *count = 0;
+  return DSPAPO_S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE EffectsSetState(IAudioSystemEffects *self, GUID effect, INT32 state) {
+  (void)self;
+  (void)effect;
+  (void)state;
+  return DSPAPO_E_INVALIDARG;
+}
 
 static const IAudioSystemEffectsVtbl kEffectsVtbl = {
     effectsQueryInterface, effectsAddRef, effectsRelease,
+    EffectsGetEffectsList, EffectsGetControllableList, EffectsSetState,
+};
+
+// MARK: IAudioProcessingObjectNotifications (audioengineextensionapo.h)
+
+enum {
+  kNotificationEndpointVolume = 1,
+  /// With the volume in dB; Windows 11 22H2 (build 22621) and later.
+  kNotificationEndpointVolume2 = 4,
+};
+
+/// AUDIO_VOLUME_NOTIFICATION_DATA2.
+typedef struct VolumeData2 {
+  AUDIO_VOLUME_NOTIFICATION_DATA *notificationData;
+  float masterVolumeInDb;
+  float volumeMinInDb;
+  float volumeMaxInDb;
+  float volumeIncrementInDb;
+  UINT step;
+  UINT stepCount;
+  float channelVolumesInDb[1];
+} VolumeData2;
+
+/// APO_NOTIFICATION, as far as the volume members go (the union's other
+/// members are larger; only these are read).
+typedef struct Notification {
+  INT32 type;
+  union {
+    /// AUDIO_ENDPOINT_VOLUME_CHANGE_NOTIFICATION(2): the endpoint, then the
+    /// data.
+    struct {
+      IMMDevice *endpoint;
+      void *volume;
+    } volumeChange;
+  };
+} Notification;
+
+/// APO_NOTIFICATION_DESCRIPTOR: its largest member is an IMMDevice* and a
+/// GUID.
+typedef struct NotificationDescriptor {
+  INT32 type;
+  union {
+    IMMDevice *device;
+    struct {
+      IMMDevice *device;
+      GUID context;
+    } largest;
+  };
+} NotificationDescriptor;
+
+typedef struct IAudioProcessingObjectNotificationsVtbl {
+  HRESULT(STDMETHODCALLTYPE *QueryInterface)(IAudioProcessingObjectNotifications *, REFIID, void **);
+  ULONG(STDMETHODCALLTYPE *AddRef)(IAudioProcessingObjectNotifications *);
+  ULONG(STDMETHODCALLTYPE *Release)(IAudioProcessingObjectNotifications *);
+  HRESULT(STDMETHODCALLTYPE *GetApoNotificationRegistrationInfo)(
+      IAudioProcessingObjectNotifications *, NotificationDescriptor **, DWORD *);
+  void(STDMETHODCALLTYPE *HandleNotification)(IAudioProcessingObjectNotifications *, Notification *);
+} IAudioProcessingObjectNotificationsVtbl;
+
+/// Whether the engine sends volumes in dB (build 22621 and later).
+static BOOL has_volume_in_db(void) {
+  typedef LONG(WINAPI * GetVersion)(OSVERSIONINFOW *);
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  GetVersion get = ntdll != NULL ? (GetVersion)(void *)GetProcAddress(ntdll, "RtlGetVersion") : NULL;
+  OSVERSIONINFOW version;
+  ZeroMemory(&version, sizeof version);
+  version.dwOSVersionInfoSize = sizeof version;
+  return get != NULL && get(&version) == 0 && version.dwBuildNumber >= 22621;
+}
+
+/// The loudest of `count` channel levels, else `master`.
+static float loudest(float master, const float *channels, UINT count) {
+  if (count == 0) return master;
+  float level = channels[0];
+  for (UINT i = 1; i < count; i++) {
+    if (channels[i] > level) level = channels[i];
+  }
+  return level;
+}
+
+/// The endpoint volume, through IAudioEndpointVolume. Never on the
+/// engine's own calls: it asks the audio service, which may be waiting on
+/// the engine then.
+static HRESULT read_endpoint_volume(IMMDevice *device, float *decibels, BOOL *muted) {
+  IAudioEndpointVolume *volume = NULL;
+  HRESULT result = IMMDevice_Activate(device, &kIAudioEndpointVolume, CLSCTX_ALL, NULL, (void **)&volume);
+  if (FAILED(result)) return result;
+  if (volume == NULL) return E_NOINTERFACE;
+  float master = 0;
+  UINT count = 0;
+  result = IAudioEndpointVolume_GetMasterVolumeLevel(volume, &master);
+  if (SUCCEEDED(result)) result = IAudioEndpointVolume_GetMute(volume, muted);
+  if (SUCCEEDED(result) && SUCCEEDED(IAudioEndpointVolume_GetChannelCount(volume, &count))) {
+    float channels[64];
+    UINT read = 0;
+    for (UINT i = 0; i < count && read < 64; i++) {
+      if (SUCCEEDED(IAudioEndpointVolume_GetChannelVolumeLevel(volume, i, &channels[read]))) read++;
+    }
+    master = loudest(master, channels, read);
+  }
+  if (SUCCEEDED(result)) *decibels = master;
+  IAudioEndpointVolume_Release(volume);
+  return result;
+}
+
+static DWORD WINAPI VolumeReader(LPVOID parameter) {
+  APOObject *object = parameter;
+  HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+  BOOL initial = object->readInitial;
+  for (;;) {
+    while (InterlockedExchange(&object->readAgain, 0) != 0) {
+      float decibels = 0;
+      BOOL muted = FALSE;
+      HRESULT result = read_endpoint_volume(object->endpoint, &decibels, &muted);
+      if (SUCCEEDED(result)) {
+        dspapo_swift_volume(object->slot, decibels, muted, initial);
+      } else {
+        dspapo_swift_volume_unreadable(object->slot, result);
+      }
+      initial = FALSE;
+    }
+    InterlockedExchange(&object->reading, 0);
+    // A request that came in after the last read and saw this thread still
+    // running: take it on again.
+    if (object->readAgain == 0 || InterlockedCompareExchange(&object->reading, 1, 0) != 0) break;
+  }
+  if (SUCCEEDED(com)) CoUninitialize();
+  InnerRelease(&object->inner);
+  return 0;
+}
+
+/// Read the endpoint volume on a thread of its own (one at a time), which
+/// keeps the object alive until it is done.
+static void request_volume_read(APOObject *object, BOOL initial) {
+  InterlockedExchange(&object->readAgain, 1);
+  if (InterlockedCompareExchange(&object->reading, 1, 0) != 0) return;
+  object->readInitial = initial;
+  InnerAddRef(&object->inner);
+  HANDLE thread = CreateThread(NULL, 0, VolumeReader, object, 0, NULL);
+  if (thread != NULL) {
+    CloseHandle(thread);
+  } else {
+    InterlockedExchange(&object->reading, 0);
+    InnerRelease(&object->inner);
+  }
+}
+
+static HRESULT STDMETHODCALLTYPE NotificationsRegistrationInfo(
+    IAudioProcessingObjectNotifications *self, NotificationDescriptor **out, DWORD *count) {
+  if (out == NULL || count == NULL) return DSPAPO_E_POINTER;
+  *out = NULL;
+  *count = 0;
+  APOObject *object = OBJECT_OF(self, notifications);
+  if (object->endpoint == NULL) return DSPAPO_S_OK;
+  NotificationDescriptor *descriptor = CoTaskMemAlloc(sizeof *descriptor);
+  if (descriptor == NULL) return DSPAPO_E_OUTOFMEMORY;
+  ZeroMemory(descriptor, sizeof *descriptor);
+  descriptor->type = has_volume_in_db() ? kNotificationEndpointVolume2 : kNotificationEndpointVolume;
+  // The engine releases it.
+  IMMDevice_AddRef(object->endpoint);
+  descriptor->device = object->endpoint;
+  *out = descriptor;
+  *count = 1;
+  return DSPAPO_S_OK;
+}
+
+static void STDMETHODCALLTYPE NotificationsHandle(
+    IAudioProcessingObjectNotifications *self, Notification *notification) {
+  APOObject *object = OBJECT_OF(self, notifications);
+  if (notification == NULL || object->endpoint == NULL) return;
+  if (notification->type == kNotificationEndpointVolume2) {
+    const VolumeData2 *data = notification->volumeChange.volume;
+    if (data == NULL || data->notificationData == NULL) return;
+    UINT channels = data->notificationData->nChannels;
+    dspapo_swift_volume(
+        object->slot, loudest(data->masterVolumeInDb, data->channelVolumesInDb, channels),
+        data->notificationData->bMuted, FALSE);
+  } else if (notification->type == kNotificationEndpointVolume) {
+    // Only the slider positions: read the level in dB.
+    request_volume_read(object, FALSE);
+  }
+}
+
+static const IAudioProcessingObjectNotificationsVtbl kNotificationsVtbl = {
+    notificationsQueryInterface, notificationsAddRef, notificationsRelease,
+    NotificationsRegistrationInfo, NotificationsHandle,
 };
 
 // MARK: Class factory
@@ -475,9 +784,14 @@ static HRESULT STDMETHODCALLTYPE FactoryCreateInstance(
   object->rt.lpVtbl = &kRTVtbl;
   object->configuration.lpVtbl = &kConfigurationVtbl;
   object->effects.lpVtbl = &kEffectsVtbl;
+  object->notifications.lpVtbl = &kNotificationsVtbl;
   object->outer = outer != NULL ? outer : &object->inner;
   object->references = 1;
   object->slot = slot;
+  object->endpoint = NULL;
+  object->reading = 0;
+  object->readAgain = 0;
+  object->readInitial = FALSE;
 
   HRESULT result = InnerQueryInterface(&object->inner, iid, out);
   InnerRelease(&object->inner);
