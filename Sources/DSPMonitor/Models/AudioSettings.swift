@@ -21,6 +21,9 @@ final class AudioSettings {
   var isMuted: Bool = false {
     didSet { defaults.set(isMuted, forKey: "isMuted") }
   }
+  /// Whether the main fader shows the device's system volume (the engine
+  /// links them) instead of being set here. Not saved: the engine says.
+  var mainFollowsSystem = false
   /// Aux 1 to Aux 4 (`Fader.aux1` is index 0). `volume` and `isMuted` are
   /// the main fader.
   var auxVolumes: [Float] = Array(repeating: 0, count: 4) {

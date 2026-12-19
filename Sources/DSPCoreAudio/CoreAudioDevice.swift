@@ -47,6 +47,14 @@ enum CoreAudioDevice {
     return unsafe AudioObjectHasProperty(object, &addr)
   }
 
+  static func isSettable(_ object: AudioObjectID, _ addr: AudioObjectPropertyAddress) -> Bool {
+    guard hasProperty(object, addr) else { return false }
+    var addr = addr
+    var settable = DarwinBoolean(false)
+    return unsafe AudioObjectIsPropertySettable(object, &addr, &settable) == noErr
+      && settable.boolValue
+  }
+
   /// Read a fixed-size property value.
   static func get<T: BitwiseCopyable>(
     _ object: AudioObjectID, _ addr: AudioObjectPropertyAddress, initial: T

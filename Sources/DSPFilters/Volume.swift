@@ -142,12 +142,17 @@ public struct VolumeFilter: Filter {
 
   /// Read the fader once per chunk and point the ramp at it. Publishes the
   /// applied volume as the fader's current volume, which loudness
-  /// compensation follows.
+  /// compensation follows. A fader the system applies is published but
+  /// left at unity here.
   public mutating func update() {
     guard let state else { return }
     let volume = min(state.targetVolume, limit)
     if state.currentVolume != volume { state.currentVolume = volume }
-    ramp.retarget(state.isMuted ? 0.0 : PrcFmt.fromDB(volume))
+    if state.isAppliedBySystem {
+      ramp.retarget(1.0)
+    } else {
+      ramp.retarget(state.isMuted ? 0.0 : PrcFmt.fromDB(volume))
+    }
   }
 
   /// Apply this chunk's ramp to one channel (call `update` first and

@@ -7,6 +7,7 @@ public final class FaderState: Sendable {
   private let _target = AtomicDouble(ProcessingParameters.defaultVolume)
   private let _current = AtomicDouble(ProcessingParameters.defaultVolume)
   private let _muted = Atomic<Bool>(ProcessingParameters.defaultMute)
+  private let _system = Atomic<Bool>(false)
 
   init() {}
 
@@ -26,6 +27,14 @@ public final class FaderState: Sendable {
   public var isMuted: Bool {
     get { _muted.load(ordering: .acquiring) }
     set { _muted.store(newValue, ordering: .releasing) }
+  }
+
+  /// The operating system applies this level and mute (the main fader
+  /// following the system volume): filters on the fader still publish it
+  /// as the current volume, for loudness compensation, but apply no gain.
+  public var isAppliedBySystem: Bool {
+    get { _system.load(ordering: .acquiring) }
+    set { _system.store(newValue, ordering: .releasing) }
   }
 }
 

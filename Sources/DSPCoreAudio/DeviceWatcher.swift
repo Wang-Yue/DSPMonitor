@@ -1,5 +1,5 @@
-// HAL property listeners: the processed device's format and liveness, and
-// the system device list.
+// HAL property listeners: the processed device's format, liveness and
+// volume, and the system device list.
 
 import CoreAudio
 import Dispatch
@@ -7,7 +7,7 @@ import DSPBackend
 import DSPConfig
 
 /// Watches one output device's format (nominal sample rate and output
-/// channel layout) and "is alive" state.
+/// channel layout), "is alive" state and volume control.
 ///
 /// The listeners only signal `onEvent` (on a private serial queue, never the
 /// IO thread); the current values are read on demand, so a change that
@@ -22,6 +22,7 @@ public final class DeviceWatcher {
 
   init(device: AudioDeviceID, onEvent: @escaping @Sendable () -> Void) {
     self.device = device
+    volume = CoreAudioVolume(device: device)
     for selector in [
       kAudioDevicePropertyNominalSampleRate,
       kAudioDevicePropertyDeviceIsAlive,
@@ -29,7 +30,11 @@ public final class DeviceWatcher {
       add(CoreAudioDevice.address(selector), onEvent)
     }
     add(CoreAudioDevice.address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput), onEvent)
+    for address in volume?.addresses ?? [] { add(address, onEvent) }
   }
+
+  /// The device's volume control, if it has one.
+  let volume: CoreAudioVolume?
 
   deinit { dispose() }
 

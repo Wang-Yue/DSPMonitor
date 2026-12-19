@@ -2,7 +2,10 @@
 // a running engine (the Linux daemon or the Windows APO):
 //
 //   * faders: the app writes each fader's level and mute; the engine's audio
-//     thread applies them every chunk, ramping as usual.
+//     thread applies them every chunk, ramping as usual. While the main
+//     fader follows the device's system volume (main_linked), the engine
+//     also writes the main fader when the system volume moves, and the app
+//     shows what it finds there.
 //   * status: the engine publishes its state, format, device and whether
 //     the last configuration file it read was applied.
 //   * telemetry: while an app is watching, the engine publishes per-channel
@@ -112,7 +115,9 @@ typedef struct dspm_shared {
   uint32_t channels;
   uint32_t config_status;     /* DSPM_CONFIG_* */
   uint32_t config_generation; /* bumped whenever config_status is written */
-  uint32_t _pad0;
+  /// 1 while the main fader follows the device's system volume: the system
+  /// applies its level, and the engine writes faders[0] when it moves.
+  uint32_t main_linked;
   /// One sequence lock per text field (see dspm_read_text).
   uint32_t text_seq[DSPM_TEXT_COUNT];
   /// UTF-8 text, NUL-terminated: DSPM_TEXT_*.

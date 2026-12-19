@@ -43,6 +43,15 @@ struct DevicePickerView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+
+            Toggle("Main fader follows system volume", isOn: $bindableDevices.followSystemVolume)
+              .padding(.top, 4)
+            Text(
+              "The main fader shows this device's volume from the menu bar or the volume keys, and macOS applies it. Loudness compensation follows it. Devices without a volume control keep a manual main fader."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
           }
         }
 

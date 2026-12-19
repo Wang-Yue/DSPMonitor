@@ -43,6 +43,9 @@ struct FaderControlView: View {
   @Environment(DSPEngineController.self) var dsp
   @Environment(AudioSettings.self) var settings
 
+  /// The main fader while it shows the system volume.
+  private var followsSystem: Bool { fader == .main && settings.mainFollowsSystem }
+
   var body: some View {
     @Bindable var bindableSettings = settings
     HStack(spacing: 12) {
@@ -60,12 +63,16 @@ struct FaderControlView: View {
         .frame(width: 20)
       }
       .buttonStyle(.plain)
+      .disabled(followsSystem)
 
       Slider(value: $bindableSettings[faderVolume: fader], in: -60...20)
         .onChange(of: settings.volume(for: fader)) { _, newVol in
+          guard !followsSystem else { return }
           let rounded = (newVol * 2.0).rounded() / 2.0
           dsp.setFaderVolume(fader: fader, db: rounded)
         }
+        .disabled(followsSystem)
+        .help(followsSystem ? "Follows the system volume" : "")
 
       Text("\(settings.volume(for: fader).fixed(1, sign: true)) dB")
         .font(.system(.body, design: .monospaced))

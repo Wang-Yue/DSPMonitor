@@ -44,6 +44,9 @@ public actor SwiftDSPEngine {
   private let captureAnalyzer = SpectrumAnalyzer()
   private let playbackAnalyzer = SpectrumAnalyzer()
 
+  /// Whether the main fader follows the system volume now.
+  private var mainLinked = false
+
   // Stall watchdog: no input IO cycle for `stallTimeout` means stalled.
   private static let stallTimeout: Duration = .milliseconds(500)
   private var stalled = false
@@ -82,7 +85,13 @@ public actor SwiftDSPEngine {
     if let session {
       let change = ConfigChange.between(session.config, parsed)
       if change == .none {
-        logger.info("No changes in config")
+        if parsed.device.followsSystemVolume != wanted?.device.followsSystemVolume {
+          // Only the system volume link changed: (un)link right away.
+          wanted = parsed
+          poll()
+        } else {
+          logger.info("No changes in config")
+        }
         return
       }
       if change < .device {
@@ -111,6 +120,7 @@ public actor SwiftDSPEngine {
     monitorTask?.cancel()
     monitorTask = nil
     end(.none)
+    unlinkMain()
   }
 
   /// Take faders from `shared` and publish the signal into it while an app
@@ -149,11 +159,15 @@ public actor SwiftDSPEngine {
 
   public func getStatus() -> StateUpdate {
     guard let session else {
-      return StateUpdate(state: .inactive, stopReason: lastStopReason ?? .none)
+      return StateUpdate(
+        state: .inactive, stopReason: lastStopReason ?? .none,
+        linkedMain: mainLinked ? mainFader : nil)
     }
     let state: ProcessingState =
       stalled ? .stalled : session.render.isPaused ? .paused : .running
-    return StateUpdate(state: state, stopReason: .none, format: session.format)
+    return StateUpdate(
+      state: state, stopReason: .none, format: session.format,
+      linkedMain: mainLinked ? mainFader : nil)
   }
 
   // MARK: Devices
@@ -264,6 +278,7 @@ public actor SwiftDSPEngine {
     logger.info(
       "DSP engine started on \(config.device.name ?? "default output") at \(format), chunk=\(config.device.chunksize)"
     )
+    if let session { syncSystemVolume(session.stream) }
   }
 
   private func failed(at format: StreamFormat, _ error: EngineSession.OpenError) throws -> Never {
@@ -328,8 +343,61 @@ public actor SwiftDSPEngine {
     }
 
     session.render.collectRetired()
+    syncSystemVolume(session.stream)
     checkStall(cycles: session.render.cycles, idle: session.stream.isIdle)
     logCounters(session)
+  }
+
+  // MARK: System volume
+
+  /// The main fader, from the app's block if there is one.
+  private var mainFader: SystemVolume {
+    if let shared {
+      let level = shared.fader(.main)
+      return SystemVolume(volume: Double(level.volume), muted: level.mute)
+    }
+    return SystemVolume(volume: processingParams.targetVolume, muted: processingParams.isMuted)
+  }
+
+  private func setMainFader(_ level: SystemVolume) {
+    if let shared {
+      shared.setFader(.main, SharedState.FaderLevel(volume: Float(level.volume), mute: level.muted))
+    }
+    // Also with a block, so the next chunk already has it.
+    processingParams.targetVolume = level.volume
+    processingParams.isMuted = level.muted
+  }
+
+  /// While the configuration asks for it and the device has a volume
+  /// control, set the main fader to the system volume (overriding anything
+  /// else that set it) and leave the gain to the system. The system volume
+  /// is only read.
+  private func syncSystemVolume(_ stream: any AudioStream) {
+    guard wanted?.device.followsSystemVolume == true, let system = stream.systemVolume else {
+      return unlinkMain()
+    }
+    if !mainLinked {
+      mainLinked = true
+      processingParams.fader(.main).isAppliedBySystem = true
+      shared?.isMainLinked = true
+      logger.info("Main fader follows the system volume (now \(system))")
+    }
+    let level = system.asFader
+    if !level.matches(mainFader) {
+      logger.debug("Main fader follows the system volume to \(level)")
+      setMainFader(level)
+    }
+  }
+
+  /// Give the main fader its own gain back. It returns to 0 dB, unmuted:
+  /// the system volume stays where it is, and keeps applying.
+  private func unlinkMain() {
+    guard mainLinked else { return }
+    mainLinked = false
+    processingParams.fader(.main).isAppliedBySystem = false
+    shared?.isMainLinked = false
+    setMainFader(SystemVolume(volume: ProcessingParameters.defaultVolume, muted: false))
+    logger.info("Main fader no longer follows the system volume")
   }
 
   /// The device moved to `newFormat`: follow it in place if the backend can

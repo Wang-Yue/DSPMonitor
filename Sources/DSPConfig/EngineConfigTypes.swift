@@ -39,11 +39,53 @@ public struct StateUpdate: Sendable {
   public let stopReason: ProcessingStopReason
   /// The format the engine is processing at (nil while inactive).
   public let format: StreamFormat?
+  /// The main fader while it follows the device's system volume (nil while
+  /// it does not). A control app shows this level instead of its own.
+  public let linkedMain: SystemVolume?
 
-  public init(state: ProcessingState, stopReason: ProcessingStopReason, format: StreamFormat? = nil) {
+  public init(
+    state: ProcessingState, stopReason: ProcessingStopReason, format: StreamFormat? = nil,
+    linkedMain: SystemVolume? = nil
+  ) {
     self.state = state
     self.stopReason = stopReason
     self.format = format
+    self.linkedMain = linkedMain
+  }
+}
+
+/// A level and mute, as the operating system's volume control for a device
+/// holds them (and as the main fader shows them while it follows that
+/// control).
+public struct SystemVolume: Codable, Equatable, Sendable, CustomStringConvertible {
+  /// Level in dB.
+  public var volume: Double
+  public var muted: Bool
+
+  public init(volume: Double, muted: Bool) {
+    self.volume = volume
+    self.muted = muted
+  }
+
+  /// Lowest level a fader is set to; quieter system levels (down to
+  /// silence) show as this.
+  public static let floor = -100.0
+
+  /// Levels closer than this are the same level (a fader holds a Float).
+  public static let tolerance = 0.05
+
+  /// Same mute, and levels within `tolerance`.
+  public func matches(_ other: SystemVolume) -> Bool {
+    muted == other.muted && abs(volume - other.volume) <= Self.tolerance
+  }
+
+  /// This level as a fader holds it: no lower than `floor`.
+  public var asFader: SystemVolume {
+    SystemVolume(volume: volume.isNaN ? Self.floor : max(volume, Self.floor), muted: muted)
+  }
+
+  public var description: String {
+    "\((volume * 100).rounded() / 100) dB\(muted ? " (muted)" : "")"
   }
 }
 
@@ -203,21 +245,42 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
   public var silenceThreshold: Double?
   /// Seconds below the threshold before output pauses. 0 or nil = never.
   public var silenceTimeout: Double?
+  /// Make the main fader follow the device's system volume (the level the
+  /// operating system's mixer shows). The engine only reads the system
+  /// volume; the main fader then shows it, applies no gain of its own
+  /// (the system already does) and ignores other changes. Loudness
+  /// compensation follows the system level. Off when nil. Ignored for a
+  /// device without a volume control.
+  public var followSystemVolume: Bool?
 
   enum CodingKeys: String, CodingKey {
     case name, chunksize
     case silenceThreshold = "silence_threshold"
     case silenceTimeout = "silence_timeout"
+    case followSystemVolume = "follow_system_volume"
   }
 
   public init(
     name: String? = nil, chunksize: Int = DeviceSettings.defaultChunkSize,
-    silenceThreshold: Double? = nil, silenceTimeout: Double? = nil
+    silenceThreshold: Double? = nil, silenceTimeout: Double? = nil,
+    followSystemVolume: Bool? = nil
   ) {
     self.name = name
     self.chunksize = chunksize
     self.silenceThreshold = silenceThreshold
     self.silenceTimeout = silenceTimeout
+    self.followSystemVolume = followSystemVolume
+  }
+
+  /// Whether the main fader follows the system volume.
+  public var followsSystemVolume: Bool { followSystemVolume ?? false }
+
+  /// These settings without the ones the engine changes without
+  /// restarting the device.
+  public var restartRelevant: DeviceSettings {
+    var settings = self
+    settings.followSystemVolume = nil
+    return settings
   }
 
   public init(from decoder: Decoder) throws {
@@ -227,5 +290,6 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     chunksize = try container.decodeIfPresent(Int.self, forKey: .chunksize) ?? Self.defaultChunkSize
     silenceThreshold = try container.decodeIfPresent(Double.self, forKey: .silenceThreshold)
     silenceTimeout = try container.decodeIfPresent(Double.self, forKey: .silenceTimeout)
+    followSystemVolume = try container.decodeIfPresent(Bool.self, forKey: .followSystemVolume)
   }
 }

@@ -182,6 +182,31 @@ import Synchronization
     }
   }
 
+  /// Set one fader (the engine does so for the main fader while it follows
+  /// the system volume), bumping the generation so it is saved.
+  public func setFader(_ fader: Fader, _ level: FaderLevel) {
+    let i = Int32(fader.rawValue)
+    let volume = level.volume.isFinite ? level.volume : 0
+    unsafe dspm_store32(dspm_fader_volume(block, i), dspm_float_to_bits(volume))
+    unsafe dspm_store32(dspm_fader_muted(block, i), level.mute ? 1 : 0)
+    markFadersChanged()
+  }
+
+  /// One fader as the block holds it.
+  public func fader(_ fader: Fader) -> FaderLevel {
+    let i = Int32(fader.rawValue)
+    return unsafe FaderLevel(
+      volume: dspm_bits_to_float(dspm_load32(dspm_fader_volume(block, i))),
+      mute: dspm_load32(dspm_fader_muted(block, i)) != 0)
+  }
+
+  /// Whether the main fader follows the device's system volume (see
+  /// `main_linked`).
+  public var isMainLinked: Bool {
+    get { unsafe dspm_load32(&block.pointee.main_linked) != 0 }
+    set { unsafe dspm_store32(&block.pointee.main_linked, newValue ? 1 : 0) }
+  }
+
   /// Copy the app's faders into the pipeline's parameters (audio thread).
   /// The volume filters ramp to them as they would for a local change.
   @inline(__always)

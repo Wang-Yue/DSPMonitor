@@ -17,6 +17,9 @@ private let log = Logger(label: "AudioDeviceManager")
 @Observable
 final class AudioDeviceManager {
   private static let deviceNameKey = "outputDeviceName"
+  /// Per device name ("" for the default output): whether the main fader
+  /// follows its system volume.
+  private static let followSystemVolumeKey = "followSystemVolume"
   /// Where earlier versions kept the device (with a rate and channel count).
   private static let legacyConfigKey = "playbackConfig"
 
@@ -35,9 +38,25 @@ final class AudioDeviceManager {
     didSet {
       guard deviceName != oldValue else { return }
       defaults.set(deviceName, forKey: Self.deviceNameKey)
+      loadingDevice = true
+      followSystemVolume = Self.loadFollowSystemVolume(defaults, deviceName)
+      loadingDevice = false
       Task { await refreshDevice() }
     }
   }
+
+  /// Whether the main fader follows the selected device's system volume
+  /// (the menu bar volume), saved per device. Off by default.
+  var followSystemVolume = false {
+    didSet {
+      guard followSystemVolume != oldValue, !loadingDevice else { return }
+      var saved = defaults.dictionary(forKey: Self.followSystemVolumeKey) ?? [:]
+      saved[deviceName ?? ""] = followSystemVolume
+      defaults.set(saved, forKey: Self.followSystemVolumeKey)
+      onConfigChanged?()
+    }
+  }
+  @ObservationIgnored private var loadingDevice = false
 
   /// The format the device runs at, as last read.
   private(set) var format = StreamFormat(sampleRate: 48000, channels: 2)
@@ -57,6 +76,7 @@ final class AudioDeviceManager {
     self.engine = engine
     self.settings = settings
     deviceName = Self.loadDeviceName(defaults)
+    followSystemVolume = Self.loadFollowSystemVolume(defaults, deviceName)
     startDeviceChangeListener()
   }
 
@@ -107,6 +127,10 @@ final class AudioDeviceManager {
         self?.refreshDevices()
       }
     }
+  }
+
+  private static func loadFollowSystemVolume(_ defaults: UserDefaults, _ name: String?) -> Bool {
+    defaults.dictionary(forKey: followSystemVolumeKey)?[name ?? ""] as? Bool ?? false
   }
 
   private static func loadDeviceName(_ defaults: UserDefaults) -> String? {

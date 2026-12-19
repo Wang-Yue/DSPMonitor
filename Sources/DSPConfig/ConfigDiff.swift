@@ -4,7 +4,8 @@
 // The checks run from the most to the least disruptive kind of change, and
 // the first match wins:
 //
-//   1. Device settings differ                  -> `.device`
+//   1. Device settings differ (other than the
+//      system volume link)                     -> `.device`
 //   2. Pipeline steps differ, or a filter
 //      keeps its name but changes type         -> `.pipeline`
 //   3. A mixer was added, removed or changed   -> `.mixerParameters`
@@ -44,7 +45,7 @@ public enum ConfigChange: Int, Comparable, Sendable, CustomStringConvertible {
   public static func between(_ current: DSPConfiguration, _ new: DSPConfiguration)
     -> ConfigChange
   {
-    if current.device != new.device { return .device }
+    if current.device.restartRelevant != new.device.restartRelevant { return .device }
     if (current.pipeline ?? []) != (new.pipeline ?? []) { return .pipeline }
 
     let oldFilters = current.filters ?? [:]

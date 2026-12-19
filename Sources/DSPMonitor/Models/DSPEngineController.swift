@@ -74,11 +74,14 @@ final class DSPEngineController {
   }
 
   func setFaderVolume(fader: Fader, db: Float) {
+    // The system volume sets a linked main fader.
+    if fader == .main, settings.mainFollowsSystem { return }
     settings.setVolume(db, for: fader)
     Task { await engine.setFaderVolume(fader, db) }
   }
 
   func toggleFaderMute(fader: Fader) {
+    if fader == .main, settings.mainFollowsSystem { return }
     let muted = !settings.isMuted(for: fader)
     settings.setMuted(muted, for: fader)
     Task { await engine.setFaderMute(fader, muted) }
@@ -89,6 +92,7 @@ final class DSPEngineController {
   /// The config for the selected device at the format it runs at.
   func buildConfig() -> DSPConfiguration {
     var device = DeviceSettings(name: devices.deviceName, chunksize: settings.chunkSize)
+    if devices.followSystemVolume { device.followSystemVolume = true }
     if settings.silenceTimeout > 0 {
       device.silenceThreshold = Double(settings.silenceThreshold)
       device.silenceTimeout = Double(settings.silenceTimeout)

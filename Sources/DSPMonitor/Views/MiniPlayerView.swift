@@ -85,13 +85,16 @@ struct MiniPlayerView: View {
               .frame(width: 18, height: 18)
           }
           .buttonStyle(.plain)
+          .disabled(settings.mainFollowsSystem)
 
           Slider(value: $bindableSettings.volume, in: -60...20)
             .onChange(of: settings.volume) { _, newVol in
+              guard !settings.mainFollowsSystem else { return }
               let rounded = (newVol * 2.0).rounded() / 2.0
               dsp.setVolume(rounded)
             }
             .controlSize(.mini)
+            .disabled(settings.mainFollowsSystem)
 
           Text(settings.volume.fixed(0, sign: true))
             .font(.system(size: 9, design: .monospaced))

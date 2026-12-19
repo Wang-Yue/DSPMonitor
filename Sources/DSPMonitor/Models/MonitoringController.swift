@@ -77,6 +77,7 @@ final class MonitoringController {
     // The engine follows the device's format by itself; the config has to
     // follow too (rate-dependent stages, channel layout).
     if let format = update.format { devices.adopt(format) }
+    adoptLinkedMain(update.linkedMain)
     handleStateUpdate(state: update.state, stopReason: update.stopReason)
 
     await pollLevels()
@@ -152,6 +153,19 @@ final class MonitoringController {
       log.error("Failed to get spectrum: \(error.localizedDescription)")
       return nil
     }
+  }
+
+  /// While the main fader follows the system volume, show the engine's
+  /// level; once it stops, the engine has put it back to 0 dB.
+  private func adoptLinkedMain(_ linked: SystemVolume?) {
+    let settings = devices.settings
+    let wasLinked = settings.mainFollowsSystem
+    if wasLinked != (linked != nil) { settings.mainFollowsSystem = linked != nil }
+    let level = linked ?? (wasLinked ? SystemVolume(volume: 0, muted: false) : nil)
+    guard let level else { return }
+    let volume = Float(level.volume)
+    if abs(settings.volume - volume) > Float(SystemVolume.tolerance) { settings.volume = volume }
+    if settings.isMuted != level.muted { settings.isMuted = level.muted }
   }
 
   // MARK: - State Change Handling

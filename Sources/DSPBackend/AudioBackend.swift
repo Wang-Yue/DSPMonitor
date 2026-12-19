@@ -129,12 +129,20 @@ public protocol AudioStream: AnyObject {
   /// pipeline built for the new rate. Returns `false` if the stream must be
   /// reopened instead.
   func follow(_ newFormat: StreamFormat) -> Bool
+
+  /// The device's volume in the operating system's mixer, or nil if it
+  /// has no volume control (then the main fader cannot follow it). Only
+  /// read: the engine never sets it. `onEvent` asks for an early poll when
+  /// it changes.
+  var systemVolume: SystemVolume? { get }
 }
 
 extension AudioStream {
   public var isIdle: Bool { false }
 
   public func follow(_ newFormat: StreamFormat) -> Bool { false }
+
+  public var systemVolume: SystemVolume? { nil }
 }
 
 /// Opaque handle for a system audio device list change subscription.
@@ -158,8 +166,8 @@ public protocol AudioBackend: Sendable {
   ///
   /// - Parameters:
   ///   - output: where the engine queues processed audio.
-  ///   - onEvent: called (on any thread) when the device format or
-  ///     liveness may have changed.
+  ///   - onEvent: called (on any thread) when the device format, liveness
+  ///     or system volume may have changed.
   ///   - onInput: called on the IO thread with each cycle's input, before
   ///     that cycle's output is taken from `output`.
   func openStream(

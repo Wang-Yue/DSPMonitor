@@ -16,6 +16,7 @@ struct VolumeControlView: View {
           .foregroundStyle(settings.isMuted ? .red : .primary)
       }
       .buttonStyle(.plain)
+      .disabled(settings.mainFollowsSystem)
 
       Slider(
         value: Binding(
@@ -28,6 +29,8 @@ struct VolumeControlView: View {
         in: -60...20
       )
       .frame(width: 400)
+      .disabled(settings.mainFollowsSystem)
+      .help(settings.mainFollowsSystem ? "Follows the system volume" : "")
 
       Text("\(settings.volume.fixed(1, sign: true)) dB")
         .font(.system(.caption, design: .monospaced))

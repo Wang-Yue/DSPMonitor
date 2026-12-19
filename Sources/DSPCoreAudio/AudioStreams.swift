@@ -99,6 +99,8 @@ public final class CoreAudioStream: AudioStream {
 
   public var isAlive: Bool { watcher.isAlive }
 
+  public var systemVolume: SystemVolume? { watcher.volume?.reading }
+
   /// Playback first, so the capture side never feeds a stopped consumer.
   public func start() throws(BackendError) {
     try playback.start()
