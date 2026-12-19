@@ -161,8 +161,8 @@ Windows audio engine and are not processed.
 
 `gui/` holds a Qt 6 app for the Linux daemon and the Windows APO. It edits
 the pipeline and writes it to the engine's `config.json`. It also shows
-levels, spectrum and the engine's state, and works the volume faders through
-a [shared control block](#shared-control-block). A picker chooses the engine
+levels, spectrum, the engine's state and its log, and works the volume faders
+through a [shared control block](#shared-control-block). A picker chooses the engine
 to control: a device the APO runs on, or the default daemon or a named
 instance, each with its own pipeline. On Linux it also picks the output device
 and chunk size. The engine keeps running without the app; the
@@ -667,6 +667,12 @@ tell its device). Its layout is the C struct in
   and a new block starts from that file. While `main_linked` is 1 the
   engine owns the main fader: it writes the system volume there and
   overrides the app's writes.
+- **Log.** The engine also writes each log line to a ring of the latest
+  256 (`log_count` counts them; each line has its own sequence stamp), and
+  the app shows them in its console with its own, starting with the ones
+  kept when it connects. The APO's lines go to every device's block, and a
+  block opened later starts with the latest 64. The daemon still prints its
+  log to stdout (the journal) and the APO to `DSPMonitorAPO.log`.
 - **Telemetry.** While the app bumps `viewer_heartbeat` at least every
   500 ms, the audio thread publishes per-channel RMS and peak levels and the
   last 32768 frames of input and output in two rings. With no viewer it

@@ -289,3 +289,51 @@ int dspm_read_text(const dspm_shared *s, int field, char *out) {
   out[0] = 0;
   return 0;
 }
+
+// MARK: Log
+
+void dspm_log_append(dspm_shared *s, uint32_t level, uint64_t time_ms, const char *text) {
+  if (!s || !text) return;
+  // Claim the next line; two writers never get the same one.
+  uint32_t index = dspm_add32(&s->log_count, 1) - 1;
+  dspm_log_line *line = &s->log[index % DSPM_LOG_LINES];
+  dspm_store32(&line->seq, index * 2 + 1);
+  dspm_fence();
+  dspm_store32_relaxed(&line->level, level);
+  dspm_store32_relaxed((uint32_t *)&line->time_ms, (uint32_t)time_ms);
+  dspm_store32_relaxed((uint32_t *)&line->time_ms + 1, (uint32_t)(time_ms >> 32));
+  for (size_t i = 0; i < DSPM_LOG_BYTES; i++) {
+    char c = i + 1 < DSPM_LOG_BYTES ? text[i] : 0;
+    dspm_store8_relaxed(&line->text[i], c);
+    if (!c) break;
+  }
+  dspm_fence();
+  dspm_store32(&line->seq, index * 2 + 2);
+}
+
+int dspm_log_read(const dspm_shared *s, uint32_t index, uint32_t *level, uint64_t *time_ms, char *out) {
+  out[0] = 0;
+  const dspm_log_line *line = &s->log[index % DSPM_LOG_LINES];
+  uint32_t before = dspm_load32(&line->seq);
+  // Behind the stamp the line will have: not written (or still being
+  // written); past it: a newer line took its place.
+  int32_t distance = (int32_t)(before - (index * 2 + 2));
+  if (distance < 0) return 0;
+  if (distance > 0) return -1;
+  uint32_t lv = dspm_load32_relaxed(&line->level);
+  uint64_t lo = dspm_load32_relaxed((const uint32_t *)&line->time_ms);
+  uint64_t hi = dspm_load32_relaxed((const uint32_t *)&line->time_ms + 1);
+  for (size_t i = 0; i < DSPM_LOG_BYTES; i++) {
+    out[i] = dspm_load8_relaxed(&line->text[i]);
+    if (!out[i]) break;
+  }
+  out[DSPM_LOG_BYTES - 1] = 0;
+  dspm_fence();
+  if (dspm_load32(&line->seq) != before) {
+    out[0] = 0;
+    return -1;
+  }
+  if (level) *level = lv;
+  if (time_ms) *time_ms = lo | (hi << 32);
+  return 1;
+}

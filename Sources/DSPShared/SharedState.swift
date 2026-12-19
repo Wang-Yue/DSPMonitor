@@ -29,7 +29,7 @@ import Synchronization
   // @unchecked: `block` points at shared memory that every field of is
   // accessed atomically (see the C helpers), and `control` is a Mutex.
 
-  private let block: UnsafeMutablePointer<dspm_shared>
+  let block: UnsafeMutablePointer<dspm_shared>
   private let owned: Bool
   /// Who may publish telemetry: the Windows audio engine runs several APO
   /// instances in one process, and only one should fill the history.
@@ -392,6 +392,76 @@ import Synchronization
   private func write(_ field: TextField, _ text: String, always: Bool = false) {
     if !always && readText(field) == text { return }
     text.withCString { unsafe dspm_write_text(block, field.rawValue, $0) }
+  }
+
+  // MARK: Log
+
+  /// A line of the engine's log, as the block keeps it.
+  public struct LogLine: Equatable, Sendable {
+    public var level: LogLevel
+    /// Milliseconds since 1970 (UTC).
+    public var time: UInt64
+    public var text: String
+
+    public init(level: LogLevel, time: UInt64, text: String) {
+      self.level = level
+      self.time = time
+      self.text = text
+    }
+  }
+
+  /// Keep `text` among the block's recent log lines, for control apps to
+  /// show. Not from the audio thread.
+  public func appendLog(level: LogLevel, time: UInt64, text: String) {
+    guard level != .off else { return }
+    // Cut on a character boundary, so the app never sees half of one.
+    var end = text.utf8.index(text.startIndex, offsetBy: Int(DSPM_LOG_BYTES) - 1, limitedBy: text.endIndex) ?? text.endIndex
+    while end.samePosition(in: text.unicodeScalars) == nil { end = text.utf8.index(before: end) }
+    String(text[..<end]).withCString { unsafe dspm_log_append(block, Self.code(level), time, $0) }
+  }
+
+  /// The log lines from `index` on, and the index to read from next. Lines
+  /// already overwritten are skipped.
+  public func logLines(from index: UInt32) -> (lines: [LogLine], next: UInt32) {
+    let count = unsafe dspm_load32(&block.pointee.log_count)
+    var index = index
+    if count &- index > UInt32(DSPM_LOG_LINES) { index = count &- UInt32(DSPM_LOG_LINES) }
+    var lines: [LogLine] = []
+    var chars = [CChar](repeating: 0, count: Int(DSPM_LOG_BYTES))
+    while index != count {
+      var level: UInt32 = 0
+      var time: UInt64 = 0
+      let read = chars.withUnsafeMutableBufferPointer {
+        unsafe dspm_log_read(block, index, &level, &time, $0.baseAddress)
+      }
+      if read == 0 { break }
+      if read > 0 {
+        let text = String(decoding: chars.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        lines.append(LogLine(level: Self.level(level), time: time, text: text))
+      }
+      index &+= 1
+    }
+    return (lines, index)
+  }
+
+  private static func code(_ level: LogLevel) -> UInt32 {
+    switch level {
+    case .off, .error: UInt32(DSPM_LOG_ERROR)
+    case .warn: UInt32(DSPM_LOG_WARN)
+    case .info: UInt32(DSPM_LOG_INFO)
+    case .debug: UInt32(DSPM_LOG_DEBUG)
+    case .trace: UInt32(DSPM_LOG_TRACE)
+    }
+  }
+
+  private static func level(_ code: UInt32) -> LogLevel {
+    switch Int(code) {
+    case Int(DSPM_LOG_ERROR): .error
+    case Int(DSPM_LOG_WARN): .warn
+    case Int(DSPM_LOG_DEBUG): .debug
+    case Int(DSPM_LOG_TRACE): .trace
+    default: .info
+    }
   }
 
   /// One control-side tick, about every 250 ms: beat the engine's heart,

@@ -48,6 +48,7 @@ enum SharedBlock {
         let state = try SharedState.create(restoring: saved, name: name)
         state.publishConfigPath(ConfigFile.path(for: endpoint))
         blocks.open[key] = Entry(endpoint: endpoint, state: state)
+        APOLog.mirror(to: state)
         APOLog.write("Control apps can connect to \(name)")
         return state
       } catch {

@@ -34,7 +34,7 @@ LogLevel stringToLogLevel(const QString& str) {
         return LogLevel::Off;
     if (u == "ERROR")
         return LogLevel::Error;
-    if (u == "WARN")
+    if (u == "WARN" || u == "WARNING")
         return LogLevel::Warn;
     if (u == "DEBUG")
         return LogLevel::Debug;
@@ -49,13 +49,15 @@ LogManager::LogManager(QObject* parent) : QObject(parent) {
     if (settings.contains("selectedLogLevel")) {
         m_logLevel = stringToLogLevel(settings.value("selectedLogLevel").toString());
     }
-    EngineLink::setLogCallback([this](const std::string& level, const std::string& label, const std::string& message) {
-        LogLevel lvl = stringToLogLevel(QString::fromStdString(level));
-        if (m_logLevel == LogLevel::Off || lvl > m_logLevel) {
-            return;
-        }
-        onEngineLog(lvl, QString::fromStdString(label), QString::fromStdString(message));
-    });
+    EngineLink::setLogCallback(
+        [this](const std::string& level, const std::string& label, const std::string& message, int64_t timeMs) {
+            LogLevel lvl = stringToLogLevel(QString::fromStdString(level));
+            if (m_logLevel == LogLevel::Off || lvl > m_logLevel) {
+                return;
+            }
+            QDateTime timestamp = timeMs > 0 ? QDateTime::fromMSecsSinceEpoch(timeMs) : QDateTime();
+            onEngineLog(lvl, QString::fromUtf8(label), QString::fromUtf8(message), timestamp);
+        });
 }
 
 LogManager::~LogManager() {
@@ -87,7 +89,13 @@ void LogManager::appendLog(LogLevel level, const QString& message) {
     if (m_logLevel == LogLevel::Off || level > m_logLevel) {
         return;
     }
-    LogEntry entry{QDateTime::currentDateTime(), level, message};
+    appendLog(LogEntry{QDateTime::currentDateTime(), level, message});
+}
+
+void LogManager::appendLog(const LogEntry& entry) {
+    if (m_logLevel == LogLevel::Off || entry.level > m_logLevel) {
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_entries.push_back(entry);
@@ -96,8 +104,8 @@ void LogManager::appendLog(LogLevel level, const QString& message) {
         }
     }
     // Also to stderr, for running from a terminal.
-    std::fprintf(stderr, "[%s] %s\n", logLevelToString(level).toUpper().toUtf8().constData(),
-                 message.toUtf8().constData());
+    std::fprintf(stderr, "[%s] %s\n", logLevelToString(entry.level).toUpper().toUtf8().constData(),
+                 entry.message.toUtf8().constData());
     std::fflush(stderr);
     emit logAppended(entry);
 }
@@ -106,7 +114,8 @@ void LogManager::appendLog(const QString& message) {
     appendLog(LogLevel::Info, message);
 }
 
-void LogManager::onEngineLog(LogLevel level, const QString& component, const QString& message) {
+void LogManager::onEngineLog(LogLevel level, const QString& component, const QString& message,
+                             const QDateTime& timestamp) {
     if (m_logLevel == LogLevel::Off || level > m_logLevel) {
         return;
     }
@@ -116,8 +125,8 @@ void LogManager::onEngineLog(LogLevel level, const QString& component, const QSt
     } else {
         fullMsg = message;
     }
-    QMetaObject::invokeMethod(
-        this, [this, level, fullMsg = std::move(fullMsg)]() { appendLog(level, fullMsg); }, Qt::QueuedConnection);
+    LogEntry entry{timestamp.isValid() ? timestamp : QDateTime::currentDateTime(), level, std::move(fullMsg)};
+    QMetaObject::invokeMethod(this, [this, entry = std::move(entry)]() { appendLog(entry); }, Qt::QueuedConnection);
 }
 
 std::vector<LogEntry> LogManager::logs() const {

@@ -4,6 +4,7 @@
 #define DSP_SHARED_MAP_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "DSPSharedState.h"
 
@@ -43,6 +44,14 @@ void dspm_write_text(dspm_shared *s, int field, const char *text);
 /// Read text field `field` into `out`, a buffer of DSPM_TEXT_BYTES.
 /// Returns 0 (and an empty string) if a writer kept it busy.
 int dspm_read_text(const dspm_shared *s, int field, char *out);
+
+/// Append a log line (cut to DSPM_LOG_BYTES - 1 bytes), overwriting the
+/// oldest. Safe from several threads, but not from the audio thread.
+void dspm_log_append(dspm_shared *s, uint32_t level, uint64_t time_ms, const char *text);
+/// Read log line `index` into `out` (a buffer of DSPM_LOG_BYTES), with its
+/// level and time. Returns 1 if it was read, 0 if it is not written yet,
+/// and -1 if it has been overwritten.
+int dspm_log_read(const dspm_shared *s, uint32_t index, uint32_t *level, uint64_t *time_ms, char *out);
 
 #ifdef __cplusplus
 }

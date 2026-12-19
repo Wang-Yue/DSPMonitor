@@ -10,7 +10,7 @@
 #include "config/DSPConfigTypes.h" // for Fader, AudioDevice, AudioSamplesData, SpectrumData, StateUpdate, VuLevels
 
 #include <chrono>     // for steady_clock
-#include <cstdint>    // for uint32_t, uint64_t
+#include <cstdint>    // for uint32_t, uint64_t, int64_t
 #include <functional> // for function
 #include <stddef.h>   // for size_t
 #include <string>     // for string
@@ -20,8 +20,11 @@ struct dspm_shared;
 
 class EngineLink {
 public:
-    using LogCallback =
-        std::function<void(const std::string& level, const std::string& label, const std::string& message)>;
+    /// A log line: the app's own (`timeMs` 0, now), or the engine's, read
+    /// from the block (`label` is the engine's logger, `timeMs` when it was
+    /// logged, in ms since 1970).
+    using LogCallback = std::function<void(const std::string& level, const std::string& label,
+                                           const std::string& message, int64_t timeMs)>;
 
     EngineLink();
     ~EngineLink();
@@ -91,7 +94,8 @@ private:
     uint32_t m_lastEngineBeat = 0;
     std::chrono::steady_clock::time_point m_lastBeatChange;
     std::chrono::steady_clock::time_point m_lastConnectAttempt;
-    uint32_t m_lastConfigGeneration = 0;
+    /// The next engine log line to read.
+    uint32_t m_logNext = 0;
     uint64_t m_levelIndex[2] = {0, 0};
     std::vector<float> m_lastPeak[2];
     std::vector<float> m_lastRms[2];
@@ -99,6 +103,7 @@ private:
     void connect();
     void disconnect();
     std::string readText(int field) const;
+    void readEngineLog();
     static void log(const std::string& level, const std::string& message);
 };
 

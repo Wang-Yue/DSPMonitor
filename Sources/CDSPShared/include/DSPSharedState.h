@@ -8,6 +8,7 @@
 //     shows what it finds there.
 //   * status: the engine publishes its state, format, device and whether
 //     the last configuration file it read was applied.
+//   * log: the engine's recent log lines, which the app shows with its own.
 //   * telemetry: while an app is watching, the engine publishes per-channel
 //     levels of the latest chunk and a history of recent samples on both
 //     sides (before and after the pipeline).
@@ -34,7 +35,7 @@ extern "C" {
 #endif
 
 #define DSPM_SHARED_MAGIC 0x4D505344u /* "DSPM" */
-#define DSPM_SHARED_VERSION 1u
+#define DSPM_SHARED_VERSION 2u
 
 /// Channels per side the block carries; extra channels are not published.
 #define DSPM_MAX_CHANNELS 16
@@ -45,6 +46,10 @@ extern "C" {
 #define DSPM_HISTORY_MAX_WRITE 4096
 /// Bytes per text field, including the terminating NUL.
 #define DSPM_TEXT_BYTES 4096
+/// Log lines the block keeps (a power of two), and bytes per line
+/// including the terminating NUL; longer lines are cut.
+#define DSPM_LOG_LINES 256
+#define DSPM_LOG_BYTES 512
 
 /// Shared memory names, one block per engine instance (see dspm_block_name).
 /// On Linux `/dspmonitor-<uid>` for the default daemon and
@@ -84,6 +89,25 @@ enum {
   DSPM_TEXT_COUNT = 4
 };
 
+/// A log line's severity.
+enum {
+  DSPM_LOG_ERROR = 1,
+  DSPM_LOG_WARN = 2,
+  DSPM_LOG_INFO = 3,
+  DSPM_LOG_DEBUG = 4,
+  DSPM_LOG_TRACE = 5,
+};
+
+/// One log line. `seq` is 2 * index + 1 while line `index` is written into
+/// it and 2 * index + 2 once it holds it (wrapping), so a reader can tell a
+/// line it wants from one still being written or already overwritten.
+typedef struct dspm_log_line {
+  uint32_t seq;
+  uint32_t level;     /* DSPM_LOG_* */
+  uint64_t time_ms;   /* when it was logged, in ms since 1970 (UTC) */
+  char text[DSPM_LOG_BYTES]; /* UTF-8, NUL-terminated: "label: message" */
+} dspm_log_line;
+
 typedef struct dspm_fader {
   uint32_t volume_bits; /* target level in dB, as float bits */
   uint32_t muted;
@@ -122,6 +146,11 @@ typedef struct dspm_shared {
   uint32_t text_seq[DSPM_TEXT_COUNT];
   /// UTF-8 text, NUL-terminated: DSPM_TEXT_*.
   char text[DSPM_TEXT_COUNT][DSPM_TEXT_BYTES];
+
+  /// Log lines ever written (wrapping); line i lives at i % DSPM_LOG_LINES.
+  uint32_t log_count;
+  uint32_t _pad0;
+  dspm_log_line log[DSPM_LOG_LINES];
 
   // App to engine.
   dspm_fader faders[DSPM_FADER_COUNT];

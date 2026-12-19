@@ -3,6 +3,10 @@
 // libraries arrive here too, through `Logger`. When the file passes
 // `limit` it is moved to DSPMonitorAPO.old.log and started afresh.
 //
+// Every line also goes to the shared blocks, so control apps show the log.
+// The APO's lines are not per device: each block gets all of them, and a
+// block opened later starts with the most recent ones.
+//
 // Never call this on the audio thread.
 
 import DSPLogging
@@ -17,6 +21,7 @@ import DSPLogging
 #else
   import Foundation
 #endif
+import DSPShared
 import Synchronization
 import WinSDK
 
@@ -28,6 +33,10 @@ enum APOLog {
   private static let logger: Logger = {
     Logger.setHandler { record in
       APOLog.append("\(record.level.rawValue.uppercased()) \(record.label): \(record.message)")
+      APOLog.mirror(
+        SharedState.LogLine(
+          level: record.level, time: UInt64(max(0, record.timestamp.timeIntervalSince1970 * 1000)),
+          text: "\(record.label): \(record.message)"))
     }
     return Logger(label: "apo")
   }()
@@ -37,6 +46,31 @@ enum APOLog {
 
   static func write(_ message: String) {
     logger.info(message)
+  }
+
+  private struct Mirror: Sendable {
+    var blocks: [SharedState] = []
+    /// The latest lines, for blocks opened later.
+    var recent: [SharedState.LogLine] = []
+  }
+  private static let recentLimit = 64
+  /// Its own lock: lines are logged while SharedBlock holds its own.
+  private static let mirrors = Mutex(Mirror())
+
+  /// Send the log to `block` from now on, starting with the latest lines.
+  static func mirror(to block: SharedState) {
+    mirrors.withLock { mirror in
+      for line in mirror.recent { block.appendLog(level: line.level, time: line.time, text: line.text) }
+      mirror.blocks.append(block)
+    }
+  }
+
+  private static func mirror(_ line: SharedState.LogLine) {
+    mirrors.withLock { mirror in
+      mirror.recent.append(line)
+      if mirror.recent.count > recentLimit { mirror.recent.removeFirst(mirror.recent.count - recentLimit) }
+      for block in mirror.blocks { block.appendLog(level: line.level, time: line.time, text: line.text) }
+    }
   }
 
   private static func append(_ line: String) {

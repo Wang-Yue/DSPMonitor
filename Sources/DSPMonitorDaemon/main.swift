@@ -13,8 +13,13 @@
 
 import DSPLib
 import Foundation
+import Synchronization
 
 private let logger = Logger(label: "dsp.daemon")
+
+/// The shared block, once open: every log line goes there too, so a
+/// control app shows the daemon's log.
+private let logBlock = Mutex<SharedState?>(nil)
 
 private func configDirectory() -> URL {
   let env = ProcessInfo.processInfo.environment
@@ -190,6 +195,7 @@ private func shareControl(
   do {
     shared = try SharedState.create(
       restoring: SavedFaders.load(from: fadersPath), name: blockName)
+    logBlock.withLock { $0 = shared }
     if let blockName { logger.info("Control apps can connect to \(blockName)") }
   } catch {
     logger.warning("No control app can connect: \(error)")
@@ -231,6 +237,9 @@ struct DSPMonitorDaemon {
     // `print` would block-buffer.
     Logger.setHandler { record in
       FileHandle.standardOutput.write(Data((record.formatted + "\n").utf8))
+      logBlock.withLock { $0 }?.appendLog(
+        level: record.level, time: UInt64(max(0, record.timestamp.timeIntervalSince1970 * 1000)),
+        text: "\(record.label): \(record.message)")
     }
     let options = parseArgs()
     let configURL = options.configURL

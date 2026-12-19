@@ -35,8 +35,10 @@ public:
     LogLevel logLevel() const { return m_logLevel; }
 
     void appendLog(LogLevel level, const QString& message);
+    void appendLog(const LogEntry& entry);
     void appendLog(const QString& message);
-    void onEngineLog(LogLevel level, const QString& component, const QString& message);
+    /// From EngineLink, on any thread; `timestamp` invalid means now.
+    void onEngineLog(LogLevel level, const QString& component, const QString& message, const QDateTime& timestamp);
 
     std::vector<LogEntry> logs() const;
     void clear();

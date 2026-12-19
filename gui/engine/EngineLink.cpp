@@ -81,7 +81,44 @@ void EngineLink::log(const std::string& level, const std::string& message) {
         cb = s_logCallback;
     }
     if (cb)
-        cb(level, "Engine", message);
+        cb(level, "Link", message, 0);
+}
+
+void EngineLink::readEngineLog() {
+    LogCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(s_logMutex);
+        cb = s_logCallback;
+    }
+    uint32_t count = dspm_load32(&m_block->log_count);
+    // Lines already overwritten are gone.
+    if (count - m_logNext > DSPM_LOG_LINES)
+        m_logNext = count - DSPM_LOG_LINES;
+    std::string text(DSPM_LOG_BYTES, '\0');
+    while (m_logNext != count) {
+        uint32_t level = 0;
+        uint64_t timeMs = 0;
+        int read = dspm_log_read(m_block, m_logNext, &level, &timeMs, text.data());
+        if (read == 0)
+            break; // still being written
+        ++m_logNext;
+        if (read < 0 || !cb)
+            continue;
+        std::string line(text.c_str());
+        // "label: message"
+        std::string label;
+        auto colon = line.find(": ");
+        if (colon != std::string::npos && colon > 0 && line.find(' ') >= colon) {
+            label = line.substr(0, colon);
+            line.erase(0, colon + 2);
+        }
+        const char* name = level == DSPM_LOG_ERROR   ? "ERROR"
+                           : level == DSPM_LOG_WARN  ? "WARN"
+                           : level == DSPM_LOG_DEBUG ? "DEBUG"
+                           : level == DSPM_LOG_TRACE ? "TRACE"
+                                                     : "INFO";
+        cb(name, label, line, static_cast<int64_t>(timeMs));
+    }
 }
 
 void EngineLink::setLogCallback(LogCallback callback) {
@@ -103,7 +140,9 @@ void EngineLink::connect() {
     m_alive = false;
     m_lastEngineBeat = dspm_load32(&block->engine_heartbeat);
     m_lastBeatChange = std::chrono::steady_clock::now();
-    m_lastConfigGeneration = dspm_load32(&block->config_generation);
+    // Start with the lines the engine has kept.
+    uint32_t logCount = dspm_load32(&block->log_count);
+    m_logNext = logCount > DSPM_LOG_LINES ? logCount - DSPM_LOG_LINES : 0;
     m_levelIndex[0] = m_levelIndex[1] = 0;
 }
 
@@ -146,7 +185,7 @@ void EngineLink::poll() {
     } else if (now - m_lastBeatChange > kStaleAfter) {
         // The engine has stopped; map again until one is back.
         if (m_alive)
-            log("WARNING", "The engine stopped responding");
+            log("WARN", "The engine stopped responding");
         disconnect();
         return;
     }
@@ -154,13 +193,8 @@ void EngineLink::poll() {
     // Keep telemetry flowing while the app runs.
     dspm_add32(&m_block->viewer_heartbeat, 1);
 
-    uint32_t generation = dspm_load32(&m_block->config_generation);
-    if (generation != m_lastConfigGeneration) {
-        m_lastConfigGeneration = generation;
-        bool applied = dspm_load32(&m_block->config_status) == DSPM_CONFIG_APPLIED;
-        std::string message = readText(DSPM_TEXT_MESSAGE);
-        log(applied ? "INFO" : "ERROR", applied ? message : "Configuration not applied: " + message);
-    }
+    // The engine's own log, which says what each configuration load did.
+    readEngineLog();
 }
 
 std::string EngineLink::readText(int field) const {

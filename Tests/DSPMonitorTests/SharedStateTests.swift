@@ -248,3 +248,56 @@ private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
     #expect(SavedFaders.load(from: path) == faders)
   }
 }
+
+/// The engine's recent log lines, which control apps show.
+@Suite struct SharedLogTests {
+  @Test func readsLinesInOrderFromWhereItLeftOff() {
+    let shared = SharedState.inMemory()
+    #expect(shared.logLines(from: 0).lines.isEmpty)
+    shared.appendLog(level: .info, time: 1000, text: "apo: one")
+    shared.appendLog(level: .warn, time: 2000, text: "apo: two")
+    let first = shared.logLines(from: 0)
+    #expect(
+      first.lines == [
+        .init(level: .info, time: 1000, text: "apo: one"), .init(level: .warn, time: 2000, text: "apo: two"),
+      ])
+    #expect(first.next == 2)
+    shared.appendLog(level: .error, time: 3000, text: "dsp.daemon: three")
+    shared.appendLog(level: .off, time: 4000, text: "never")
+    let second = shared.logLines(from: first.next)
+    #expect(second.lines == [.init(level: .error, time: 3000, text: "dsp.daemon: three")])
+    #expect(second.next == 3)
+  }
+
+  @Test func keepsTheLatestLines() {
+    let shared = SharedState.inMemory()
+    let total = Int(DSPM_LOG_LINES) + 10
+    for i in 0..<total { shared.appendLog(level: .debug, time: UInt64(i), text: "line \(i)") }
+    let read = shared.logLines(from: 0)
+    #expect(read.lines.count == Int(DSPM_LOG_LINES))
+    #expect(read.lines.first?.text == "line 10")
+    #expect(read.lines.last?.text == "line \(total - 1)")
+    #expect(read.next == UInt32(total))
+  }
+
+  @Test func cutsLongLinesOnACharacterBoundary() {
+    let shared = SharedState.inMemory()
+    // Three bytes each: no whole number of them fills the line.
+    let long = String(repeating: "音", count: 400)
+    shared.appendLog(level: .info, time: 0, text: long)
+    let text = shared.logLines(from: 0).lines.first?.text ?? ""
+    #expect(text.utf8.count <= Int(DSPM_LOG_BYTES) - 1)
+    #expect(text.utf8.count > Int(DSPM_LOG_BYTES) - 4)
+    #expect(text.allSatisfy { $0 == "音" })
+  }
+
+  @Test func skipsALineStillBeingWritten() {
+    let shared = SharedState.inMemory()
+    shared.appendLog(level: .info, time: 0, text: "done")
+    // A writer that claimed the next line and has not finished it.
+    _ = unsafe dspm_add32(&shared.block.pointee.log_count, 1)
+    let read = shared.logLines(from: 0)
+    #expect(read.lines.map(\.text) == ["done"])
+    #expect(read.next == 1)
+  }
+}
