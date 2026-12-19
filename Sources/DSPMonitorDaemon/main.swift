@@ -201,32 +201,16 @@ private func shareControl(
     logger.warning("No control app can connect: \(error)")
     return nil
   }
-  await engine.attach(shared)
   shared.publishConfigPath(configURL.path)
-  Task.detached(priority: .utility) {
-    var tick = 0
-    while true {
-      // The sinks change rarely; once a second is plenty.
-      if tick % 4 == 0, let sinks = try? PipeWireBackend.sinks() {
-        shared.publishDevices(sinks)
+  await ControlHost.start(
+    engine: engine, shared: shared, devices: { try? PipeWireBackend.sinks() },
+    saveFaders: { faders in
+      do {
+        try SavedFaders.save(faders, to: fadersPath, creatingDirectory: true)
+      } catch {
+        logger.warning("Cannot save faders to \(fadersPath): \(error)")
       }
-      tick &+= 1
-      let status = await engine.getStatus()
-      let device = await engine.deviceName() ?? "Default output"
-      let chunkSize = await engine.chunkSize() ?? 0
-      shared.publish(
-        SharedState.Status(
-          state: status.state, format: status.format, chunkSize: chunkSize, device: device))
-      if let faders = shared.housekeep() {
-        do {
-          try SavedFaders.save(faders, to: fadersPath, creatingDirectory: true)
-        } catch {
-          logger.warning("Cannot save faders to \(fadersPath): \(error)")
-        }
-      }
-      try? await Task.sleep(for: .milliseconds(250))
-    }
-  }
+    })
   return shared
 }
 

@@ -11,14 +11,15 @@
 //      (the first starts at `minFreq`, the last ends at `maxFreq`), or the
 //      nearest FFT bin if that range is empty.
 //
-// Runs on the control side (the engine actor), never on the IO thread.
+// Runs on the control side (the engine actor, or an app reading the shared
+// block), never on the IO thread.
 
 import DSPAudio
 import DSPConfig
 import DSPFFT
 import Foundation
 
-final class SpectrumAnalyzer {
+public final class SpectrumAnalyzer {
   private struct Plan: Equatable {
     var minFreq: Double
     var maxFreq: Double
@@ -40,6 +41,8 @@ final class SpectrumAnalyzer {
   private var frequencies: [Float] = []
   private var ranges: [(low: Int, high: Int, nearest: Int)] = []
 
+  public init() {}
+
   static func fftLength(minFreq: Double, sampleRate: Int, capacity: Int) -> Int {
     let length = max(Int(ceil(Double(sampleRate) / minFreq)), 1)
     var p = 1
@@ -51,17 +54,31 @@ final class SpectrumAnalyzer {
     history: HistoryRing, channel: Int?, minFreq: Double, maxFreq: Double, bins: Int,
     sampleRate: Int
   ) throws -> Spectrum {
+    try compute(
+      channels: history.channels, capacity: history.capacity, channel: channel,
+      minFreq: minFreq, maxFreq: maxFreq, bins: bins, sampleRate: sampleRate
+    ) { history.latestMono($0, channel: channel) }
+  }
+
+  /// The spectrum of a signal with `channels` channels, of which `latest`
+  /// returns the most recent `n` frames (of `channel`, or the average of
+  /// all), or nil if it has fewer. `capacity` caps the FFT length and must
+  /// be a power of two.
+  public func compute(
+    channels: Int, capacity: Int, channel: Int?, minFreq: Double, maxFreq: Double, bins: Int,
+    sampleRate: Int, latest: (Int) -> [Float]?
+  ) throws -> Spectrum {
     guard sampleRate > 0, bins >= 2, minFreq > 0, maxFreq > minFreq,
       minFreq < Double(sampleRate)
     else {
       throw AudioBackendError.spectrumCompute(message: "invalid spectrum parameters")
     }
-    if let channel, channel >= history.channels || channel < 0 {
+    if let channel, channel >= channels || channel < 0 {
       throw AudioBackendError.spectrumCompute(message: "channel \(channel) out of range")
     }
-    let n = Self.fftLength(minFreq: minFreq, sampleRate: sampleRate, capacity: history.capacity)
+    let n = Self.fftLength(minFreq: minFreq, sampleRate: sampleRate, capacity: capacity)
     try configure(length: n)
-    guard let samples = history.latestMono(n, channel: channel), let fft else {
+    guard let samples = latest(n), samples.count == n, let fft else {
       throw AudioBackendError.bufferEmpty
     }
 

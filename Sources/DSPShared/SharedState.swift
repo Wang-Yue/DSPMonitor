@@ -491,7 +491,7 @@ import Synchronization
     }
   }
 
-  // MARK: The app's side, for tests
+  // MARK: The app's side
 
   /// Bump the viewer heartbeat, as the app does while it shows telemetry.
   public func beatViewer() { _ = unsafe dspm_add32(&block.pointee.viewer_heartbeat, 1) }

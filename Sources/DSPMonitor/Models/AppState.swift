@@ -57,8 +57,12 @@ final class AppState {
     log.info("Initializing...")
 
     let engine = DSPEngine()
-    // The dashboard shows meters, spectrum and scopes.
-    Task { await engine.setTelemetryEnabled(true) }
+    // The app talks to its engine through an in-memory shared block, as the
+    // Qt app does to the Linux daemon and the Windows APO. Faders persist in
+    // the app's settings, so the host saves none.
+    let shared = SharedState.inMemory()
+    let link = ControlLink(shared)
+    let hosting = Task { _ = await ControlHost.start(engine: engine, shared: shared) }
     let settings = AudioSettings()
     let pipeline = PipelineStore()
     let devices = AudioDeviceManager(engine: engine, settings: settings)
@@ -69,12 +73,12 @@ final class AppState {
     let vectorscope = VectorScopeEngine()
 
     let monitoring = MonitoringController(
-      engine: engine, devices: devices, levels: levels, spectrum: spectrum,
+      engine: engine, link: link, devices: devices, levels: levels, spectrum: spectrum,
       spectroscope: spectroscope, vectorscope: vectorscope)
 
     let dsp = DSPEngineController(
-      engine: engine, devices: devices, settings: settings, pipeline: pipeline,
-      monitoring: monitoring)
+      engine: engine, link: link, hosting: hosting, devices: devices, settings: settings,
+      pipeline: pipeline, monitoring: monitoring)
 
     self.settings = settings
     self.pipeline = pipeline

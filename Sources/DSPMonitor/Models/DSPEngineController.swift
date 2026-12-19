@@ -1,4 +1,7 @@
 // DSPEngineController - DSP engine lifecycle and config building
+//
+// Faders go through the engine's shared block (`ControlLink`), as in the Qt
+// app; configurations go to the engine directly.
 
 import DSPLib
 import Observation
@@ -10,6 +13,9 @@ private let log = Logger(label: "DSPEngineController")
 @Observable
 final class DSPEngineController {
   let engine: DSPEngine
+  let link: ControlLink
+  /// Done once the engine serves the block (see `ControlHost`).
+  let hosting: Task<Void, Never>
   let devices: AudioDeviceManager
   let settings: AudioSettings
   let pipeline: PipelineStore
@@ -21,10 +27,13 @@ final class DSPEngineController {
   // MARK: - Init
 
   init(
-    engine: DSPEngine, devices: AudioDeviceManager, settings: AudioSettings,
-    pipeline: PipelineStore, monitoring: MonitoringController
+    engine: DSPEngine, link: ControlLink, hosting: Task<Void, Never>,
+    devices: AudioDeviceManager, settings: AudioSettings, pipeline: PipelineStore,
+    monitoring: MonitoringController
   ) {
     self.engine = engine
+    self.link = link
+    self.hosting = hosting
     self.devices = devices
     self.settings = settings
     self.pipeline = pipeline
@@ -77,14 +86,14 @@ final class DSPEngineController {
     // The system volume sets a linked main fader.
     if fader == .main, settings.mainFollowsSystem { return }
     settings.setVolume(db, for: fader)
-    Task { await engine.setFaderVolume(fader, db) }
+    link.setFader(fader, volume: db)
   }
 
   func toggleFaderMute(fader: Fader) {
     if fader == .main, settings.mainFollowsSystem { return }
     let muted = !settings.isMuted(for: fader)
     settings.setMuted(muted, for: fader)
-    Task { await engine.setFaderMute(fader, muted) }
+    link.setFader(fader, mute: muted)
   }
 
   // MARK: - Config Building
@@ -129,13 +138,16 @@ final class DSPEngineController {
 
   private func applyConfigAsync() async {
     pipeline.savePipelineStages()
+    await hosting.value
 
     do {
-      // Prime faders BEFORE sending config so the pipeline initialises at the right
-      // level and doesn't see a difference that triggers a 0 dBFS ramp.
-      for fader in Fader.allCases {
-        await engine.setFaderMute(fader, settings.isMuted(for: fader))
-        await engine.setFaderVolume(fader, settings.volume(for: fader))
+      // Faders before the config, so the pipeline starts at their level
+      // instead of ramping to it. A linked main fader is the engine's.
+      for fader in Fader.allCases where !(fader == .main && settings.mainFollowsSystem) {
+        link.setFader(
+          fader,
+          SharedState.FaderLevel(
+            volume: settings.volume(for: fader), mute: settings.isMuted(for: fader)))
       }
 
       if devices.channels < 1 {

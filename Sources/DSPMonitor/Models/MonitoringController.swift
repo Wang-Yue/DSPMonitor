@@ -1,4 +1,8 @@
 // MonitoringController - Polls engine status, signal levels, spectra and samples
+//
+// Through the engine's shared block (`ControlLink`), as the Qt app does with
+// the Linux daemon and the Windows APO; only why the engine stopped comes
+// from the engine itself.
 
 import AppKit
 import DSPLib
@@ -11,6 +15,7 @@ private let log = Logger(label: "MonitoringController")
 @Observable
 final class MonitoringController {
   let engine: DSPEngine
+  let link: ControlLink
   let devices: AudioDeviceManager
   let levels: LevelState
   let spectrum: SpectrumEngine
@@ -41,6 +46,7 @@ final class MonitoringController {
 
   init(
     engine: DSPEngine,
+    link: ControlLink,
     devices: AudioDeviceManager,
     levels: LevelState,
     spectrum: SpectrumEngine,
@@ -48,6 +54,7 @@ final class MonitoringController {
     vectorscope: VectorScopeEngine
   ) {
     self.engine = engine
+    self.link = link
     self.devices = devices
     self.levels = levels
     self.spectrum = spectrum
@@ -73,25 +80,31 @@ final class MonitoringController {
   }
 
   private func poll() async {
-    let update = await engine.getStatus()
+    let stopReason = await engine.getStatus().stopReason
     // The engine follows the device's format by itself; the config has to
     // follow too (rate-dependent stages, channel layout).
-    if let format = update.format { devices.adopt(format) }
-    adoptLinkedMain(update.linkedMain)
-    handleStateUpdate(state: update.state, stopReason: update.stopReason)
+    if let format = link.format { devices.adopt(format) }
+    adoptLinkedMain(link.linkedMain)
+    handleStateUpdate(state: link.state, stopReason: stopReason)
 
-    await pollLevels()
-    await pollSpectrum()
-    await pollSpectroscope()
-    await pollVectorScope()
+    // The engine publishes the signal while someone watches.
+    let watching =
+      levels.visibilityCount + spectrum.visibilityCount + spectroscope.visibilityCount
+      + vectorscope.visibilityCount > 0
+    if watching { link.watch() }
+
+    pollLevels()
+    pollSpectrum()
+    pollSpectroscope()
+    pollVectorScope()
   }
 
-  private func pollLevels() async {
+  private func pollLevels() {
     guard isProducing, levels.visibilityCount > 0 else {
       levels.reset(captureChannels: channels, playbackChannels: channels)
       return
     }
-    let vu = await engine.getVuLevels()
+    let vu = link.levels()
     levels.update(
       capturePeak: vu.capture_peak.map { max(-100.0, $0) },
       captureRms: vu.capture_rms.map { max(-100.0, $0) },
@@ -100,9 +113,9 @@ final class MonitoringController {
     )
   }
 
-  private func pollSpectrum() async {
+  private func pollSpectrum() {
     guard isProducing, spectrum.visibilityCount > 0,
-      let data = await fetchSpectrum(
+      let data = fetchSpectrum(
         isCapture: spectrum.isCapture, channel: spectrum.channel,
         minFreq: spectrum.minFreq, maxFreq: spectrum.maxFreq, nBins: spectrum.nBins)
     else {
@@ -112,9 +125,9 @@ final class MonitoringController {
     spectrum.updateSpectrum(frequencies: data.frequencies, magnitudes: data.magnitudes)
   }
 
-  private func pollSpectroscope() async {
+  private func pollSpectroscope() {
     guard isProducing, spectroscope.visibilityCount > 0,
-      let data = await fetchSpectrum(
+      let data = fetchSpectrum(
         isCapture: spectroscope.isCapture, channel: spectroscope.channel,
         minFreq: spectroscope.minFreq, maxFreq: spectroscope.maxFreq,
         nBins: spectroscope.nBins)
@@ -125,34 +138,40 @@ final class MonitoringController {
     spectroscope.updateSpectrum(frequencies: data.frequencies, magnitudes: data.magnitudes)
   }
 
-  private func pollVectorScope() async {
+  private func pollVectorScope() {
     guard isProducing, vectorscope.visibilityCount > 0 else {
       vectorscope.reset()
       return
     }
     do {
       let sampleRate = Double(devices.sampleRate)
-      let samples = try await engine.getSamples(
+      let samples = try link.samples(
         isCapture: vectorscope.isCapture,
-        nFrames: vectorscope.framesToFetch(sampleRate: sampleRate))
+        frames: Int(vectorscope.framesToFetch(sampleRate: sampleRate)))
       vectorscope.updateSamples(left: samples.left, right: samples.right)
     } catch {
-      log.error("Failed to get samples: \(error.localizedDescription)")
+      if !Self.isWarmingUp(error) { log.error("Failed to get samples: \(error.localizedDescription)") }
       vectorscope.reset()
     }
   }
 
   private func fetchSpectrum(
     isCapture: Bool, channel: Int?, minFreq: Double, maxFreq: Double, nBins: UInt32
-  ) async -> Spectrum? {
+  ) -> Spectrum? {
     do {
-      return try await engine.getSpectrum(
-        isCapture: isCapture, channel: channel.map { UInt32($0) },
-        minFreq: minFreq, maxFreq: maxFreq, nBins: nBins)
+      return try link.spectrum(
+        isCapture: isCapture, channel: channel, minFreq: minFreq, maxFreq: maxFreq,
+        bins: Int(nBins))
     } catch {
-      log.error("Failed to get spectrum: \(error.localizedDescription)")
+      if !Self.isWarmingUp(error) { log.error("Failed to get spectrum: \(error.localizedDescription)") }
       return nil
     }
+  }
+
+  /// Nothing published yet: the engine starts publishing once it sees the
+  /// app watch.
+  private static func isWarmingUp(_ error: any Error) -> Bool {
+    if case AudioBackendError.bufferEmpty = error { true } else { false }
   }
 
   /// While the main fader follows the system volume, show the engine's

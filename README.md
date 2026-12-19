@@ -489,7 +489,7 @@ Swift exports in `DSPMonitorAPO`.
 | Capture HAL IO thread | `RenderEngine.render`, the pipeline | render state (try-lock), ring producer side, atomics |
 | Playback HAL IO thread | `PlaybackStream` via `PlaybackQueue.beginCycle` | ring consumer side, atomics |
 | `SwiftDSPEngine` actor | start/stop, config reload, 100 ms monitor | `EngineSession`, the control side of every mailbox |
-| Main actor (app) | SwiftUI, `DSPEngineController`, `MonitoringController` | talks to the engine only through the `DSPEngine` actor facade |
+| Main actor (app) | SwiftUI, `DSPEngineController`, `MonitoringController` | sends configurations through the `DSPEngine` actor facade; faders, state and signal go through an in-memory shared block (`ControlLink`) |
 
 Everything the IO threads see is `Sendable`, and the package builds in Swift 6
 language mode with strict memory safety. There is no `@unchecked Sendable` and
@@ -596,9 +596,10 @@ chain, are migrated to the editable list on load.
 
 ### Telemetry
 
-Telemetry is off by default. The macOS app turns it on with
-`DSPEngine.setTelemetryEnabled(_:)`; the Linux daemon and the Windows APO
-leave it off. When it is on, after each chunk the IO thread stores per-channel RMS and peak levels
+Telemetry through the engine API is off by default
+(`DSPEngine.setTelemetryEnabled(_:)`); every app, the macOS one included,
+reads the signal from the shared control block instead, which the engine
+fills while an app watches (below). When it is on, after each chunk the IO thread stores per-channel RMS and peak levels
 (before and after the pipeline) in atomics, and writes the samples into an
 overwriting `HistoryRing`. Neither side waits or retries. The control side
 snapshots the ring and computes the spectrum (a Hann-windowed FFT), the
@@ -646,6 +647,13 @@ record to a single process-wide handler. The app installs a handler that
 buffers records and publishes them to the console view in batches at 10 Hz.
 
 ### Shared control block
+
+Every control app talks to its engine through this block. The macOS app
+runs its engine in process and gives it a block in plain memory
+(`SharedState.inMemory()`); it reads it with `ControlLink`, the Swift
+counterpart of the Qt app's `EngineLink`. The engine's side is
+`ControlHost` (status, heartbeat, telemetry switch, saving faders), which the
+Linux daemon runs too, and `MainFaderLink`.
 
 On Linux and Windows a control app talks to each running engine through a
 block of shared memory, one per engine instance (`dspm_block_name`): POSIX
