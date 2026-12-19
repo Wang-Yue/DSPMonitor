@@ -9,6 +9,10 @@ linked in) and the control app (gui\, with its Qt libraries in app\), and
 writes dist\DSPMonitor-windows-<arch>\ and a .zip of it. Copy the folder or
 zip to any PC and run Install.cmd there.
 
+Outside GitHub Actions the DLL is optimized for this PC's CPU, so the
+package may not run on an older one; GitHub Actions and cross-builds stay
+portable.
+
 The app needs Qt 6 for the target architecture (Core, Widgets, Network,
 Concurrent and Multimedia), CMake and the Visual Studio C++ tools. Qt is
 looked for in -QtDir, QT_ROOT_DIR, Qt6_DIR and C:\Qt\<version>\msvc*.
@@ -119,10 +123,13 @@ function Build-App([string]$Arch, [string]$Destination) {
   $platform = if ($Arch -eq 'arm64') { 'ARM64' } else { 'x64' }
   Write-Host "Building the control app for $Arch with Qt from $qt..."
   # The Visual Studio generator finds the compiler without a developer prompt.
+  $nativeArch = if ($native) { 'ON' } else { 'OFF' }
   Invoke-Checked 'Configuring the app' {
-    & $cmake -S (Join-Path $repository 'gui') -B $build -A $platform "-DCMAKE_PREFIX_PATH=$qt"
+    & $cmake -S (Join-Path $repository 'gui') -B $build -A $platform "-DCMAKE_PREFIX_PATH=$qt" "-DNATIVE_ARCH=$nativeArch"
   }
-  Invoke-Checked 'Building the app' { & $cmake --build $build --config Release --parallel }
+  Invoke-Checked 'Building the app' {
+    & $cmake --build $build --config Release --parallel ([Environment]::ProcessorCount)
+  }
   New-Item -ItemType Directory -Path $Destination -Force | Out-Null
   Copy-Item -LiteralPath (Join-Path $build 'Release\DSPMonitor.exe') -Destination $Destination
   # The C++ runtime is installed system-wide, as the APO needs it too.
@@ -155,7 +162,13 @@ if (-not $NoApp) {
   $null = Find-Qt $arch
   $null = Find-CMake
 }
+# Local builds are tuned for this PC's CPU; GitHub Actions builds, which
+# are published, and cross-builds stay portable.
+$native = ($env:GITHUB_ACTIONS -ne 'true') -and ($arch -eq $hostArch)
 $targetFlags = @()
+if ($native) {
+  $targetFlags = @('-Xswiftc', '-target-cpu', '-Xswiftc', 'native', '-Xcc', '-march=native')
+}
 if ($arch -ne $hostArch) {
   $cpu = if ($arch -eq 'arm64') { 'aarch64' } else { 'x86_64' }
   $targetFlags = @('--arch', $cpu)
@@ -180,7 +193,7 @@ try {
   Invoke-Checked 'swift build' { swift build @swiftFlags --product DSPMonitorAPO }
   if ($Test) {
     Write-Host 'Running tests...'
-    Invoke-Checked 'swift test' { swift test -Xcc "-I$fftw\include" -Xlinker "/LIBPATH:$fftw\lib" }
+    Invoke-Checked 'swift test' { swift test @targetFlags -Xcc "-I$fftw\include" -Xlinker "/LIBPATH:$fftw\lib" }
   }
   $binPath = (& swift build @swiftFlags --show-bin-path).Trim()
 } finally {

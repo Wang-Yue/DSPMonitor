@@ -336,6 +336,12 @@ make help           # list all targets
 `make bench` builds the Rust comparison harness in `Tests/RustHarnesses`
 first, so it needs `cargo`. On Windows, `build.ps1 -Test` runs the tests.
 
+Local builds (`make`, `build.ps1`) are optimized for the build machine's CPU
+(`-target-cpu native`, `-march=native`), so they may not run on an older
+one. Builds on GitHub Actions, which are the published ones, are not;
+`make NATIVE=0` does the same locally. The control app is built with one job
+per hardware thread (`JOBS=n` to change).
+
 `.github/workflows/ci.yml` builds and tests on macOS, Linux, Windows x64 and
 Windows ARM64, and checks the example config. Pushing a `v*` tag also
 publishes the macOS app and both Windows packages as a release.

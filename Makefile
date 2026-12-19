@@ -13,6 +13,20 @@ endif
 
 UNAME_S := $(shell uname -s)
 
+# Local builds are tuned for this machine's CPU; GitHub Actions builds stay
+# portable, since what they build is published. NATIVE=0 or 1 overrides.
+ifeq ($(GITHUB_ACTIONS),true)
+	NATIVE ?= 0
+else
+	NATIVE ?= 1
+endif
+ifeq ($(NATIVE),1)
+	SWIFT_NATIVE_FLAGS = -Xswiftc -target-cpu -Xswiftc native -Xcc -march=native
+endif
+
+# Build jobs for the control app: the threads this machine lets us use.
+JOBS ?= $(shell nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1)
+
 # App / Binary Metadata
 ifeq ($(UNAME_S),Darwin)
 	APP_NAME = DSPMonitor
@@ -50,7 +64,7 @@ endif
 # Build Swift application / daemon
 $(EXECUTABLE): $(SWIFT_SRCS) Package.swift
 	@echo "🔨 Building $(APP_NAME) ($(MODE))..."
-	$(SWIFT) build $(SWIFT_FLAGS)
+	$(SWIFT) build $(SWIFT_FLAGS) $(SWIFT_NATIVE_FLAGS)
 
 ## build: Build the binary with incremental tracking (and on Linux the control app)
 ifeq ($(UNAME_S),Darwin)
@@ -98,11 +112,11 @@ else
 ## gui: Build the control app (Qt 6, CMake)
 gui:
 	@echo "🔨 Building the control app ($(MODE))..."
-	@$(CMAKE) -S gui -B $(GUI_BUILD_DIR) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) || { \
+	@$(CMAKE) -S gui -B $(GUI_BUILD_DIR) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DNATIVE_ARCH=$(if $(filter 1,$(NATIVE)),ON,OFF) || { \
 		echo "❌ The control app needs CMake and Qt 6, e.g. sudo apt install cmake qt6-base-dev qt6-multimedia-dev"; \
 		echo "   or build without it: make GUI=0"; \
 		exit 1; }
-	$(CMAKE) --build $(GUI_BUILD_DIR) --parallel
+	$(CMAKE) --build $(GUI_BUILD_DIR) --parallel $(JOBS)
 
 ## install: Install dspmonitor, default config, systemd user services and the control app
 install: build
@@ -139,13 +153,13 @@ endif
 ## test: Run the Swift test suite
 test:
 	@echo "🧪 Running Swift tests..."
-	$(SWIFT) test --skip FilterBenchmarkTests
+	$(SWIFT) test $(SWIFT_NATIVE_FLAGS) --skip FilterBenchmarkTests
 
 ## bench: Run filter benchmarks in release mode
 bench:
 	@echo "⏱️  Running Filter benchmarks in release mode..."
 	cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml
-	$(SWIFT) test -c release --filter FilterBenchmarkTests
+	$(SWIFT) test -c release $(SWIFT_NATIVE_FLAGS) --filter FilterBenchmarkTests
 
 ## clean: Remove all build artifacts
 clean:
@@ -158,7 +172,7 @@ endif
 
 ## help: Show this help message
 help:
-	@echo "Usage: make [target] [MODE=release|debug]"
+	@echo "Usage: make [target] [MODE=release|debug] [NATIVE=0|1] [JOBS=n]"
 	@echo ""
 	@echo "Targets:"
 	@sed -n 's/^##//p' Makefile | column -t -s ':' |  sed -e 's/^/ /'

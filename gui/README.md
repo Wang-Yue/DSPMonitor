@@ -63,8 +63,12 @@ By hand:
 ```bash
 sudo apt install cmake g++ qt6-base-dev qt6-multimedia-dev   # Debian / Ubuntu
 cmake -S gui -B .build/gui -DCMAKE_BUILD_TYPE=Release
-cmake --build .build/gui -j
+cmake --build .build/gui --parallel "$(nproc)"
 ```
+
+Outside GitHub Actions the app is built for this machine's CPU
+(`-march=native`); `-DNATIVE_ARCH=OFF` builds a portable one. MSVC has no
+such option, so on Windows it is always portable.
 
 On macOS the app builds for development only; there the SwiftUI app is the
 one to use.

@@ -22,6 +22,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(ENABLE_PCH "Precompile the Qt and standard headers" ON)
 
+# Local builds are tuned for this machine's CPU; GitHub Actions builds stay
+# portable, since what they build is published.
+if("$ENV{GITHUB_ACTIONS}" STREQUAL "true")
+    set(NATIVE_ARCH_DEFAULT OFF)
+else()
+    set(NATIVE_ARCH_DEFAULT ON)
+endif()
+option(NATIVE_ARCH "Optimize for the CPU of the build machine" ${NATIVE_ARCH_DEFAULT})
+
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent Multimedia)
 find_package(Threads REQUIRED)
 
@@ -52,6 +61,30 @@ elseif(WIN32)
     set_target_properties(dspmonitor-gui PROPERTIES OUTPUT_NAME "DSPMonitor")
 elseif(UNIX)
     target_link_libraries(dspmonitor-gui PRIVATE rt)
+endif()
+
+if(NATIVE_ARCH)
+    if(MSVC)
+        # MSVC has no option for the build machine's CPU.
+        message(STATUS "NATIVE_ARCH: MSVC cannot target the build machine's CPU; using its default")
+    else()
+        include(CheckCXXCompilerFlag)
+        check_cxx_compiler_flag("-march=native" HAVE_MARCH_NATIVE)
+        if(HAVE_MARCH_NATIVE)
+            target_compile_options(dspmonitor-gui PRIVATE -march=native)
+        else()
+            check_cxx_compiler_flag("-mcpu=native" HAVE_MCPU_NATIVE)
+            if(HAVE_MCPU_NATIVE)
+                target_compile_options(dspmonitor-gui PRIVATE -mcpu=native)
+            endif()
+        endif()
+    endif()
+endif()
+
+# The Visual Studio generator compiles one target's files one at a time
+# unless asked to spread them over the CPU's threads.
+if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
+    target_compile_options(dspmonitor-gui PRIVATE /MP)
 endif()
 
 if(ENABLE_PCH)
