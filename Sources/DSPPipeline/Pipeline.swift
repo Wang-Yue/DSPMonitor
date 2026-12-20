@@ -155,7 +155,7 @@ struct FilterSlot: Sendable {
 /// mixer steps.
 ///
 /// `Pipeline` is a `Sendable` value. Everything it needs while processing
-/// (working buffers, filter state) is allocated in `init`, and `process`
+/// (working buffers, filter state) is allocated in `init`, and `run`
 /// mutates it in place, so a uniquely owned pipeline processes without
 /// allocating.
 public struct Pipeline: Sendable {
@@ -165,8 +165,8 @@ public struct Pipeline: Sendable {
   private(set) var chains: [[AnyFilter]]
   private let mixers: [AudioMixer]
   private var masterVolume: VolumeFilter
-  /// `buffers[0]` holds the processed input; `buffers[k]` is the output of
-  /// the k-th mixer.
+  /// `buffers[0]` holds the loaded input, processed in place;
+  /// `buffers[k]` is the output of the k-th mixer. The last is the output.
   private var buffers: [AudioChunk]
   /// Every stateful filter instance, sorted by `id`.
   private let slots: [FilterSlot]
@@ -360,6 +360,11 @@ public struct Pipeline: Sendable {
   /// Number of stateful filter instances (for tests).
   var slotCount: Int { slots.count }
 
+  // MARK: Processing
+
+  /// Process `input` into `output`, copying both ways. The host's audio
+  /// paths use `load`, `run` and `withOutput` instead, to convert straight
+  /// into and out of the working buffers.
   public mutating func process(input: borrowing AudioChunk, into output: inout AudioChunk)
     throws(PipelineError)
   {
@@ -376,13 +381,49 @@ public struct Pipeline: Sendable {
     guard output.frames >= frames else {
       throw .outputBufferTooSmall(needed: frames, got: output.frames)
     }
+    try load(frames: frames) { _ in }
+    for ch in 0..<inputChannels { buffers[0].copyChannel(from: input, ch, to: ch) }
+    try run()
+    let last = buffers.count - 1
+    for ch in 0..<outputChannels {
+      output.copyChannel(from: buffers[last], ch, to: ch)
+    }
+    output.validFrames = frames
+  }
 
-    // 1. Copy the input and apply the master volume.
+  /// Start a chunk of `frames` frames: `fill` gets the input buffer (with
+  /// `inputChannels` channels and `frames` valid frames) and writes every
+  /// channel of it.
+  public mutating func load(frames: Int, _ fill: (inout AudioChunk) -> Void)
+    throws(PipelineError)
+  {
+    guard frames <= framesPerChunk else {
+      throw .inputSizeMismatch(needed: framesPerChunk, got: frames)
+    }
+    buffers[0].validFrames = frames
+    fill(&buffers[0])
+  }
+
+  /// Read the loaded chunk as captured, before `run`.
+  public func withInput<R>(_ body: (borrowing AudioChunk) -> R) -> R {
+    body(buffers[0])
+  }
+
+  /// Read the result of the last `run` (`outputChannels` channels). It
+  /// lives in the working buffers, so it is valid until the next `load`.
+  public func withOutput<R>(_ body: (borrowing AudioChunk) -> R) -> R {
+    body(buffers[buffers.count - 1])
+  }
+
+  /// Process the loaded chunk in place.
+  public mutating func run() throws(PipelineError) {
+    let frames = buffers[0].validFrames
+
+    // 1. Apply the master volume.
     // Every channel gets the same ramp, which then moves on by one chunk.
     masterVolume.update()
     let volume = masterVolume
     for ch in 0..<inputChannels {
-      buffers[0].copyChannel(from: input, ch, to: ch)
       buffers[0].withMutableChannel(ch) { volume.apply(to: &$0) }
     }
     masterVolume.advance(by: frames)
@@ -428,12 +469,6 @@ public struct Pipeline: Sendable {
         current = next
       }
     }
-
-    // 3. Hand the result to the caller.
-    for ch in 0..<outputChannels {
-      output.copyChannel(from: buffers[current], ch, to: ch)
-    }
-    output.validFrames = frames
   }
 
   /// Runs a `LaneGroup`'s chains (taken out of `chains`) on `buffers[current]`.

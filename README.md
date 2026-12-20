@@ -396,7 +396,7 @@ Only the code that moves audio in and out differs.
                         ┌──────────────────────┐   (tap + the output device)
   aggregate HAL IO      │ RenderEngine.render  │  tap channels, one cycle
   thread, one IOProc    │   ├ silence detector │  at a time
-                        │   └ Pipeline.process │  volume → filters → mixers
+                        │   └ Pipeline.run     │  volume → filters → mixers
                         │          ▼           │
                         │  written straight    │  into the same cycle's
                         └──────────┬───────────┘  output buffers
@@ -413,12 +413,14 @@ Only the code that moves audio in and out differs.
    gets the tapped input and the device's output buffers in the same call,
    on the HAL's real-time thread.
 2. **Chunking.** The tap delivers interleaved `Float32`. The render engine
-   copies the tapped channels into a planar `AudioChunk` of `Double`
-   samples and processes each cycle as it comes, as on Linux. The aggregate
+   converts the tapped channels straight into the pipeline's first
+   working buffer, a planar `AudioChunk` of `Double` samples, and the
+   pipeline processes it in place. Each cycle is processed as it comes, as
+   on Linux. The aggregate
    is asked for IO buffers of `chunksize` frames, and the pipeline is built
    for that size (or for the size the device grants, if it refuses). The
    silence detector checks every cycle before it is processed.
-3. **Processing.** `Pipeline.process` applies the master volume, then runs the
+3. **Processing.** `Pipeline.run` applies the master volume, then runs the
    configured steps in order:
    - **Filter steps** run a chain of filters on one channel.
    - **Mixer steps** route and sum channels into the next working buffer.
@@ -469,7 +471,7 @@ into it directly:
              │  WirePlumber inserts the filter in front of the DAC
              ▼
    capture pw_stream (Audio/Sink, filter.smart)
-             │  RenderEngine.render ──▶ Pipeline.process ──▶ playback buffer
+             │  RenderEngine.render ──▶ Pipeline.run ──▶ playback buffer
              ▼
    playback pw_stream (passive, triggered by the capture side)
              │

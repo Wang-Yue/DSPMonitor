@@ -2,9 +2,11 @@
 //
 // `RenderEngine.render(_:_:)` runs on the device's IO thread, once per IO
 // cycle, with that cycle's input and the output buffers it is played from.
-// It cuts the cycle into pieces no longer than the chunk, and for each runs
-// silence detection and the pipeline and writes the result straight into
-// the output buffers, so the cycle is played in the call that captured it.
+// It cuts the cycle into pieces no longer than the chunk, and for each
+// converts the input straight into the pipeline's working buffer, runs
+// silence detection and the pipeline in place, and converts the result
+// straight into the output buffers, so the cycle is played in the call
+// that captured it.
 // Whatever it does not write (silence, a skipped cycle, a fault) stays
 // silent.
 //
@@ -13,8 +15,8 @@
 // or behind a `Mutex` that the IO thread only ever *try*-locks
 // (`withLockIfAvailable`), so it can never wait for the control side:
 //
-//   * `state` — the pipeline and working buffers. Only the IO thread locks
-//     it while the engine runs.
+//   * `state` — the pipeline (which owns the working buffers) and the
+//     silence detector. Only the IO thread locks it while the engine runs.
 //   * `handoff` — hot-swaps the pipeline (see `PipelineHandoff`);
 //     `pendingSilence` travels with a pipeline built for a new sample rate.
 //     The old pipeline is freed on the control side.
@@ -53,9 +55,6 @@ final class Telemetry: Sendable {
 final class RenderEngine: Sendable {
   private struct State: Sendable {
     var pipeline: Pipeline
-    /// The piece of the cycle being processed.
-    var input: AudioChunk
-    var output: AudioChunk
     var silence: SilenceDetector
     /// Whether the last chunk was published to `telemetry`.
     var publishing = false
@@ -70,7 +69,6 @@ final class RenderEngine: Sendable {
   private let shared: SharedState?
   private let processingParams: ProcessingParameters?
   private let chunkSize: Int
-  private let channels: Int
   /// Frames in the last IO cycle.
   private let lastCycleFrames = Atomic<Int>(0)
 
@@ -86,16 +84,10 @@ final class RenderEngine: Sendable {
     self.processingParams = processingParams
     let chunkSize = pipeline.framesPerChunk
     self.chunkSize = chunkSize
-    self.channels = pipeline.inputChannels
     self.telemetry = Telemetry(
       captureChannels: pipeline.inputChannels, playbackChannels: pipeline.outputChannels,
       chunkSize: chunkSize)
-    self.state = Mutex(
-      State(
-        pipeline: pipeline,
-        input: AudioChunk(frames: chunkSize, channels: pipeline.inputChannels),
-        output: AudioChunk(frames: chunkSize, channels: pipeline.outputChannels),
-        silence: silence))
+    self.state = Mutex(State(pipeline: pipeline, silence: silence))
   }
 
   // MARK: IO thread
@@ -106,24 +98,28 @@ final class RenderEngine: Sendable {
     lastCycleFrames.store(input.frames, ordering: .relaxed)
     let done: Void? = state.withLockIfAvailable { state in
       adoptPendingPipeline(&state)
+      // The telemetry is sized for `chunkSize`; a pipeline swapped in
+      // later may take less.
+      let piece = min(chunkSize, state.pipeline.framesPerChunk)
       var offset = 0
       while offset < input.frames {
-        let count = min(chunkSize, input.frames - offset)
-        state.input.validFrames = count
-        gather(input, from: offset, count: count, into: &state)
-        if processChunk(&state) { play(state.output, at: offset, into: output) }
+        let count = min(piece, input.frames - offset)
+        if processChunk(input, from: offset, count: count, &state) {
+          state.pipeline.withOutput { play($0, at: offset, into: output) }
+        }
         offset += count
       }
     }
     if done == nil { skippedCycles.wrappingAdd(1, ordering: .relaxed) }
   }
 
-  /// Copy `count` frames starting at `offset` of every tapped channel.
-  private func gather(
-    _ input: borrowing InputBuffers, from offset: Int, count: Int, into state: inout State
+  /// Convert `count` frames starting at `offset` of every tapped channel
+  /// into `chunk`.
+  private static func gather(
+    _ input: borrowing InputBuffers, from offset: Int, count: Int, into chunk: inout AudioChunk
   ) {
-    for channel in 0..<channels {
-      state.input.withMutableChannel(channel) { destination in
+    for channel in 0..<chunk.channels {
+      chunk.withMutableChannel(channel) { destination in
         let found = input.withChannel(channel) { source, stride, lane in
           for i in 0..<count {
             destination[i] = PrcFmt(source[(offset + i) * stride + lane])
@@ -152,20 +148,36 @@ final class RenderEngine: Sendable {
     }
   }
 
-  /// Process `state.input` into `state.output`. Returns whether there is
-  /// output to play: not while silent, nor after a fault.
-  private func processChunk(_ state: inout State) -> Bool {
-    let frames = state.input.validFrames
-    let silent = state.silence.isSilent(afterPeakDb: state.input.peakDB(), frames: frames)
+  /// Load `count` frames of `input` from `offset` into the pipeline and
+  /// process them. Returns whether there is output to play: not while
+  /// silent, nor after a fault.
+  private func processChunk(
+    _ input: borrowing InputBuffers, from offset: Int, count frames: Int, _ state: inout State
+  ) -> Bool {
+    do throws(PipelineError) {
+      try state.pipeline.load(frames: frames) {
+        Self.gather(input, from: offset, count: frames, into: &$0)
+      }
+    } catch {
+      report(error)
+      return false
+    }
+    let peak = state.pipeline.withInput { $0.peakDB() }
+    let silent = state.silence.isSilent(afterPeakDb: peak, frames: frames)
     paused.store(silent, ordering: .relaxed)
     if let shared, let processingParams { shared.applyFaders(to: processingParams) }
     let sharing = shared?.isTelemetryActive ?? false
-    if sharing { shared?.publishCapture(state.input) }
     let publish = telemetry.enabled.load(ordering: .relaxed)
-    if publish {
-      telemetry.captureLevels.update(state.input)
-      telemetry.captureHistory.write(state.input)
-    } else if state.publishing {
+    if sharing || publish {
+      state.pipeline.withInput { captured in
+        if sharing { shared?.publishCapture(captured) }
+        if publish {
+          telemetry.captureLevels.update(captured)
+          telemetry.captureHistory.write(captured)
+        }
+      }
+    }
+    if !publish && state.publishing {
       // Just switched off: leave the meters at silence, not the last chunk.
       telemetry.captureLevels.clear()
       telemetry.playbackLevels.clear()
@@ -177,25 +189,34 @@ final class RenderEngine: Sendable {
         telemetry.playbackHistory.writeSilence(frames: frames)
       }
       if sharing {
-        shared?.publishPlaybackSilence(frames: frames, channels: state.output.channels)
+        shared?.publishPlaybackSilence(frames: frames, channels: state.pipeline.outputChannels)
       }
       return false
     }
 
-    do {
-      try state.pipeline.process(input: state.input, into: &state.output)
+    do throws(PipelineError) {
+      try state.pipeline.run()
     } catch {
-      _ = fault.withLockIfAvailable { fault in
-        if fault == nil { fault = error }
-      }
+      report(error)
       return false
     }
-    if publish {
-      telemetry.playbackLevels.update(state.output)
-      telemetry.playbackHistory.write(state.output)
+    if sharing || publish {
+      state.pipeline.withOutput { played in
+        if publish {
+          telemetry.playbackLevels.update(played)
+          telemetry.playbackHistory.write(played)
+        }
+        if sharing { shared?.publishPlayback(played) }
+      }
     }
-    if sharing { shared?.publishPlayback(state.output) }
     return true
+  }
+
+  /// Keep the first processing error for the control side.
+  private func report(_ error: PipelineError) {
+    _ = fault.withLockIfAvailable { fault in
+      if fault == nil { fault = error }
+    }
   }
 
   /// Swap in a pending pipeline (see `PipelineHandoff.adopt`) along with

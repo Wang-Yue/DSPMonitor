@@ -31,10 +31,10 @@ public final class APOProcessor: Sendable {
   /// The most frames one `process` call may carry.
   public let maxFrames: Int
 
+  /// The pipeline, which owns the working buffers the samples are
+  /// converted into and back out of.
   private struct State: Sendable {
     var pipeline: Pipeline
-    var input: AudioChunk
-    var output: AudioChunk
   }
 
   /// What the control side keeps about the running configuration.
@@ -75,11 +75,7 @@ public final class APOProcessor: Sendable {
     let pipeline = try control.builder.build(
       Self.passThrough(maxFrames: maxFrames), format: format, inheritingState: false)
     self.control = Mutex(control)
-    state = Mutex(
-      State(
-        pipeline: pipeline,
-        input: AudioChunk(frames: maxFrames, channels: format.channels),
-        output: AudioChunk(frames: maxFrames, channels: format.channels)))
+    state = Mutex(State(pipeline: pipeline))
   }
 
   deinit { shared?.releasePublisher(publisherID) }
@@ -158,15 +154,21 @@ public final class APOProcessor: Sendable {
     }
     let done: Bool? = state.withLockIfAvailable { state in
       _ = handoff.adopt(into: &state.pipeline)
-      state.input.validFrames = frames
-      for channel in 0..<channels {
-        state.input.withMutableChannel(channel) { destination in
-          if silent {
-            for i in 0..<frames { destination[i] = 0 }
-          } else {
-            for i in 0..<frames { destination[i] = PrcFmt(samples[i * channels + channel]) }
+      do throws(PipelineError) {
+        try state.pipeline.load(frames: frames) { chunk in
+          for channel in 0..<channels {
+            chunk.withMutableChannel(channel) { destination in
+              if silent {
+                for i in 0..<frames { destination[i] = 0 }
+              } else {
+                for i in 0..<frames { destination[i] = PrcFmt(samples[i * channels + channel]) }
+              }
+            }
           }
         }
+      } catch {
+        report(error)
+        return false
       }
       let sharing: SharedState? =
         if let shared, shared.isTelemetryActive, shared.claimPublisher(publisherID) {
@@ -175,19 +177,19 @@ public final class APOProcessor: Sendable {
           nil
         }
       shared?.applyFaders(to: processingParams)
-      sharing?.publishCapture(state.input)
+      if let sharing { state.pipeline.withInput { sharing.publishCapture($0) } }
       do throws(PipelineError) {
-        try state.pipeline.process(input: state.input, into: &state.output)
+        try state.pipeline.run()
       } catch {
-        _ = fault.withLockIfAvailable { fault in
-          if fault == nil { fault = error }
-        }
+        report(error)
         return false
       }
-      sharing?.publishPlayback(state.output)
-      for channel in 0..<channels {
-        state.output.withChannel(channel) { source in
-          for i in 0..<frames { samples[i * channels + channel] = Float(source[i]) }
+      state.pipeline.withOutput { result in
+        sharing?.publishPlayback(result)
+        for channel in 0..<channels {
+          result.withChannel(channel) { source in
+            for i in 0..<frames { samples[i * channels + channel] = Float(source[i]) }
+          }
         }
       }
       return true
@@ -197,6 +199,13 @@ public final class APOProcessor: Sendable {
       return false
     }
     return done
+  }
+
+  /// Keep the first processing error for the control side.
+  private func report(_ error: PipelineError) {
+    _ = fault.withLockIfAvailable { fault in
+      if fault == nil { fault = error }
+    }
   }
 
   private static func passThrough(maxFrames: Int) -> DSPConfiguration {
