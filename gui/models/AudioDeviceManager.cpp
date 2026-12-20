@@ -4,13 +4,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
-#include <algorithm> // for clamp, find_if
+#include <algorithm> // for find_if
 #include <utility>   // for move
 
 namespace {
 constexpr int kRefreshIntervalMs = 500;
-constexpr int kMinChunkSize = 64;
-constexpr int kMaxChunkSize = 16384;
 /// Ticks between rescans of the engine instances.
 constexpr int kInstanceScanTicks = 4;
 /// App-wide: which instance the app last controlled.
@@ -76,13 +74,11 @@ void AudioDeviceManager::adoptInstance(const std::string& instance) {
     if (!m_settings)
         return;
     m_settings->loadDevicePreferences();
-    // A Linux instance the app has not controlled yet: keep the sink and
-    // chunk size its configuration names, which is what the daemon runs.
+    // A Linux instance the app has not controlled yet: keep the sink its
+    // configuration names, which is what the daemon runs.
     if (canChooseDevice() && !instance.empty() && m_settings->deviceName.empty() && m_engine) {
         QJsonObject device = configuredDevice(m_engine->configPath());
         m_settings->deviceName = device.value("name").toString().toStdString();
-        if (device.contains("chunksize") && !EngineInstances::ownValue("chunksize").isValid())
-            m_settings->chunkSize = device.value("chunksize").toInt(m_settings->chunkSize);
     }
 }
 
@@ -137,16 +133,7 @@ void AudioDeviceManager::setDeviceName(const std::string& name) {
 }
 
 int AudioDeviceManager::chunkSize() const {
-    return m_settings ? m_settings->chunkSize : DeviceSettings::defaultChunkSize;
-}
-
-void AudioDeviceManager::setChunkSize(int frames) {
-    frames = std::clamp(frames, kMinChunkSize, kMaxChunkSize);
-    if (!m_settings || m_settings->chunkSize == frames)
-        return;
-    m_settings->chunkSize = frames;
-    m_settings->savePreferences();
-    notifyConfigChanged();
+    return m_engine ? m_engine->chunkSize() : 0;
 }
 
 bool AudioDeviceManager::followSystemVolume() const {

@@ -19,6 +19,9 @@ final class EngineSession {
   /// Builds every pipeline of this session, so a rebuilt pipeline can take
   /// over the running one's filter state.
   private var builder: PipelineBuilder
+  /// How the device's cycles are chunked; the pipeline is built for
+  /// `chunking.frames`.
+  let chunking: Chunking
 
   /// Why opening a session failed: the configuration cannot run at the
   /// device's format, or the device itself failed.
@@ -45,23 +48,26 @@ final class EngineSession {
     onEvent: @escaping @Sendable () -> Void
   ) throws(OpenError) {
     let device = config.device
+    let chunking = backend.chunking(deviceName: device.name, configured: device.chunksize)
     var builder = PipelineBuilder(processingParams: processingParams)
     let pipeline: Pipeline
     do {
-      pipeline = try builder.build(config, format: format, inheritingState: false)
+      pipeline = try builder.build(
+        Self.chunked(config, chunking), format: format, inheritingState: false)
     } catch {
       throw .configuration(error)
     }
 
-    let output = PlaybackQueue(channels: format.channels, chunkSize: device.chunkFrames)
+    let output = PlaybackQueue(channels: format.channels, chunkSize: chunking.maxFrames)
+    let followsCycles = if case .cycles = chunking { true } else { false }
     let render = RenderEngine(
       pipeline: pipeline, output: output,
       silence: Self.silenceDetector(device, sampleRate: format.sampleRate),
-      shared: shared, processingParams: processingParams)
+      followsCycles: followsCycles, shared: shared, processingParams: processingParams)
     let stream: any AudioStream
     do throws(BackendError) {
       stream = try backend.openStream(
-        deviceName: device.name, format: format, chunkSize: device.chunkFrames, output: output,
+        deviceName: device.name, format: format, chunkSize: chunking.frames, output: output,
         onEvent: onEvent, onInput: { input in render.render(input) })
       try stream.start()
     } catch {
@@ -71,6 +77,7 @@ final class EngineSession {
     self.config = config
     self.format = format
     self.builder = builder
+    self.chunking = chunking
     self.render = render
     self.output = output
     self.stream = stream
@@ -92,7 +99,8 @@ final class EngineSession {
   /// change).
   func reload(_ newConfig: DSPConfiguration, change: ConfigChange) throws {
     precondition(change < .device, "a device change needs a new session")
-    let pipeline = try builder.build(newConfig, format: format, inheritingState: true)
+    let pipeline = try builder.build(
+      Self.chunked(newConfig, chunking), format: format, inheritingState: true)
     render.collectRetired()
     render.install(pipeline)
     config = newConfig
@@ -104,13 +112,22 @@ final class EngineSession {
   /// `config` must already be validated for `newFormat`.
   func follow(_ newFormat: StreamFormat) throws -> Bool {
     guard newFormat.channels == format.channels else { return false }
-    let pipeline = try builder.build(config, format: newFormat, inheritingState: false)
+    let pipeline = try builder.build(
+      Self.chunked(config, chunking), format: newFormat, inheritingState: false)
     guard stream.follow(newFormat) else { return false }
     render.collectRetired()
     render.install(
       pipeline, silence: Self.silenceDetector(config.device, sampleRate: newFormat.sampleRate))
     format = newFormat
     return true
+  }
+
+  /// Frames per chunk as the device runs: the last cycle's when following
+  /// the cycles.
+  var chunkSize: Int {
+    guard case .cycles = chunking else { return chunking.frames }
+    let frames = render.cycleFrames
+    return frames > 0 ? frames : chunking.frames
   }
 
   /// Stop audio. Idempotent.
@@ -123,6 +140,15 @@ final class EngineSession {
   {
     SilenceDetector(
       thresholdDb: device.silenceThreshold ?? 0, timeoutSeconds: device.silenceTimeout ?? 0,
-      samplerate: sampleRate, chunksize: device.chunkFrames)
+      samplerate: sampleRate)
+  }
+
+  /// `config` with the chunk size the pipeline is built for.
+  private static func chunked(_ config: DSPConfiguration, _ chunking: Chunking)
+    -> DSPConfiguration
+  {
+    var config = config
+    config.device.chunksize = chunking.frames
+    return config
   }
 }

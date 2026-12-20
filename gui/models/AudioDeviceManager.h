@@ -1,6 +1,7 @@
 // The device the engine processes. The engine picks the format itself (the
 // device's own sample rate and channel count); the app only chooses which
-// device (on Linux) and the chunk size, and follows what the engine reports.
+// device (on Linux) and follows what the engine reports. The audio system
+// sets the chunk size.
 //
 // There is one engine per device (see EngineInstances): on Windows one per
 // playback device DSPMonitor is installed on, on Linux the default daemon
@@ -48,13 +49,14 @@ public:
     /// The chosen device's name; empty follows the default device.
     const std::string& deviceName() const;
     void setDeviceName(const std::string& name);
-    int chunkSize() const;
-    void setChunkSize(int frames);
     /// The main fader follows the device's own volume (per device).
     bool followSystemVolume() const;
     void setFollowSystemVolume(bool follow);
 
-    /// Latency the chunk size adds, at the current rate.
+    /// Frames per cycle the engine runs at, as the audio system sets it
+    /// (0 while it reports nothing).
+    int chunkSize() const;
+    /// How long one cycle lasts, at the current rate.
     double latencyMs() const;
 
     /// The engines there are, and the one the app controls.
@@ -71,7 +73,7 @@ public:
     std::function<void()> onConfigChanged;
 
 signals:
-    /// The user changed the device or chunk size: the configuration needs
+    /// The user changed the device: the configuration needs
     /// writing again.
     void configChanged();
     /// The engine's format or device changed.

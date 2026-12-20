@@ -19,7 +19,7 @@ import Testing
     return RenderEngine(
       pipeline: pipeline, output: PlaybackQueue(channels: 1, chunkSize: Self.frames),
       silence: SilenceDetector(
-        thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000, chunksize: Self.frames))
+        thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000))
   }
 
   /// Render one chunk of a constant `value`.

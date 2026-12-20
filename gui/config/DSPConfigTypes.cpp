@@ -321,8 +321,6 @@ DeviceSettings DeviceSettings::fromJson(const QJsonObject& json) {
     DeviceSettings d;
     if (json.contains("name") && json["name"].isString() && !json["name"].toString().isEmpty())
         d.name = json["name"].toString().toStdString();
-    if (json.contains("chunksize") && json["chunksize"].isDouble())
-        d.chunksize = json["chunksize"].toInt(defaultChunkSize);
     if (json.contains("silence_threshold"))
         d.silenceThreshold = json["silence_threshold"].toDouble();
     if (json.contains("silence_timeout"))
@@ -335,8 +333,6 @@ QJsonObject DeviceSettings::toJson() const {
     QJsonObject obj;
     if (name.has_value() && !name->empty())
         obj["name"] = QString::fromStdString(*name);
-    if (chunksize.has_value())
-        obj["chunksize"] = *chunksize;
     if (silenceThreshold.has_value())
         obj["silence_threshold"] = *silenceThreshold;
     if (silenceTimeout.has_value())

@@ -96,8 +96,6 @@ DSPConfiguration DSPEngineController::buildConfiguration() const {
     if (m_devices) {
         if (!m_devices->deviceName().empty())
             config.device.name = m_devices->deviceName();
-        if (AudioDeviceManager::canChooseDevice())
-            config.device.chunksize = m_devices->chunkSize();
         config.device.followSystemVolume = m_devices->followSystemVolume();
     }
     if (m_settings && m_settings->silenceTimeout > 0) {

@@ -145,6 +145,38 @@ extension AudioStream {
   public var systemVolume: SystemVolume? { nil }
 }
 
+/// How the engine cuts the device's IO cycles into processing chunks.
+public enum Chunking: Equatable, Sendable {
+  /// Gather the input into chunks of exactly this many frames. The backend
+  /// asks the device for cycles of that size.
+  case fixed(Int)
+  /// Process every cycle as it arrives, in pieces of at most `frames`:
+  /// the size the audio system says it runs at. Cycles up to `maxFrames`
+  /// must fit the playback queue.
+  case cycles(frames: Int, maxFrames: Int)
+
+  /// Frames per processing chunk: what the pipeline is built for.
+  public var frames: Int {
+    switch self {
+    case .fixed(let frames), .cycles(let frames, _): frames
+    }
+  }
+
+  /// The longest cycle the playback queue must hold.
+  public var maxFrames: Int {
+    switch self {
+    case .fixed(let frames): frames
+    case .cycles(let frames, let maxFrames): max(frames, maxFrames)
+    }
+  }
+}
+
+extension AudioBackend {
+  public func chunking(deviceName: String?, configured: Int?) -> Chunking {
+    .fixed(configured ?? DeviceSettings.defaultChunkSize)
+  }
+}
+
 /// Opaque handle for a system audio device list change subscription.
 public protocol AudioDeviceListWatcher: AnyObject, Sendable {}
 
@@ -162,7 +194,13 @@ public protocol AudioBackend: Sendable {
   /// The format `deviceName` (`nil` = default output) runs at now.
   func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat
 
+  /// How to chunk `deviceName`'s cycles; `configured` is the
+  /// configuration's chunk size, if it sets one. By default, fixed chunks
+  /// of that size.
+  func chunking(deviceName: String?, configured: Int?) -> Chunking
+
   /// Open `deviceName` for processing at `format` (from `currentFormat`).
+  /// `chunkSize` is `chunking(...).frames`.
   ///
   /// - Parameters:
   ///   - output: where the engine queues processed audio.

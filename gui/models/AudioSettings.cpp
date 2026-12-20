@@ -115,11 +115,7 @@ void AudioSettings::notifyChange() {
 }
 
 void AudioSettings::loadDevicePreferences() {
-    // Per engine instance: each filters its own device. A new instance
-    // takes the app-wide chunk size, but never another instance's device.
-    chunkSize = EngineInstances::value("chunksize", 1024).toInt();
-    if (chunkSize <= 0)
-        chunkSize = 1024;
+    // Per engine instance: each filters its own device.
     deviceName = EngineInstances::ownValue("deviceName").toString().toStdString();
     loadFollowSystemVolume();
 }
@@ -164,7 +160,6 @@ void AudioSettings::loadPreferences() {
 
 void AudioSettings::savePreferences() {
     QSettings s;
-    EngineInstances::setValue("chunksize", chunkSize);
     EngineInstances::setValue("deviceName", QString::fromStdString(deviceName));
     QVariantMap follow = EngineInstances::ownValue("followSystemVolume").toMap();
     QString device = QString::fromStdString(deviceName);

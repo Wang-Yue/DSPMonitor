@@ -22,8 +22,8 @@ own; this app never starts or stops it.
 - **One engine per device.** The picker at the top of the device view chooses
   which engine the app controls: on Windows each device the APO is installed
   on, on Linux the default daemon and each named instance
-  (`dspmonitor@<name>`). Every engine keeps its own pipeline, bypass, chunk
-  size and output device in the app, and its own configuration file. On
+  (`dspmonitor@<name>`). Every engine keeps its own pipeline, bypass
+  and output device in the app, and its own configuration file. On
   Windows, editing a device that still runs the shared `config.json` gives it
   its own file, so the other devices keep theirs.
 - **Bypass** (Space, or the toolbar button) writes a configuration without a
@@ -35,7 +35,7 @@ own; this app never starts or stops it.
 | Picker | The default daemon and each named instance | Each device `Install.cmd` installed it on |
 | Configuration | `~/.config/dspmonitor/config.json`; `devices/<name>.json` for a named instance | `%ProgramData%\DSPMonitor\devices\{guid}.json`, else `config.json` |
 | Device | Choose the instance's sink, or follow the default | The picked device |
-| Chunk size | Selectable | Set by the audio system |
+| Chunk size | Set by PipeWire | Set by the audio engine |
 
 ## Pipeline stages
 

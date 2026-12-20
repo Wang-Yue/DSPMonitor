@@ -58,8 +58,27 @@ struct PipeWireGraphState: Sendable {
   var clockRate: Int?
   var forcedRate: Int?
   var allowedRates: [Int] = []
+  /// `clock.quantum`, `clock.force-quantum` (0 = not forced) and
+  /// `clock.max-quantum`, from the same metadata.
+  var quantum: Int?
+  var forcedQuantum: Int?
+  var maxQuantum: Int?
   /// The daemon went away; every stream on this connection is dead.
   var isBroken = false
+
+  /// Frames per cycle the graph runs at, as far as the settings tell:
+  /// the forced quantum, else the default one. Clients that ask for
+  /// lower latency can make cycles shorter while they run.
+  var cycleFrames: Int {
+    if let forcedQuantum, forcedQuantum > 0 { return forcedQuantum }
+    if let quantum, quantum > 0 { return quantum }
+    return Self.defaultQuantum
+  }
+
+  /// PipeWire's own defaults, while the settings say nothing.
+  static let defaultQuantum = 1024
+  /// The longest cycle PipeWire runs (its default `clock.quantum-limit`).
+  static let quantumLimit = 8192
 
   /// Sinks in a stable order (by id).
   var orderedSinks: [PipeWireSink] { sinks.values.sorted { $0.id < $1.id } }

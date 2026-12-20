@@ -139,7 +139,7 @@ private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
       format: StreamFormat(sampleRate: 48000, channels: 1), processingParams: params)
     let engine = RenderEngine(
       pipeline: pipeline, output: PlaybackQueue(channels: 1, chunkSize: frames),
-      silence: SilenceDetector(thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000, chunksize: frames),
+      silence: SilenceDetector(thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000),
       shared: shared, processingParams: params)
     shared.setFaders([.init(volume: -10, mute: false)])
     shared.beatViewer()

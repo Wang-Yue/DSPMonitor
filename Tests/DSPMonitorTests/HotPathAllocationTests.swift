@@ -443,11 +443,11 @@ struct HotPathAllocationTests {
 
   @Test func SilenceDetection_AllocationFree() {
     var detector = SilenceDetector(
-      thresholdDb: -60, timeoutSeconds: 1, samplerate: 48000, chunksize: 1024)
+      thresholdDb: -60, timeoutSeconds: 1, samplerate: 48000)
     let chunks = makeRandomChunks(count: 32, channels: 2, frames: 1024)
     let chunkCount = chunks.count
     assertAllocationFree(label: "Silence detection") { i in
-      _ = detector.isSilent(afterPeakDb: chunks[i % chunkCount].peakDB())
+      _ = detector.isSilent(afterPeakDb: chunks[i % chunkCount].peakDB(), frames: 1024)
     }
   }
 

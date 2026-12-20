@@ -1,9 +1,11 @@
 // The real-time half of the engine.
 //
 // `RenderEngine.render(_:)` runs on the device's input IO thread, once per
-// IO cycle. It gathers the input channels into a chunk, and for every full
-// chunk runs silence detection and the pipeline and queues the result for
-// the device's output callback.
+// IO cycle. It gathers the input channels into a chunk, and for every chunk
+// runs silence detection and the pipeline and queues the result for the
+// device's output callback. With fixed chunking a chunk is always full
+// (cycles are gathered until it is); when following the cycles, every
+// cycle is processed at once, cut into pieces no longer than the chunk.
 //
 // Real-time rules on that thread: no allocation, no blocking, no logging,
 // no system calls. Every piece of shared state is therefore either atomic
@@ -50,7 +52,8 @@ final class Telemetry: Sendable {
 final class RenderEngine: Sendable {
   private struct State: Sendable {
     var pipeline: Pipeline
-    /// The chunk being gathered (`validFrames` is always the full chunk).
+    /// The chunk being gathered (with fixed chunking `validFrames` is
+    /// always the full chunk).
     var input: AudioChunk
     /// Frames of `input` gathered so far.
     var filled = 0
@@ -70,7 +73,11 @@ final class RenderEngine: Sendable {
   private let shared: SharedState?
   private let processingParams: ProcessingParameters?
   private let chunkSize: Int
+  /// Process every cycle at once instead of gathering full chunks.
+  private let followsCycles: Bool
   private let channels: Int
+  /// Frames in the last IO cycle.
+  private let lastCycleFrames = Atomic<Int>(0)
 
   private let cycleCount = Atomic<Int>(0)
   private let droppedFrames = Atomic<Int>(0)
@@ -79,8 +86,10 @@ final class RenderEngine: Sendable {
 
   init(
     pipeline: Pipeline, output: PlaybackQueue, silence: SilenceDetector,
-    shared: SharedState? = nil, processingParams: ProcessingParameters? = nil
+    followsCycles: Bool = false, shared: SharedState? = nil,
+    processingParams: ProcessingParameters? = nil
   ) {
+    self.followsCycles = followsCycles
     self.shared = shared
     self.processingParams = processingParams
     let chunkSize = pipeline.framesPerChunk
@@ -103,9 +112,21 @@ final class RenderEngine: Sendable {
   /// Process one input IO cycle.
   func render(_ input: borrowing InputBuffers) {
     cycleCount.wrappingAdd(1, ordering: .relaxed)
+    lastCycleFrames.store(input.frames, ordering: .relaxed)
     let done: Void? = state.withLockIfAvailable { state in
       adoptPendingPipeline(&state)
       var offset = 0
+      if followsCycles {
+        while offset < input.frames {
+          let count = min(chunkSize, input.frames - offset)
+          state.filled = 0
+          state.input.validFrames = count
+          gather(input, from: offset, count: count, into: &state)
+          offset += count
+          processChunk(&state)
+        }
+        return
+      }
       while offset < input.frames {
         let count = min(chunkSize - state.filled, input.frames - offset)
         gather(input, from: offset, count: count, into: &state)
@@ -140,7 +161,8 @@ final class RenderEngine: Sendable {
   }
 
   private func processChunk(_ state: inout State) {
-    let silent = state.silence.isSilent(afterPeakDb: state.input.peakDB())
+    let frames = state.input.validFrames
+    let silent = state.silence.isSilent(afterPeakDb: state.input.peakDB(), frames: frames)
     paused.store(silent, ordering: .relaxed)
     output.isPaused = silent
     if let shared, let processingParams { shared.applyFaders(to: processingParams) }
@@ -159,10 +181,10 @@ final class RenderEngine: Sendable {
     if silent {
       if publish {
         telemetry.playbackLevels.clear()
-        telemetry.playbackHistory.writeSilence(frames: chunkSize)
+        telemetry.playbackHistory.writeSilence(frames: frames)
       }
       if sharing {
-        shared?.publishPlaybackSilence(frames: chunkSize, channels: state.output.channels)
+        shared?.publishPlaybackSilence(frames: frames, channels: state.output.channels)
       }
       return
     }
@@ -211,6 +233,9 @@ final class RenderEngine: Sendable {
   func takeFault() -> PipelineError? {
     fault.withLock { $0.take() }
   }
+
+  /// Frames in the last IO cycle (0 before the first).
+  var cycleFrames: Int { lastCycleFrames.load(ordering: .relaxed) }
 
   /// IO cycles seen so far (the stall watchdog's heartbeat).
   var cycles: Int { cycleCount.load(ordering: .relaxed) }

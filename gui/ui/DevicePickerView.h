@@ -4,7 +4,7 @@
 // one the app controls. On Windows that is a playback device DSPMonitor is
 // installed on. On Linux it is a daemon (the default one or a named
 // instance), a filter in front of one sink: pick the sink (or follow the
-// default) and the chunk size.
+// default). The audio system sets the chunk size.
 
 #ifndef DEVICE_PICKER_VIEW_H
 #define DEVICE_PICKER_VIEW_H
@@ -42,13 +42,12 @@ private:
 
     QComboBox* m_instanceCombo = nullptr;
     QComboBox* m_deviceCombo = nullptr;
-    QComboBox* m_chunkCombo = nullptr;
     QCheckBox* m_followVolumeCheck = nullptr;
-    QLabel* m_latencyLabel = nullptr;
 
     QLabel* m_stateLabel = nullptr;
     QLabel* m_engineDeviceLabel = nullptr;
     QLabel* m_formatLabel = nullptr;
+    QLabel* m_chunkLabel = nullptr;
     QLabel* m_configPathLabel = nullptr;
     QLabel* m_configMessageLabel = nullptr;
 

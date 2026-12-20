@@ -125,25 +125,6 @@ void DevicePickerView::setupUi() {
         deviceForm->addRow(makeNote(tr("DSPMonitor processes everything played on this device. "
                                        "\"Follow default\" moves with the system's default output."),
                                     deviceGroup));
-
-        auto chunkRow = new QHBoxLayout();
-        m_chunkCombo = new QComboBox(deviceGroup);
-        for (int size : {64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384})
-            m_chunkCombo->addItem(tr("%1 frames").arg(size), size);
-        connect(m_chunkCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-            if (m_refreshing || !m_devices || index < 0)
-                return;
-            m_devices->setChunkSize(m_chunkCombo->itemData(index).toInt());
-        });
-        chunkRow->addWidget(m_chunkCombo);
-        m_latencyLabel = new QLabel(deviceGroup);
-        m_latencyLabel->setFont(monoFont);
-        chunkRow->addWidget(m_latencyLabel);
-        chunkRow->addStretch();
-        deviceForm->addRow(tr("Chunk Size:"), chunkRow);
-        deviceForm->addRow(makeNote(tr("Frames processed at a time. Smaller chunks lower the latency "
-                                       "and cost more processor time."),
-                                    deviceGroup));
     }
 
     m_followVolumeCheck = new QCheckBox(tr("Main fader follows system volume"), deviceGroup);
@@ -173,6 +154,16 @@ void DevicePickerView::setupUi() {
     m_formatLabel = new QLabel(engineGroup);
     m_formatLabel->setFont(monoFont);
     engineForm->addRow(tr("Format:"), m_formatLabel);
+    m_chunkLabel = new QLabel(engineGroup);
+    m_chunkLabel->setFont(monoFont);
+    engineForm->addRow(tr("Chunk Size:"), m_chunkLabel);
+#if defined(_WIN32)
+    engineForm->addRow(makeNote(tr("Frames per cycle, as the Windows audio engine runs the device."), engineGroup));
+#else
+    engineForm->addRow(makeNote(tr("Frames per cycle, as PipeWire runs the graph. DSPMonitor processes each "
+                                   "cycle as it comes and adds no latency of its own."),
+                                engineGroup));
+#endif
     m_configPathLabel = new QLabel(engineGroup);
     m_configPathLabel->setFont(monoFont);
     m_configPathLabel->setWordWrap(true);
@@ -241,15 +232,6 @@ void DevicePickerView::refreshDevices() {
         m_deviceCombo->setCurrentIndex(m_deviceCombo->findData(QString::fromStdString(chosen)));
     }
 
-    if (m_chunkCombo) {
-        int index = m_chunkCombo->findData(m_devices->chunkSize());
-        if (index < 0) {
-            m_chunkCombo->addItem(tr("%1 frames").arg(m_devices->chunkSize()), m_devices->chunkSize());
-            index = m_chunkCombo->count() - 1;
-        }
-        m_chunkCombo->setCurrentIndex(index);
-    }
-
     m_refreshing = false;
 }
 
@@ -266,8 +248,6 @@ void DevicePickerView::refreshStatus() {
         m_refreshing = false;
     }
 
-    if (m_latencyLabel)
-        m_latencyLabel->setText(tr("≈ %1 ms").arg(m_devices->latencyMs(), 0, 'f', 1));
 
     StateUpdate status = engine ? engine->getStatus() : StateUpdate{};
     m_stateLabel->setText(stateText(status.state));
@@ -279,6 +259,11 @@ void DevicePickerView::refreshStatus() {
     m_formatLabel->setText(m_devices->hasFormat()
                                ? tr("%1 Hz · %2 ch").arg(m_devices->sampleRate()).arg(m_devices->channels())
                                : tr("—"));
+    m_chunkLabel->setText(connected && m_devices->chunkSize() > 0 && m_devices->hasFormat()
+                              ? tr("%1 frames · ≈ %2 ms")
+                                    .arg(m_devices->chunkSize())
+                                    .arg(m_devices->latencyMs(), 0, 'f', 1)
+                              : tr("—"));
     m_configPathLabel->setText(engine ? QString::fromStdString(engine->configPath()) : QString());
 
     if (!connected) {

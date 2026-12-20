@@ -45,6 +45,16 @@ public struct PipeWireBackend: AudioBackend {
     return StreamFormat(sampleRate: graph.rate(of: sink), channels: sink.channels)
   }
 
+  /// PipeWire sets the cycle size: every cycle is processed as it
+  /// arrives, and the configured chunk size is ignored. The pipeline is
+  /// built for the graph's quantum.
+  public func chunking(deviceName: String?, configured: Int?) -> Chunking {
+    let graph = try? PipeWireConnection.current().graph.snapshot
+    let frames = graph?.cycleFrames ?? PipeWireGraphState.defaultQuantum
+    let longest = max(graph?.maxQuantum ?? 0, PipeWireGraphState.quantumLimit)
+    return .cycles(frames: frames, maxFrames: longest)
+  }
+
   public func openStream(
     deviceName: String?,
     format: StreamFormat,

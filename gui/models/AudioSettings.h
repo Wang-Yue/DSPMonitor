@@ -18,7 +18,6 @@ public:
     /// The device the engine processes (Linux: a sink's node name); empty
     /// follows the default device.
     std::string deviceName;
-    int chunkSize = DeviceSettings::defaultChunkSize;
     /// The main fader follows the device's own volume; per device (see
     /// loadFollowSystemVolume).
     bool followSystemVolume = false;
@@ -63,8 +62,8 @@ public:
     void setMuted(bool muted, Fader fader);
 
     void loadPreferences();
-    /// Re-read the device and chunk size, which each engine instance has
-    /// its own of (see EngineInstances).
+    /// Re-read the device, which each engine instance has its own of (see
+    /// EngineInstances).
     void loadDevicePreferences();
     /// Re-read `followSystemVolume` for the current `deviceName`.
     void loadFollowSystemVolume();

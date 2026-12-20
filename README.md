@@ -164,8 +164,7 @@ the pipeline and writes it to the engine's `config.json`. It also shows
 levels, spectrum, the engine's state and its log, and works the volume faders
 through a [shared control block](#shared-control-block). A picker chooses the engine
 to control: a device the APO runs on, or the default daemon or a named
-instance, each with its own pipeline. On Linux it also picks the output device
-and chunk size. The engine keeps running without the app; the
+instance, each with its own pipeline. On Linux it also picks the output device. The engine keeps running without the app; the
 app never starts or stops it.
 
 `make` and `make install` build and install it on Linux, and the Windows
@@ -178,8 +177,7 @@ On Linux and Windows the pipeline is a JSON file. A minimal one:
 ```json
 {
   "device": {
-    "name": "USB DAC",
-    "chunksize": 1024
+    "name": "USB DAC"
   },
   "filters": {},
   "mixers": {},
@@ -187,14 +185,14 @@ On Linux and Windows the pipeline is a JSON file. A minimal one:
 }
 ```
 
-- **`device`** names one output device and sets the processing chunk size in
-  frames.
+- **`device`** names one output device. The audio system sets the chunk
+  size on Linux and Windows: the engine processes each PipeWire cycle or APO
+  call as it comes, whatever its length.
   - On Linux, `name` is matched against a sink's description (as shown in
     Sound Settings) or its `node.name`. Without a name, the filter follows the
     default sink and moves when the default changes.
   - On Windows the section is optional and only `follow_system_volume` is
-    read. The APO is attached to devices by the installer, and the audio
-    engine sets the chunk size.
+    read. The APO is attached to devices by the installer.
   - **`follow_system_volume`** (default `false`) makes the main fader follow
     the device's own volume and mute (see [System volume](#system-volume)).
 - **`filters`** and **`mixers`** define named processing blocks. Filters are
@@ -434,7 +432,9 @@ Only the code that moves audio in and out differs.
    buffer in ms, µs, s, samples or mm, with an optional Thiran all-pass for
    the fraction of a sample. A `conv` is an FIR filter with zero latency: uniformly
    partitioned overlap-add convolution, with one segment per chunk and
-   one `RealFFT<Double>` forward and inverse transform per chunk. Its coefficients come
+   one `RealFFT<Double>` forward and inverse transform per chunk. A call shorter
+   than a segment is exact too: it is added to the block in progress, so the
+   output never waits for a full segment. Its coefficients come
    inline, from one channel of a WAV file, or from a raw file (binary
    integer or float samples, or text). The channels of a step share one
    transformed impulse response.
@@ -469,6 +469,14 @@ streams instead of two IOProcs:
              ▼
           USB DAC
 ```
+
+There are no fixed chunks on Linux. PipeWire picks the cycle length (its
+quantum, `clock.quantum` or `clock.force-quantum` in the settings metadata),
+and the render engine processes each cycle as it arrives, so the playback
+side gets it in the same cycle and the filter adds no latency. The pipeline
+is built for the quantum seen when the session opens; when the quantum
+changes later, the filters keep running (a convolution handles any call
+length), and a cycle longer than the build size is processed in pieces.
 
 On Windows, the audio engine calls the APO with interleaved `Float32`
 buffers at a fixed format and processes them in place, so there is no ring.

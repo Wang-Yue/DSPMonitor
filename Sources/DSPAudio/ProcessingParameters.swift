@@ -74,30 +74,32 @@ public final class ProcessingParameters: Sendable {
   }
 }
 
-/// Counts consecutive silent chunks against a dB threshold and reports the
-/// state the engine should be in (`.running` or `.paused`).
+/// Counts how long the capture signal stays at or below a dB threshold
+/// and reports the state the engine should be in (`.running` or
+/// `.paused`). Chunks may have any length.
 public struct SilenceDetector: Sendable {
-  private let limitChunks: Int
+  private let limitFrames: Int
   private let thresholdDb: Double
-  private var silentChunks = 0
+  private var silentFrames = 0
 
-  public init(thresholdDb: Double, timeoutSeconds: Double, samplerate: Int, chunksize: Int) {
+  public init(thresholdDb: Double, timeoutSeconds: Double, samplerate: Int) {
     self.thresholdDb = thresholdDb
-    if timeoutSeconds > 0, chunksize > 0 {
-      limitChunks = Int((timeoutSeconds * Double(samplerate) / Double(chunksize)).rounded())
+    if timeoutSeconds > 0, samplerate > 0 {
+      limitFrames = max(Int((timeoutSeconds * Double(samplerate)).rounded()), 1)
     } else {
-      limitChunks = 0
+      limitFrames = 0
     }
   }
 
-  /// `true` when the signal has been below the threshold for the timeout.
-  public mutating func isSilent(afterPeakDb peakDb: Double) -> Bool {
-    guard limitChunks > 0 else { return false }
+  /// `true` when the signal has been below the threshold for the timeout,
+  /// after a chunk of `frames` frames peaking at `peakDb`.
+  public mutating func isSilent(afterPeakDb peakDb: Double, frames: Int) -> Bool {
+    guard limitFrames > 0 else { return false }
     if peakDb > thresholdDb {
-      silentChunks = 0
+      silentFrames = 0
       return false
     }
-    if silentChunks < limitChunks { silentChunks += 1 }
-    return silentChunks >= limitChunks
+    if silentFrames < limitFrames { silentFrames += frames }
+    return silentFrames >= limitFrames
   }
 }

@@ -398,6 +398,13 @@ private let metadataProperty:
       graph.update { state in
         if key == nil || key == "clock.rate" { state.clockRate = value.flatMap { Int($0) } }
         if key == nil || key == "clock.force-rate" { state.forcedRate = value.flatMap { Int($0) } }
+        if key == nil || key == "clock.quantum" { state.quantum = value.flatMap { Int($0) } }
+        if key == nil || key == "clock.force-quantum" {
+          state.forcedQuantum = value.flatMap { Int($0) }
+        }
+        if key == nil || key == "clock.max-quantum" {
+          state.maxQuantum = value.flatMap { Int($0) }
+        }
         if key == nil || key == "clock.allowed-rates" {
           state.allowedRates = parsePositions(value).compactMap { Int($0) }
         }

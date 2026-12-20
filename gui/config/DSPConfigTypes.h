@@ -155,13 +155,9 @@ struct ConfigError {
 /// The `device` section: which device the engine processes and how. The
 /// sample rate and channel count come from the device itself.
 struct DeviceSettings {
-    static constexpr int defaultChunkSize = 1024;
     /// The device to process (Linux: a sink's node name); unset follows the
     /// default device.
     std::optional<std::string> name;
-    /// Frames per processing chunk. Unset on Windows, where the audio
-    /// engine decides.
-    std::optional<int> chunksize;
     /// Pause processing after `silenceTimeout` seconds below this level (dB).
     std::optional<double> silenceThreshold;
     std::optional<double> silenceTimeout;
@@ -172,7 +168,7 @@ struct DeviceSettings {
     static DeviceSettings fromJson(const QJsonObject& json);
 
     bool operator==(const DeviceSettings& o) const {
-        return name == o.name && chunksize == o.chunksize && silenceThreshold == o.silenceThreshold &&
+        return name == o.name && silenceThreshold == o.silenceThreshold &&
                silenceTimeout == o.silenceTimeout && followSystemVolume == o.followSystemVolume;
     }
     bool operator!=(const DeviceSettings& o) const { return !(*this == o); }

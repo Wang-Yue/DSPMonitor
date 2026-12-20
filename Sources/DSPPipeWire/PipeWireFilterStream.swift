@@ -9,7 +9,8 @@
 // sink (its default-sink streams and streams that pick it by name) through
 // it. The playback stream (`PW_STREAM_FLAG_TRIGGER`) plays to the sink and
 // only runs when the capture side triggers it, so input and output happen
-// in the same graph cycle: no extra latency beyond the engine's chunk.
+// in the same graph cycle: the engine processes each cycle as it comes, so
+// it adds no latency.
 //
 // Both streams are planar F32 with the sink's channels and positions and
 // no rate, so they run at whatever rate the graph runs at. When the graph
