@@ -48,6 +48,7 @@ private slots:
     void onSidebarItemClicked(QTreeWidgetItem* item, int column);
     void onPipelineChanged();
     void onEngineStatusChanged(ProcessingState state);
+    void updateSampleRateBadge();
     void updateBypassDisplay();
     void toggleMiniPlayer();
     void toggleMute();

@@ -236,11 +236,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             });
 
     connect(m_devices.get(), &AudioDeviceManager::configChanged, this, [this]() {
-        if (m_sampleRateBadge) {
-            m_sampleRateBadge->setText(QString("%1 Hz").arg(m_devices->sampleRate()));
-        }
+        updateSampleRateBadge();
         updateStatusBar();
     });
+    connect(m_devices.get(), &AudioDeviceManager::formatChanged, this, &MainWindow::updateSampleRateBadge);
     connect(m_settings.get(), &AudioSettings::settingsChanged, this, [this]() {
         updateMuteDisplay();
         updateVolumeDisplay();
@@ -820,11 +819,17 @@ void MainWindow::updateBypassDisplay() {
 
 void MainWindow::onEngineStatusChanged(ProcessingState state) {
     Q_UNUSED(state);
-    if (m_sampleRateBadge) {
-        m_sampleRateBadge->setText(QString("%1 Hz").arg(m_devices->sampleRate()));
-    }
+    updateSampleRateBadge();
     updateStatusBar();
     updateTrayMenu();
+}
+
+/// The rate the engine reports for its device, as the device panel shows it.
+void MainWindow::updateSampleRateBadge() {
+    if (!m_sampleRateBadge)
+        return;
+    m_sampleRateBadge->setText(m_devices->hasFormat() ? QString("%1 Hz").arg(m_devices->sampleRate())
+                                                      : QString::fromUtf8("—"));
 }
 
 void MainWindow::setupToolbar() {
@@ -843,7 +848,7 @@ void MainWindow::setupToolbar() {
     toolBar->addWidget(m_startStopBtn);
     updateBypassDisplay();
 
-    m_sampleRateBadge = new QLabel("48000 Hz", this);
+    m_sampleRateBadge = new QLabel(QString::fromUtf8("—"), this);
     m_sampleRateBadge->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_sampleRateBadge->setAlignment(Qt::AlignCenter);
     m_sampleRateBadge->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
