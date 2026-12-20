@@ -162,14 +162,6 @@ public enum Chunking: Equatable, Sendable {
     }
   }
 
-  /// For a backend that asked the device for `requested`-frame cycles:
-  /// fixed chunks if it `granted` that size (or won't say), else its
-  /// cycles, with room in the playback queue for either size.
-  public static func requested(_ requested: Int, granted: Int?) -> Chunking {
-    guard let granted, granted != requested else { return .fixed(requested) }
-    return .cycles(frames: granted, maxFrames: max(requested, granted))
-  }
-
   /// The longest cycle the playback queue must hold.
   public var maxFrames: Int {
     switch self {

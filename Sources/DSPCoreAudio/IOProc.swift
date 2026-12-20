@@ -102,23 +102,15 @@ final class IOProc {
   private let procID: AudioDeviceIOProcID
   private var running = false
 
-  /// An IOProc that reads the device's input. `channelOffset` is the device
-  /// channel exposed as channel 0 of `InputBuffers`.
+  /// An IOProc that reads the device's input and fills its output in the
+  /// same call. `channelOffset` is the device input channel exposed as
+  /// channel 0 of `InputBuffers`.
   convenience init(
     device: AudioDeviceID, channelOffset: Int,
-    input: @escaping @Sendable (borrowing InputBuffers) -> Void
+    io: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) throws(BackendError) {
-    try unsafe self.init(device: device) { _, inputList, _, _, _ in
-      unsafe input(makeInputBuffers(inputList, channelOffset: channelOffset))
-    }
-  }
-
-  /// An IOProc that fills the device's output.
-  convenience init(
-    device: AudioDeviceID, output: @escaping @Sendable (borrowing OutputBuffers) -> Void
-  ) throws(BackendError) {
-    try unsafe self.init(device: device) { _, _, _, outputList, _ in
-      unsafe output(OutputBuffers(outputList))
+    try unsafe self.init(device: device) { _, inputList, _, outputList, _ in
+      unsafe io(makeInputBuffers(inputList, channelOffset: channelOffset), OutputBuffers(outputList))
     }
   }
 

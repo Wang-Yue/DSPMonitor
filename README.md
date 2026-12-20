@@ -393,32 +393,31 @@ Only the code that moves audio in and out differs.
  apps ──▶ output device ──▶ process tap (muted, excludes DSPMonitor)
                                    │
                                    ▼  private aggregate device
-                        ┌──────────────────────┐
-  capture HAL IO thread │ RenderEngine.render  │  gather tap channels into
-                        │   ├ silence detector │  fixed-size chunks
+                        ┌──────────────────────┐   (tap + the output device)
+  aggregate HAL IO      │ RenderEngine.render  │  tap channels, one cycle
+  thread, one IOProc    │   ├ silence detector │  at a time
                         │   └ Pipeline.process │  volume → filters → mixers
-                        └──────────┬───────────┘
+                        │          ▼           │
+                        │  SampleRing → copy   │  into the same cycle's
+                        └──────────┬───────────┘  output buffers
                                    ▼
-                     SampleRing  (lock-free SPSC FIFO, 8 chunks)
-                                   │
-                                   ▼
- playback HAL IO thread   PlaybackQueue → copy  ──▶ output device
+                             output device
 ```
 
 1. **Capture.** `CoreAudioTap` creates a private process tap on the selected
    output device and wraps it in a private aggregate device. The tap mutes the
    device's original output and excludes DSPMonitor's own process, so only the
    processed signal is heard and playback is never captured again, even when
-   capture and playback use the same device. A block-based IOProc on the
-   aggregate device delivers each IO cycle to `RenderEngine.render` on the
-   HAL's real-time thread.
+   capture and playback use the same device. The aggregate's main
+   sub-device is the output device itself, so its one block-based IOProc
+   gets the tapped input and the device's output buffers in the same call,
+   on the HAL's real-time thread.
 2. **Chunking.** The tap delivers interleaved `Float32`. The render engine
-   gathers the tapped channels into a planar `AudioChunk` of `Double`
-   samples, `chunksize` frames long. Each full chunk is checked by the silence
-   detector, then processed. Both devices are asked for IO buffers of that
-   size, so each cycle is normally one chunk. If the output device grants
-   another size, the engine builds the pipeline for it and processes each
-   cycle as it comes, as on Linux.
+   copies the tapped channels into a planar `AudioChunk` of `Double`
+   samples and processes each cycle as it comes, as on Linux. The aggregate
+   is asked for IO buffers of `chunksize` frames, and the pipeline is built
+   for that size (or for the size the device grants, if it refuses). The
+   silence detector checks every cycle before it is processed.
 3. **Processing.** `Pipeline.process` applies the master volume, then runs the
    configured steps in order:
    - **Filter steps** run a chain of filters on one channel.
@@ -441,14 +440,17 @@ Only the code that moves audio in and out differs.
    inline, from one channel of a WAV file, or from a raw file (binary
    integer or float samples, or text). The channels of a step share one
    transformed impulse response.
-4. **Hand-off.** The processed chunk is written to a `SampleRing`, a
-   lock-free single-producer/single-consumer FIFO whose capacity is eight
-   chunks. Frames that don't fit are dropped and counted.
-5. **Playback.** A second IOProc, on the playback device's IO thread, copies
-   whole cycles out of the ring into the device's buffers. If a full cycle
-   isn't available yet, it plays silence and counts an underrun. While the
-   silence detector reports silence, playback is paused: the ring is drained
-   and the device outputs zeros.
+4. **Playback.** The processed cycle is written to a `SampleRing` (the
+   lock-free FIFO the Linux backend also uses), and the same IOProc call
+   copies it straight into the output buffers, so it plays in the cycle it
+   was captured in. If a full cycle isn't there, it plays silence and counts
+   an underrun. While the silence detector reports silence, playback is
+   paused: the ring is drained and the device outputs zeros.
+
+   The engine adds no buffering. What remains is Core Audio's own round
+   trip from a tap's input to the same call's output, about two IO buffers:
+   measured at 48 kHz, 384 frames (8 ms) with 128-frame buffers and 1153
+   frames (24 ms) with 512-frame ones.
 
 There is no sample-rate conversion. The pipeline runs at the device's own
 rate and channel count, read when the session opens. DSPMonitor never sets
@@ -458,7 +460,7 @@ new one (see *Session lifecycle and monitoring*).
 ### Linux and Windows
 
 On Linux, the same `RenderEngine` and `SampleRing` sit between two PipeWire
-streams instead of two IOProcs:
+streams instead of in one IOProc:
 
 ```
  apps ──▶ USB DAC (as chosen in Sound Settings)
@@ -497,8 +499,7 @@ Swift exports in `DSPMonitorAPO`.
 
 | Context | Runs | Touches |
 |---|---|---|
-| Capture HAL IO thread | `RenderEngine.render`, the pipeline | render state (try-lock), ring producer side, atomics |
-| Playback HAL IO thread | `PlaybackStream` via `PlaybackQueue.beginCycle` | ring consumer side, atomics |
+| Aggregate HAL IO thread | `RenderEngine.render`, the pipeline, then `PlaybackQueue.beginCycle` and the copy out | render state (try-lock), both sides of the ring, atomics |
 | `SwiftDSPEngine` actor | start/stop, config reload, 100 ms monitor | `EngineSession`, the control side of every mailbox |
 | Main actor (app) | SwiftUI, `DSPEngineController`, `MonitoringController` | sends configurations through the `DSPEngine` actor facade; faders, state and signal go through an in-memory shared block (`ControlLink`) |
 
@@ -619,10 +620,11 @@ scopes and the VU ballistics, away from the audio threads.
 ### Session lifecycle and monitoring
 
 An `EngineSession` owns one run on one device format: the backend's
-`AudioStream` (on macOS the tap's capture IOProc and the device's playback
-IOProc), the `PlaybackQueue` between them, and the render engine. Playback
-starts before capture, and capture stops before playback, so the producer
-never feeds a stopped consumer.
+`AudioStream` (on macOS the tap's aggregate device and its IOProc; on Linux
+the capture and playback streams), the `PlaybackQueue` between capture and
+playback, and the render engine. Where they are separate, playback starts
+before capture, and capture stops before playback, so the producer never
+feeds a stopped consumer.
 
 Opening a session is two-stage. `ConfigLoader.parse` checks everything that
 doesn't depend on the device; `ConfigLoader.validate(_:for:)` then walks the

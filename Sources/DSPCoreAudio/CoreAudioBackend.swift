@@ -29,23 +29,23 @@ public struct CoreAudioBackend: AudioBackend {
     return format
   }
 
-  /// Ask the device for IO buffers of the configured chunk size. Core Audio
-  /// sets the buffer size per process, so the device normally grants it and
-  /// the chunks stay fixed. If it grants another size, follow the cycles it
-  /// runs instead of gathering chunks that don't line up with them.
+  /// Process every cycle as it comes: the stream plays each cycle's
+  /// output in the same IO call, so a chunk that waited for more input
+  /// would add latency. The pipeline is built for the configured chunk
+  /// size, which the stream asks the device for. Core Audio sets the buffer
+  /// size per process, so it is normally granted; if not, the pipeline is
+  /// built for the size the device runs.
   public func chunking(deviceName: String?, configured: Int?) -> Chunking {
     let requested = configured ?? DeviceSettings.defaultChunkSize
-    guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
-      return .fixed(requested)
+    var frames = requested
+    if let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) {
+      CoreAudioDevice.setBufferFrameSize(device, requested, scope: .output)
+      if let granted = CoreAudioDevice.bufferFrameSize(device, scope: .output), granted != requested {
+        logger.warning("Device runs \(granted)-frame buffers instead of \(requested)")
+        frames = granted
+      }
     }
-    CoreAudioDevice.setBufferFrameSize(device, requested, scope: .output)
-    let granted = CoreAudioDevice.bufferFrameSize(device, scope: .output)
-    let chunking = Chunking.requested(requested, granted: granted)
-    if case .cycles(let frames, _) = chunking {
-      logger.warning(
-        "Device runs \(frames)-frame buffers instead of \(requested); processing each cycle as it comes")
-    }
-    return chunking
+    return .cycles(frames: frames, maxFrames: max(requested, frames))
   }
 
   public func openStream(
