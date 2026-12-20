@@ -2,6 +2,9 @@
 
 import DSPBackend
 import DSPConfig
+import DSPLogging
+
+private let logger = Logger(label: "dsp.backend")
 
 public struct CoreAudioBackend: AudioBackend {
   public let name = "coreaudio"
@@ -24,6 +27,25 @@ public struct CoreAudioBackend: AudioBackend {
       throw .initializationFailed("Output device '\(deviceName ?? "default")' reports no usable format")
     }
     return format
+  }
+
+  /// Ask the device for IO buffers of the configured chunk size. Core Audio
+  /// sets the buffer size per process, so the device normally grants it and
+  /// the chunks stay fixed. If it grants another size, follow the cycles it
+  /// runs instead of gathering chunks that don't line up with them.
+  public func chunking(deviceName: String?, configured: Int?) -> Chunking {
+    let requested = configured ?? DeviceSettings.defaultChunkSize
+    guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
+      return .fixed(requested)
+    }
+    CoreAudioDevice.setBufferFrameSize(device, requested, scope: .output)
+    let granted = CoreAudioDevice.bufferFrameSize(device, scope: .output)
+    let chunking = Chunking.requested(requested, granted: granted)
+    if case .cycles(let frames, _) = chunking {
+      logger.warning(
+        "Device runs \(frames)-frame buffers instead of \(requested); processing each cycle as it comes")
+    }
+    return chunking
   }
 
   public func openStream(

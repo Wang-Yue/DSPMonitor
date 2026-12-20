@@ -185,6 +185,12 @@ enum CoreAudioDevice {
     set(device, address(kAudioDevicePropertyBufferFrameSize, scope.propertyScope), UInt32(frames))
   }
 
+  /// The IO buffer size this process runs `device` at.
+  static func bufferFrameSize(_ device: AudioDeviceID, scope: CoreAudioScope) -> Int? {
+    get(device, address(kAudioDevicePropertyBufferFrameSize, scope.propertyScope), initial: UInt32(0))
+      .flatMap { $0 > 0 ? Int($0) : nil }
+  }
+
   /// Poll `condition` every 5 ms until it holds or `seconds` elapse.
   /// Control-thread only.
   static func waitFor(seconds: Double, _ condition: () -> Bool) -> Bool {

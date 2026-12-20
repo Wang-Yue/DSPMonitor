@@ -415,7 +415,10 @@ Only the code that moves audio in and out differs.
 2. **Chunking.** The tap delivers interleaved `Float32`. The render engine
    gathers the tapped channels into a planar `AudioChunk` of `Double`
    samples, `chunksize` frames long. Each full chunk is checked by the silence
-   detector, then processed.
+   detector, then processed. Both devices are asked for IO buffers of that
+   size, so each cycle is normally one chunk. If the output device grants
+   another size, the engine builds the pipeline for it and processes each
+   cycle as it comes, as on Linux.
 3. **Processing.** `Pipeline.process` applies the master volume, then runs the
    configured steps in order:
    - **Filter steps** run a chain of filters on one channel.

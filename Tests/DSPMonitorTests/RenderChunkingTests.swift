@@ -59,4 +59,16 @@ import Testing
     #expect(output.ring.availableToRead == 190)
     #expect(engine.cycleFrames == 150)
   }
+
+  @Test func grantedBufferSizeKeepsFixedChunks() {
+    #expect(Chunking.requested(256, granted: 256) == .fixed(256))
+    #expect(Chunking.requested(256, granted: nil) == .fixed(256))
+  }
+
+  @Test func refusedBufferSizeFollowsTheDeviceCycles() {
+    let chunking = Chunking.requested(128, granted: 512)
+    #expect(chunking == .cycles(frames: 512, maxFrames: 512))
+    #expect(chunking.frames == 512)
+    #expect(Chunking.requested(4096, granted: 1024).maxFrames == 4096)
+  }
 }
