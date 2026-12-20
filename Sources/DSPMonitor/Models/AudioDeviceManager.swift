@@ -66,8 +66,12 @@ final class AudioDeviceManager {
   var channels: Int { format.channels }
   var sampleRate: Int { format.sampleRate }
 
+  /// The chunk size the running engine reports. It differs from the
+  /// setting when the device refuses that buffer size.
+  var runningChunkSize: Int?
+
   var latencyMs: Double {
-    Double(settings.chunkSize) / Double(sampleRate) * 1000.0
+    Double(runningChunkSize ?? settings.chunkSize) / Double(sampleRate) * 1000.0
   }
 
   // MARK: - Init

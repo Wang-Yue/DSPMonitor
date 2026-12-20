@@ -92,7 +92,11 @@ struct DevicePickerView: View {
   }
 
   private var latencyText: String {
-    "(\(devices.latencyMs.fixed(1)) ms latency)"
+    let latency = "\(devices.latencyMs.fixed(1)) ms latency"
+    if let running = devices.runningChunkSize, running != settings.chunkSize {
+      return "(device runs \(running) frames, \(latency))"
+    }
+    return "(\(latency))"
   }
 }
 

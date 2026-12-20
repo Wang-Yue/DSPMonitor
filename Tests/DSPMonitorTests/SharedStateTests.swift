@@ -108,6 +108,8 @@ private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
         device: "USB DAC"))
     #expect(shared.sampleRate == 96000)
     #expect(shared.channels == 2)
+    #expect(shared.chunkSize == 512)
+    #expect(ControlLink(shared).chunkSize == 512)
     #expect(shared.readText(.device) == "USB DAC")
     shared.reportConfig(applied: false, message: "Unknown filter \"eq\"")
     #expect(shared.configGeneration == 1)

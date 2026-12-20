@@ -523,6 +523,7 @@ import Synchronization
   }
   public var sampleRate: Int { Int(unsafe dspm_load32(&block.pointee.sample_rate)) }
   public var channels: Int { Int(unsafe dspm_load32(&block.pointee.channels)) }
+  public var chunkSize: Int { Int(unsafe dspm_load32(&block.pointee.chunk_size)) }
 }
 
 // MARK: Saved faders

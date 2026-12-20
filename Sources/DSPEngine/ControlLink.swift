@@ -66,6 +66,11 @@ public final class ControlLink {
 
   public var state: ProcessingState { shared.processingState }
   public var format: StreamFormat? { shared.format }
+  /// Frames per chunk as the engine runs, if it published one.
+  public var chunkSize: Int? {
+    let frames = shared.chunkSize
+    return frames > 0 ? frames : nil
+  }
 
   /// Keep telemetry flowing: call at least once a second while showing it.
   public func watch() { shared.beatViewer() }

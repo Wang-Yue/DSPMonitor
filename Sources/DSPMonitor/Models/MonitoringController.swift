@@ -84,6 +84,8 @@ final class MonitoringController {
     // The engine follows the device's format by itself; the config has to
     // follow too (rate-dependent stages, channel layout).
     if let format = link.format { devices.adopt(format) }
+    let chunkSize = link.state == .inactive ? nil : link.chunkSize
+    if devices.runningChunkSize != chunkSize { devices.runningChunkSize = chunkSize }
     adoptLinkedMain(link.linkedMain)
     handleStateUpdate(state: link.state, stopReason: stopReason)
 
