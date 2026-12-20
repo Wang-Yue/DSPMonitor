@@ -29,13 +29,11 @@ public struct CoreAudioBackend: AudioBackend {
     return format
   }
 
-  /// Process every cycle as it comes: the stream plays each cycle's
-  /// output in the same IO call, so a chunk that waited for more input
-  /// would add latency. The pipeline is built for the configured chunk
-  /// size, which the stream asks the device for. Core Audio sets the buffer
+  /// The configured chunk size, which the stream asks the device for as
+  /// its buffer size, so each IO call is processed in one piece. Core Audio sets the buffer
   /// size per process, so it is normally granted; if not, the pipeline is
   /// built for the size the device runs.
-  public func chunking(deviceName: String?, configured: Int?) -> Chunking {
+  public func chunkSize(deviceName: String?, configured: Int?) -> Int {
     let requested = configured ?? DeviceSettings.defaultChunkSize
     var frames = requested
     if let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) {
@@ -45,20 +43,19 @@ public struct CoreAudioBackend: AudioBackend {
         frames = granted
       }
     }
-    return .cycles(frames: frames, maxFrames: max(requested, frames))
+    return frames
   }
 
   public func openStream(
     deviceName: String?,
     format: StreamFormat,
     chunkSize: Int,
-    output: PlaybackQueue,
     onEvent: @escaping @Sendable () -> Void,
-    onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
+    onCycle: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) throws(BackendError) -> any AudioStream {
     try CoreAudioStream(
-      deviceName: deviceName, format: format, chunkSize: chunkSize, output: output,
-      onEvent: onEvent, onInput: onInput)
+      deviceName: deviceName, format: format, chunkSize: chunkSize,
+      onEvent: onEvent, onCycle: onCycle)
   }
 
   public func makeDeviceListWatcher(

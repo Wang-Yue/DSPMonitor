@@ -1,9 +1,9 @@
-// Capture (system-audio tap) and playback streams.
+// The processed output device: a system-audio tap and the device itself,
+// in one aggregate.
 //
-// Both run a block-based IOProc directly on the HAL's real-time IO thread.
-// The IO blocks only touch `Sendable` state — the caller's `@Sendable`
-// handler, a lock-free `SampleRing`, and atomics — and never allocate, lock,
-// log, or make system calls.
+// Its block-based IOProc runs directly on the HAL's real-time IO thread and
+// only calls the engine's `@Sendable` handler, which never allocates,
+// locks, logs, or makes system calls.
 
 import CoreAudio
 import DSPAudio
@@ -76,9 +76,9 @@ public final class CoreAudioStream: AudioStream {
   private let tap: CoreAudioTap
 
   init(
-    deviceName: String?, format: StreamFormat, chunkSize: Int, output: PlaybackQueue,
+    deviceName: String?, format: StreamFormat, chunkSize: Int,
     onEvent: @escaping @Sendable () -> Void,
-    onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
+    onCycle: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) throws(BackendError) {
     guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
       throw .deviceNotFound("Output device '\(deviceName ?? "default")' not found")
@@ -98,10 +98,7 @@ public final class CoreAudioStream: AudioStream {
       throw .initializationFailed("Tap aggregate device did not run at \(format.sampleRate) Hz")
     }
     requestBufferSize(aggregate, chunkSize, scope: .output)
-    ioProc = try IOProc(device: aggregate, channelOffset: tap.channelOffset) { input, buffers in
-      onInput(input)
-      Self.play(buffers, from: output)
-    }
+    ioProc = try IOProc(device: aggregate, channelOffset: tap.channelOffset, io: onCycle)
     self.tap = tap
   }
 
@@ -121,29 +118,5 @@ public final class CoreAudioStream: AudioStream {
   public func stop() {
     ioProc.stop()
     watcher.dispose()
-  }
-
-  /// IO thread: copy the cycle the engine just queued into the device's
-  /// buffers, or silence if there is none.
-  private static func play(_ output: borrowing OutputBuffers, from queue: PlaybackQueue) {
-    let frames = output.frames
-    guard queue.beginCycle(frames: frames) else {
-      output.silence()
-      return
-    }
-    let ring = queue.ring
-    let ringChannels = ring.channels
-    output.forEach { samples, channels, firstChannel in
-      let count = min(frames, samples.count / channels)
-      for lane in 0..<channels {
-        let channel = firstChannel + lane
-        if channel < ringChannels {
-          ring.read(channel: channel, frames: count, into: &samples, stride: channels, lane: lane)
-        } else {
-          for frame in 0..<count { samples[frame * channels + lane] = 0 }
-        }
-      }
-    }
-    ring.consume(frames)
   }
 }

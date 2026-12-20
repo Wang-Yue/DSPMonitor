@@ -48,20 +48,17 @@ public struct PipeWireBackend: AudioBackend {
   /// PipeWire sets the cycle size: every cycle is processed as it
   /// arrives, and the configured chunk size is ignored. The pipeline is
   /// built for the graph's quantum.
-  public func chunking(deviceName: String?, configured: Int?) -> Chunking {
+  public func chunkSize(deviceName: String?, configured: Int?) -> Int {
     let graph = try? PipeWireConnection.current().graph.snapshot
-    let frames = graph?.cycleFrames ?? PipeWireGraphState.defaultQuantum
-    let longest = max(graph?.maxQuantum ?? 0, PipeWireGraphState.quantumLimit)
-    return .cycles(frames: frames, maxFrames: longest)
+    return graph?.cycleFrames ?? PipeWireGraphState.defaultQuantum
   }
 
   public func openStream(
     deviceName: String?,
     format: StreamFormat,
     chunkSize: Int,
-    output: PlaybackQueue,
     onEvent: @escaping @Sendable () -> Void,
-    onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
+    onCycle: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) throws(BackendError) -> any AudioStream {
     let connection = try PipeWireConnection.current()
     let sink = try Self.sink(deviceName, in: connection.graph.snapshot)
@@ -77,7 +74,7 @@ public struct PipeWireBackend: AudioBackend {
     let followsDefault = deviceName?.isEmpty ?? true
     return PipeWireFilterStream(
       connection: connection, target: sink, followsDefault: followsDefault, format: format,
-      output: output, onEvent: onEvent, onInput: onInput)
+      onEvent: onEvent, onCycle: onCycle)
   }
 
   public func makeDeviceListWatcher(

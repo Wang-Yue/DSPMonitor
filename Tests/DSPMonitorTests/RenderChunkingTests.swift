@@ -1,5 +1,5 @@
-// The render engine either gathers full chunks or processes every IO cycle
-// as it arrives.
+// The render engine processes every IO cycle as it arrives, in pieces no
+// longer than the chunk, and plays it in the same call.
 
 import Testing
 
@@ -12,51 +12,44 @@ import Testing
 @Suite struct RenderChunkingTests {
   static let chunk = 64
 
-  private func makeEngine(followsCycles: Bool) throws -> (RenderEngine, PlaybackQueue) {
+  private func makeEngine(silenceDb: Double = -200, silenceSeconds: Double = 0) throws -> RenderEngine {
     let pipeline = try Pipeline(
       config: DSPConfiguration(device: DeviceSettings(chunksize: Self.chunk)),
       format: StreamFormat(sampleRate: 48000, channels: 1),
       processingParams: ProcessingParameters())
-    let output = PlaybackQueue(channels: 1, chunkSize: 1024)
-    let engine = RenderEngine(
-      pipeline: pipeline, output: output,
-      silence: SilenceDetector(thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000),
-      followsCycles: followsCycles)
-    return (engine, output)
+    return RenderEngine(
+      pipeline: pipeline,
+      silence: SilenceDetector(thresholdDb: silenceDb, timeoutSeconds: silenceSeconds, samplerate: 48000))
   }
 
-  /// Render one cycle of `frames` frames of a ramp.
-  private func render(_ engine: RenderEngine, frames: Int) {
-    let samples = (0..<frames).map { Float($0) / Float(frames) }
-    samples.withUnsafeBytes { bytes in
-      let input = unsafe InputBuffers(frames: frames, context: bytes.baseAddress!) {
-        context, _, channel, body in
-        guard channel == 0 else { return false }
-        let span = unsafe Span(
-          _unsafeStart: context.assumingMemoryBound(to: Float.self), count: frames)
-        body(span, 1, 0)
-        return true
-      }
-      engine.render(input)
-    }
-  }
+  private func ramp(_ frames: Int) -> [Float] { (0..<frames).map { Float($0 + 1) / Float(frames) } }
 
-  @Test func fixedChunksWaitForAFullChunk() throws {
-    let (engine, output) = try makeEngine(followsCycles: false)
-    render(engine, frames: 40)
-    #expect(output.ring.availableToRead == 0)
-    render(engine, frames: 40)
-    #expect(output.ring.availableToRead == Self.chunk)
-  }
-
-  @Test func followedCyclesAreQueuedAtOnce() throws {
-    let (engine, output) = try makeEngine(followsCycles: true)
-    render(engine, frames: 40)
-    #expect(output.ring.availableToRead == 40)
+  @Test func eachCycleIsPlayedInTheSameCall() throws {
+    let engine = try makeEngine()
+    let short = ramp(40)
+    #expect(renderCycle(engine, short) == short)
     #expect(engine.cycleFrames == 40)
     // Longer than the chunk: processed in pieces, all of it this cycle.
-    render(engine, frames: 150)
-    #expect(output.ring.availableToRead == 190)
+    let long = ramp(150)
+    #expect(renderCycle(engine, long) == long)
     #expect(engine.cycleFrames == 150)
+  }
+
+  @Test func onlyTheOutputsFramesArePlayed() throws {
+    let engine = try makeEngine()
+    let input = ramp(100)
+    #expect(renderCycle(engine, input, outputFrames: 70) == Array(input[0..<70]))
+    var longer = input
+    longer += [Float](repeating: 0, count: 20)
+    #expect(renderCycle(engine, input, outputFrames: 120) == longer)
+  }
+
+  @Test func silenceLeavesTheOutputSilent() throws {
+    // Anything below 0 dBFS is silence, and the timeout is immediate.
+    let engine = try makeEngine(silenceDb: 0, silenceSeconds: 0.001)
+    let quiet = [Float](repeating: 0.01, count: 48)
+    for _ in 0..<4 { _ = renderCycle(engine, quiet) }
+    #expect(engine.isPaused)
+    #expect(renderCycle(engine, quiet) == [Float](repeating: 0, count: 48))
   }
 }

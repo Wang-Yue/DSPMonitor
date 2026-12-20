@@ -2,16 +2,16 @@
 //
 // `DSPBackend` is platform-independent so `DSPEngine` can be built and
 // tested without linking any OS audio API. A backend processes one output
-// device: it delivers what is about to be played on it to the engine
-// (`onInput`) and plays what the engine queued (`PlaybackQueue`) in its
-// place, at the device's own format. How it gets there is the backend's
-// business: CoreAudio taps the device and plays to it from a second IOProc;
-// PipeWire runs a filter node in front of it, where input and output
-// arrive in the same graph cycle.
+// device: each IO cycle it hands the engine what is about to be played on
+// it and the device's output buffers in the same call (`onCycle`), and the
+// engine writes the processed cycle in its place, at the device's own
+// format. How it gets there is the backend's business: CoreAudio taps the
+// device inside an aggregate whose one IOProc reads the tap and writes the
+// device; PipeWire runs a filter node in front of it, where input and
+// output arrive in the same graph cycle.
 
 import DSPAudio
 import DSPConfig
-import Synchronization
 
 /// Non-copyable, zero-allocation view of one capture IO cycle's input buffers.
 ///
@@ -55,48 +55,48 @@ public struct InputBuffers: ~Copyable {
   }
 }
 
-/// Processed audio waiting to be played, and the playback flags the
-/// engine shares with the device's IO thread.
+/// Non-copyable, zero-allocation view of one IO cycle's output buffers.
 ///
-/// The engine's render thread writes `ring`; the backend's output callback
-/// calls `beginCycle(frames:)` and, when it returns `true`, reads exactly
-/// `frames` frames of every channel and consumes them.
-public final class PlaybackQueue: Sendable {
-  public let ring: SampleRing
-  private let paused = Atomic<Bool>(false)
-  private let primed = Atomic<Bool>(false)
-  private let underruns = Atomic<Int>(0)
+/// Every sample is silent when the engine gets the view; it writes the
+/// channels it plays through `withChannel`. Like `InputBuffers`, it is only
+/// lent to callbacks, so it cannot outlive its IO cycle.
+@safe
+public struct OutputBuffers: ~Copyable {
+  public typealias ChannelWriter = (
+    _ context: UnsafeMutableRawPointer,
+    _ channel: Int,
+    _ body: (_ interleaved: inout MutableSpan<Float>, _ stride: Int, _ lane: Int) -> Void
+  ) -> Bool
 
-  /// Room for 8 chunks: a full chunk can land while the device is still
-  /// playing the previous ones.
-  public init(channels: Int, chunkSize: Int) {
-    ring = SampleRing(channels: channels, minimumFrames: chunkSize * 8)
+  /// Frames to play this cycle; 0 when there is nowhere to play them.
+  public let frames: Int
+  private let context: UnsafeMutableRawPointer?
+  private let writer: ChannelWriter?
+
+  public init(frames: Int, context: UnsafeMutableRawPointer, writer: @escaping ChannelWriter) {
+    self.frames = frames
+    unsafe self.context = unsafe context
+    unsafe self.writer = unsafe writer
   }
 
-  /// While paused the device plays silence and queued audio is dropped.
-  public var isPaused: Bool {
-    get { paused.load(ordering: .relaxed) }
-    set { paused.store(newValue, ordering: .relaxed) }
+  /// No output: the cycle is processed but not played.
+  public init() {
+    frames = 0
+    unsafe context = nil
+    unsafe writer = nil
   }
 
-  /// Underruns since the last call.
-  public func takeUnderruns() -> Int { underruns.exchange(0, ordering: .relaxed) }
-
-  /// IO thread: whether this cycle can be played from the ring. `false`
-  /// means play silence. Whole cycles only: a partial cycle would chop the
-  /// waveform. An empty ring before the first full cycle is the queue
-  /// filling up, not an underrun.
-  public func beginCycle(frames: Int) -> Bool {
-    if isPaused {
-      ring.drain()
-      return false
-    }
-    guard ring.availableToRead >= frames else {
-      if primed.load(ordering: .relaxed) { underruns.wrappingAdd(1, ordering: .relaxed) }
-      return false
-    }
-    primed.store(true, ordering: .relaxed)
-    return true
+  /// Call `body` with the samples of `channel` as `(interleaved, stride,
+  /// lane)`: frame `i` is `interleaved[i * stride + lane]`, for `i` below
+  /// `frames`. Returns `false` (without calling `body`) if the channel does
+  /// not exist.
+  @discardableResult
+  public func withChannel(
+    _ channel: Int,
+    _ body: (_ interleaved: inout MutableSpan<Float>, _ stride: Int, _ lane: Int) -> Void
+  ) -> Bool {
+    guard let context = unsafe context, let writer = unsafe writer else { return false }
+    return unsafe writer(context, channel, body)
   }
 }
 
@@ -145,35 +145,9 @@ extension AudioStream {
   public var systemVolume: SystemVolume? { nil }
 }
 
-/// How the engine cuts the device's IO cycles into processing chunks.
-public enum Chunking: Equatable, Sendable {
-  /// Gather the input into chunks of exactly this many frames. The backend
-  /// asks the device for cycles of that size.
-  case fixed(Int)
-  /// Process every cycle as it arrives, in pieces of at most `frames`:
-  /// the size the audio system says it runs at. Cycles up to `maxFrames`
-  /// must fit the playback queue.
-  case cycles(frames: Int, maxFrames: Int)
-
-  /// Frames per processing chunk: what the pipeline is built for.
-  public var frames: Int {
-    switch self {
-    case .fixed(let frames), .cycles(let frames, _): frames
-    }
-  }
-
-  /// The longest cycle the playback queue must hold.
-  public var maxFrames: Int {
-    switch self {
-    case .fixed(let frames): frames
-    case .cycles(let frames, let maxFrames): max(frames, maxFrames)
-    }
-  }
-}
-
 extension AudioBackend {
-  public func chunking(deviceName: String?, configured: Int?) -> Chunking {
-    .fixed(configured ?? DeviceSettings.defaultChunkSize)
+  public func chunkSize(deviceName: String?, configured: Int?) -> Int {
+    configured ?? DeviceSettings.defaultChunkSize
   }
 }
 
@@ -194,27 +168,27 @@ public protocol AudioBackend: Sendable {
   /// The format `deviceName` (`nil` = default output) runs at now.
   func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat
 
-  /// How to chunk `deviceName`'s cycles; `configured` is the
-  /// configuration's chunk size, if it sets one. By default, fixed chunks
-  /// of that size.
-  func chunking(deviceName: String?, configured: Int?) -> Chunking
+  /// The frames per processing chunk for `deviceName`: the most the
+  /// pipeline processes at once, and what it is built for. Every cycle is
+  /// processed as it arrives, in pieces of at most this size. `configured`
+  /// is the configuration's chunk size, if it sets one; by default, that
+  /// size.
+  func chunkSize(deviceName: String?, configured: Int?) -> Int
 
   /// Open `deviceName` for processing at `format` (from `currentFormat`).
-  /// `chunkSize` is `chunking(...).frames`.
+  /// `chunkSize` is `chunkSize(deviceName:configured:)`.
   ///
   /// - Parameters:
-  ///   - output: where the engine queues processed audio.
   ///   - onEvent: called (on any thread) when the device format, liveness
   ///     or system volume may have changed.
-  ///   - onInput: called on the IO thread with each cycle's input, before
-  ///     that cycle's output is taken from `output`.
+  ///   - onCycle: called on the IO thread with each cycle's input and the
+  ///     (silent) output buffers that cycle is played from.
   func openStream(
     deviceName: String?,
     format: StreamFormat,
     chunkSize: Int,
-    output: PlaybackQueue,
     onEvent: @escaping @Sendable () -> Void,
-    onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
+    onCycle: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) throws(BackendError) -> any AudioStream
 
   func makeDeviceListWatcher(

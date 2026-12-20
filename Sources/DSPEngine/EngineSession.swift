@@ -8,20 +8,18 @@ import DSPPipeline
 import DSPShared
 
 /// Owned by the `SwiftDSPEngine` actor; never shared across threads (the IO
-/// threads only see the `Sendable` render core and output queue).
+/// thread only sees the `Sendable` render core).
 final class EngineSession {
   private(set) var config: DSPConfiguration
   /// The format the pipeline is built for: the device's.
   private(set) var format: StreamFormat
   let render: RenderEngine
-  let output: PlaybackQueue
   let stream: any AudioStream
   /// Builds every pipeline of this session, so a rebuilt pipeline can take
   /// over the running one's filter state.
   private var builder: PipelineBuilder
-  /// How the device's cycles are chunked; the pipeline is built for
-  /// `chunking.frames`.
-  let chunking: Chunking
+  /// The most frames processed at once: what the pipeline is built for.
+  let chunkFrames: Int
 
   /// Why opening a session failed: the configuration cannot run at the
   /// device's format, or the device itself failed.
@@ -48,27 +46,24 @@ final class EngineSession {
     onEvent: @escaping @Sendable () -> Void
   ) throws(OpenError) {
     let device = config.device
-    let chunking = backend.chunking(deviceName: device.name, configured: device.chunksize)
+    let chunkFrames = backend.chunkSize(deviceName: device.name, configured: device.chunksize)
     var builder = PipelineBuilder(processingParams: processingParams)
     let pipeline: Pipeline
     do {
       pipeline = try builder.build(
-        Self.chunked(config, chunking), format: format, inheritingState: false)
+        Self.chunked(config, chunkFrames), format: format, inheritingState: false)
     } catch {
       throw .configuration(error)
     }
 
-    let output = PlaybackQueue(channels: format.channels, chunkSize: chunking.maxFrames)
-    let followsCycles = if case .cycles = chunking { true } else { false }
     let render = RenderEngine(
-      pipeline: pipeline, output: output,
-      silence: Self.silenceDetector(device, sampleRate: format.sampleRate),
-      followsCycles: followsCycles, shared: shared, processingParams: processingParams)
+      pipeline: pipeline, silence: Self.silenceDetector(device, sampleRate: format.sampleRate),
+      shared: shared, processingParams: processingParams)
     let stream: any AudioStream
     do throws(BackendError) {
       stream = try backend.openStream(
-        deviceName: device.name, format: format, chunkSize: chunking.frames, output: output,
-        onEvent: onEvent, onInput: { input in render.render(input) })
+        deviceName: device.name, format: format, chunkSize: chunkFrames,
+        onEvent: onEvent, onCycle: { input, output in render.render(input, output) })
       try stream.start()
     } catch {
       throw .device(error)
@@ -77,9 +72,8 @@ final class EngineSession {
     self.config = config
     self.format = format
     self.builder = builder
-    self.chunking = chunking
+    self.chunkFrames = chunkFrames
     self.render = render
-    self.output = output
     self.stream = stream
   }
 
@@ -100,7 +94,7 @@ final class EngineSession {
   func reload(_ newConfig: DSPConfiguration, change: ConfigChange) throws {
     precondition(change < .device, "a device change needs a new session")
     let pipeline = try builder.build(
-      Self.chunked(newConfig, chunking), format: format, inheritingState: true)
+      Self.chunked(newConfig, chunkFrames), format: format, inheritingState: true)
     render.collectRetired()
     render.install(pipeline)
     config = newConfig
@@ -113,7 +107,7 @@ final class EngineSession {
   func follow(_ newFormat: StreamFormat) throws -> Bool {
     guard newFormat.channels == format.channels else { return false }
     let pipeline = try builder.build(
-      Self.chunked(config, chunking), format: newFormat, inheritingState: false)
+      Self.chunked(config, chunkFrames), format: newFormat, inheritingState: false)
     guard stream.follow(newFormat) else { return false }
     render.collectRetired()
     render.install(
@@ -122,12 +116,10 @@ final class EngineSession {
     return true
   }
 
-  /// Frames per chunk as the device runs: the last cycle's when following
-  /// the cycles.
+  /// Frames per cycle as the device runs: the last cycle's, once one ran.
   var chunkSize: Int {
-    guard case .cycles = chunking else { return chunking.frames }
     let frames = render.cycleFrames
-    return frames > 0 ? frames : chunking.frames
+    return frames > 0 ? frames : chunkFrames
   }
 
   /// Stop audio. Idempotent.
@@ -144,11 +136,9 @@ final class EngineSession {
   }
 
   /// `config` with the chunk size the pipeline is built for.
-  private static func chunked(_ config: DSPConfiguration, _ chunking: Chunking)
-    -> DSPConfiguration
-  {
+  private static func chunked(_ config: DSPConfiguration, _ frames: Int) -> DSPConfiguration {
     var config = config
-    config.device.chunksize = chunking.frames
+    config.device.chunksize = frames
     return config
   }
 }

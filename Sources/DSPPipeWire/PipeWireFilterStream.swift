@@ -9,8 +9,8 @@
 // sink (its default-sink streams and streams that pick it by name) through
 // it. The playback stream (`PW_STREAM_FLAG_TRIGGER`) plays to the sink and
 // only runs when the capture side triggers it, so input and output happen
-// in the same graph cycle: the engine processes each cycle as it comes, so
-// it adds no latency.
+// in the same graph cycle: the engine processes each cycle straight into
+// the playback buffer, so it adds no latency.
 //
 // Both streams are planar F32 with the sink's channels and positions and
 // no rate, so they run at whatever rate the graph runs at. When the graph
@@ -19,7 +19,7 @@
 //
 // Thread rules: `process` callbacks run on PipeWire's data thread
 // (`PW_STREAM_FLAG_RT_PROCESS`) and only touch the `FilterIO` fields set
-// before connecting, the lock-free `PlaybackQueue` and atomics. State and
+// before connecting and atomics. State and
 // format callbacks run on the loop thread.
 
 import CPipeWire
@@ -47,9 +47,8 @@ final class FilterStatus: Sendable {
   var capture: OpaquePointer?
   var playback: OpaquePointer?
   let channels: Int
-  let output: PlaybackQueue
   let status: FilterStatus
-  let onInput: @Sendable (borrowing InputBuffers) -> Void
+  let onCycle: @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   let onEvent: @Sendable () -> Void
 }
 
@@ -69,9 +68,9 @@ final class FilterStatus: Sendable {
 
   init(
     connection: PipeWireConnection, target: PipeWireSink, followsDefault: Bool,
-    format: StreamFormat, output: PlaybackQueue,
+    format: StreamFormat,
     onEvent: @escaping @Sendable () -> Void,
-    onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
+    onCycle: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) {
     self.connection = connection
     self.target = target
@@ -80,8 +79,8 @@ final class FilterStatus: Sendable {
     unsafe io = .allocate(capacity: 1)
     unsafe io.initialize(
       to: FilterIO(
-        capture: nil, playback: nil, channels: format.channels, output: output,
-        status: status, onInput: onInput, onEvent: onEvent))
+        capture: nil, playback: nil, channels: format.channels,
+        status: status, onCycle: onCycle, onEvent: onEvent))
     unsafe dsp_pw_stream_events_init(captureEvents, streamStateChanged, streamParamChanged, captureProcess)
     unsafe dsp_pw_stream_events_init(playbackEvents, streamStateChanged, streamParamChanged, playbackProcess)
   }
@@ -303,32 +302,39 @@ private let captureProcess: @convention(c) (UnsafeMutableRawPointer?) -> Void = 
   }
 }
 
-/// Playback side, triggered by the capture side: hand this cycle's input
-/// to the engine, then play what it queued.
+/// Playback side, triggered by the capture side: process this cycle's
+/// input straight into the playback buffer.
 private let playbackProcess: @convention(c) (UnsafeMutableRawPointer?) -> Void = { data in
   guard let io = unsafe data?.assumingMemoryBound(to: FilterIO.self),
     let capture = unsafe io.pointee.capture, let playback = unsafe io.pointee.playback
   else { return }
   let channels = unsafe io.pointee.channels
+  let outBuffer = unsafe pw_stream_dequeue_buffer(playback)
+  let out = unsafe outBuffer?.pointee.buffer
+  let requested = unsafe outBuffer.map { unsafe Int($0.pointee.requested) } ?? 0
 
-  var inputFrames = 0
+  // Normally one input buffer. Any further one is processed, to keep the
+  // filters continuous, but has nowhere to play.
+  var played = false
   while let buffer = unsafe pw_stream_dequeue_buffer(capture) {
     if let spa = unsafe buffer.pointee.buffer {
       let input = unsafe makeInputBuffers(spa, channels: channels)
-      inputFrames = input.frames
-      if input.frames > 0 { unsafe io.pointee.onInput(input) }
+      if input.frames > 0 {
+        if !played, let out = unsafe out {
+          let frames = unsafe silence(out, channels: channels, frames: requested > 0 ? requested : input.frames)
+          unsafe io.pointee.onCycle(input, makeOutputBuffers(out, frames: frames))
+          played = true
+        } else {
+          unsafe io.pointee.onCycle(input, OutputBuffers())
+        }
+      }
     }
     unsafe pw_stream_queue_buffer(capture, buffer)
   }
 
-  guard let buffer = unsafe pw_stream_dequeue_buffer(playback) else { return }
-  if let spa = unsafe buffer.pointee.buffer {
-    let requested = Int(unsafe buffer.pointee.requested)
-    unsafe render(
-      spa, channels: channels, frames: requested > 0 ? requested : inputFrames,
-      from: io.pointee.output)
-  }
-  unsafe pw_stream_queue_buffer(playback, buffer)
+  guard let outBuffer = unsafe outBuffer else { return }
+  if !played, let out = unsafe out { _ = unsafe silence(out, channels: channels, frames: requested) }
+  unsafe pw_stream_queue_buffer(playback, outBuffer)
 }
 
 // MARK: - Buffers
@@ -362,29 +368,39 @@ private func makeInputBuffers(_ buffer: UnsafeMutablePointer<spa_buffer>, channe
     frames: frames, context: UnsafeRawPointer(buffer), reader: readPlanarChannel)
 }
 
-/// Fill a planar playback buffer with `frames` frames from `queue`, or
-/// with silence if the queue cannot cover the whole cycle.
-private func render(
-  _ buffer: UnsafeMutablePointer<spa_buffer>, channels: Int, frames: Int, from queue: PlaybackQueue
-) {
+/// Silence the first `frames` frames (as many as fit) of every plane of a
+/// playback buffer and mark them written. Returns the frames that fit.
+private func silence(_ buffer: UnsafeMutablePointer<spa_buffer>, channels: Int, frames: Int) -> Int {
   let planes = min(channels, Int(unsafe buffer.pointee.n_datas))
-  var count = frames
+  var count = max(frames, 0)
   for index in 0..<planes {
     count = min(count, Int(unsafe dsp_pw_buffer_capacity(buffer, UInt32(index))))
   }
-  count = max(count, 0)
-
-  let play = count > 0 && queue.beginCycle(frames: count)
-  let ring = queue.ring
   for index in 0..<planes {
     guard let data = unsafe dsp_pw_buffer_output(buffer, UInt32(index)) else { continue }
-    var samples = unsafe UnsafeMutableBufferPointer(start: data, count: count).mutableSpan
-    if play, index < ring.channels {
-      ring.read(channel: index, frames: count, into: &samples, stride: 1, lane: 0)
-    } else {
-      samples.update(repeating: 0)
-    }
+    unsafe data.initialize(repeating: 0, count: count)
     unsafe dsp_pw_buffer_set_written(buffer, UInt32(index), UInt32(count))
   }
-  if play { ring.consume(count) }
+  return count
+}
+
+/// Write planar channel `channel` of the `spa_buffer` passed as `context`.
+private func writePlanarChannel(
+  context: UnsafeMutableRawPointer,
+  channel: Int,
+  body: (_ interleaved: inout MutableSpan<Float>, _ stride: Int, _ lane: Int) -> Void
+) -> Bool {
+  let buffer = unsafe context.assumingMemoryBound(to: spa_buffer.self)
+  let index = UInt32(channel)
+  guard let data = unsafe dsp_pw_buffer_output(buffer, index) else { return false }
+  let count = Int(unsafe dsp_pw_buffer_capacity(buffer, index))
+  var samples = unsafe UnsafeMutableBufferPointer(start: data, count: count).mutableSpan
+  body(&samples, 1, 0)
+  return true
+}
+
+/// A view of a planar playback buffer whose first `frames` frames are
+/// silenced (see `silence`).
+private func makeOutputBuffers(_ buffer: UnsafeMutablePointer<spa_buffer>, frames: Int) -> OutputBuffers {
+  unsafe OutputBuffers(frames: frames, context: UnsafeMutableRawPointer(buffer), writer: writePlanarChannel)
 }

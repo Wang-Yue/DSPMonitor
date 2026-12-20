@@ -398,7 +398,7 @@ Only the code that moves audio in and out differs.
   thread, one IOProc    │   ├ silence detector │  at a time
                         │   └ Pipeline.process │  volume → filters → mixers
                         │          ▼           │
-                        │  SampleRing → copy   │  into the same cycle's
+                        │  written straight    │  into the same cycle's
                         └──────────┬───────────┘  output buffers
                                    ▼
                              output device
@@ -440,12 +440,12 @@ Only the code that moves audio in and out differs.
    inline, from one channel of a WAV file, or from a raw file (binary
    integer or float samples, or text). The channels of a step share one
    transformed impulse response.
-4. **Playback.** The processed cycle is written to a `SampleRing` (the
-   lock-free FIFO the Linux backend also uses), and the same IOProc call
-   copies it straight into the output buffers, so it plays in the cycle it
-   was captured in. If a full cycle isn't there, it plays silence and counts
-   an underrun. While the silence detector reports silence, playback is
-   paused: the ring is drained and the device outputs zeros.
+4. **Playback.** The render engine writes each processed piece straight
+   into the device's output buffers, in the same IOProc call that captured
+   it, so there is no queue between capture and playback. The buffers are
+   zeroed first: while the silence detector reports silence, when the
+   render state is busy (the cycle is counted as skipped), or after a
+   fault, the device outputs zeros.
 
    The engine adds no buffering. What remains is Core Audio's own round
    trip from a tap's input to the same call's output, about two IO buffers:
@@ -459,15 +459,17 @@ new one (see *Session lifecycle and monitoring*).
 
 ### Linux and Windows
 
-On Linux, the same `RenderEngine` and `SampleRing` sit between two PipeWire
-streams instead of in one IOProc:
+On Linux, the same `RenderEngine` runs between two PipeWire streams instead
+of in one IOProc. The capture stream triggers the playback stream, and its
+process callback dequeues the playback buffer and has the engine write
+into it directly:
 
 ```
  apps ──▶ USB DAC (as chosen in Sound Settings)
              │  WirePlumber inserts the filter in front of the DAC
              ▼
    capture pw_stream (Audio/Sink, filter.smart)
-             │  RenderEngine.render ──▶ Pipeline.process ──▶ SampleRing
+             │  RenderEngine.render ──▶ Pipeline.process ──▶ playback buffer
              ▼
    playback pw_stream (passive, triggered by the capture side)
              │
@@ -484,7 +486,7 @@ changes later, the filters keep running (a convolution handles any call
 length), and a cycle longer than the build size is processed in pieces.
 
 On Windows, the audio engine calls the APO with interleaved `Float32`
-buffers at a fixed format and processes them in place, so there is no ring.
+buffers at a fixed format and processes them in place.
 `APOProcessor` (in `DSPWindowsAPO`, free of COM so it is tested on every
 platform) runs the pipeline on the audio engine's thread. It follows the
 same real-time rules as below, and gets new pipelines through the same
@@ -499,7 +501,7 @@ Swift exports in `DSPMonitorAPO`.
 
 | Context | Runs | Touches |
 |---|---|---|
-| Aggregate HAL IO thread | `RenderEngine.render`, the pipeline, then `PlaybackQueue.beginCycle` and the copy out | render state (try-lock), both sides of the ring, atomics |
+| Aggregate HAL IO thread | `RenderEngine.render`: the pipeline, written into the output buffers | render state (try-lock), atomics |
 | `SwiftDSPEngine` actor | start/stop, config reload, 100 ms monitor | `EngineSession`, the control side of every mailbox |
 | Main actor (app) | SwiftUI, `DSPEngineController`, `MonitoringController` | sends configurations through the `DSPEngine` actor facade; faders, state and signal go through an in-memory shared block (`ControlLink`) |
 
@@ -526,14 +528,14 @@ The design enforces this as follows:
 - **The IO thread never waits on a lock.** Shared mutable state sits behind a
   `Mutex` that the IO thread only *try*-locks (`withLockIfAvailable`). If the
   render state is busy, the cycle is skipped and counted rather than blocking.
-  Everything else is `Atomic`, including the `SampleRing` cells and
-  `ProcessingParameters`.
-- **No ARC traffic in the inner loops.** Ring cells are reached through a
-  `Span` over a borrowed array. Pipeline steps are plain indices. Filters move
+  Everything else is `Atomic`, including the telemetry's `AtomicBlock`
+  cells and `ProcessingParameters`.
+- **No ARC traffic in the inner loops.** Device buffers are reached through
+  bounds-checked spans lent for one call. Pipeline steps are plain indices. Filters move
   their payload out with `consume` instead of copying it, so the per-sample
   loops make no retain/release calls.
-- **No logging.** The IO threads only bump counters, such as dropped frames,
-  skipped cycles and underruns. The control side reads and logs them.
+- **No logging.** The IO threads only bump counters, such as skipped
+  cycles. The control side reads and logs them.
 - **No per-sample function calls.** Small DSP kernels (`DSPOps`) are
   `@inline(__always)` loops rather than Accelerate calls, because the call
   overhead dominates at small chunk sizes such as 128 frames.
@@ -621,8 +623,7 @@ scopes and the VU ballistics, away from the audio threads.
 
 An `EngineSession` owns one run on one device format: the backend's
 `AudioStream` (on macOS the tap's aggregate device and its IOProc; on Linux
-the capture and playback streams), the `PlaybackQueue` between capture and
-playback, and the render engine. Where they are separate, playback starts
+the capture and playback streams) and the render engine. Where they are separate, playback starts
 before capture, and capture stops before playback, so the producer never
 feeds a stopped consumer.
 
@@ -652,8 +653,8 @@ published:
 - **Stall watchdog.** If the capture IO cycle counter doesn't advance for
   500 ms, the engine reports `stalled` until data flows again.
 - **Retired pipelines.** Pipelines swapped out by the IO thread are freed.
-- **Glitch counters.** Underruns, dropped frames and skipped cycles are
-  logged at most once a second.
+- **Glitch counters.** Skipped cycles (played as silence because the
+  render state was busy) are logged at most once a second.
 
 The app polls `getStatus()` (at 10 Hz by default) for `running`, `paused`,
 `stalled` or `inactive`, plus the stop reason.
@@ -719,7 +720,7 @@ Each module lives in `Sources/<Module>`. Apps and the daemon import only
 | Module | Contents |
 |---|---|
 | `DSPConfig` | Configuration schema, validation, log levels |
-| `DSPAudio` | `AudioChunk`, `SampleRing`, `ProcessingParameters`, `DSPOps` kernels |
+| `DSPAudio` | `AudioChunk`, `AtomicBlock`, `ProcessingParameters`, `DSPOps` kernels |
 | `DSPFFT` | `RealFFT<Float/Double>`, a real FFT with vDSP and FFTW backends |
 | `DSPLogging` | `Logger` and the log handler |
 | `DSPFilters` | Biquads and cascades, gain, volume, loudness, delay, convolution |

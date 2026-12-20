@@ -114,9 +114,9 @@ private final class FakeVolumeBackend: AudioBackend, @unchecked Sendable {
   func describeDevice(name: String) -> AudioDeviceDescriptor? { nil }
   func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat { format }
   func openStream(
-    deviceName: String?, format: StreamFormat, chunkSize: Int, output: PlaybackQueue,
+    deviceName: String?, format: StreamFormat, chunkSize: Int,
     onEvent: @escaping @Sendable () -> Void,
-    onInput: @escaping @Sendable (borrowing InputBuffers) -> Void
+    onCycle: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) throws(BackendError) -> any AudioStream {
     let opened = FakeVolumeStream(format: format, volume: initial, onEvent: onEvent)
     stream.withLock { $0 = opened }

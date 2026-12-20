@@ -54,8 +54,6 @@ public actor SwiftDSPEngine {
   private var lastProgress = ContinuousClock.now
 
   // Counters accumulated between periodic log lines.
-  private var underruns = 0
-  private var droppedFrames = 0
   private var skippedCycles = 0
   private var lastCounterLog = ContinuousClock.now
 
@@ -279,7 +277,7 @@ public actor SwiftDSPEngine {
     lastCycles = 0
     lastProgress = .now
     logger.info(
-      "DSP engine started on \(config.device.name ?? "default output") at \(format), chunk=\(session?.chunking.frames ?? 0)"
+      "DSP engine started on \(config.device.name ?? "default output") at \(format), chunk=\(session?.chunkFrames ?? 0)"
     )
     if let session { syncSystemVolume(session.stream) }
   }
@@ -413,23 +411,13 @@ public actor SwiftDSPEngine {
 
   /// Log non-zero glitch counters at most once a second.
   private func logCounters(_ session: EngineSession) {
-    underruns += session.output.takeUnderruns()
-    droppedFrames += session.render.takeDroppedFrames()
     skippedCycles += session.render.takeSkippedCycles()
     let now = ContinuousClock.now
     guard now - lastCounterLog >= .seconds(1) else { return }
     lastCounterLog = now
-    if underruns > 0 {
-      logger.warning("Playback underrun: \(underruns) cycle(s) filled with silence")
-    }
-    if droppedFrames > 0 {
-      logger.warning("Output queue full: dropped \(droppedFrames) frame(s)")
-    }
     if skippedCycles > 0 {
-      logger.warning("Render state busy: skipped \(skippedCycles) input cycle(s)")
+      logger.warning("Render state busy: \(skippedCycles) cycle(s) played as silence")
     }
-    underruns = 0
-    droppedFrames = 0
     skippedCycles = 0
   }
 }

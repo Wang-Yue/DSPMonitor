@@ -2,7 +2,7 @@
 // levels of the latest chunk, and a history of recent samples for the
 // spectrum and vector scope.
 //
-// Both follow `SampleRing`'s rules: storage is `Atomic` cells allocated in
+// Both keep their samples in `AtomicBlock` cells allocated in
 // `init`, the IO thread only stores into them (no allocation, no locking),
 // and the control side reads them whenever it likes.
 
@@ -100,7 +100,7 @@ public final class SignalLevels: Sendable {
 /// The most recent `capacity` frames of a multi-channel signal, for the
 /// spectrum analyser and vector scope.
 ///
-/// Unlike `SampleRing` it overwrites: the IO thread always writes, and a
+/// It overwrites: the IO thread always writes, and a
 /// reader takes a snapshot of the latest frames. Rather than guarding the
 /// snapshot with a lock or a retry loop, the reader drops the
 /// oldest frames of its copy that the writer may have overwritten meanwhile
@@ -116,7 +116,7 @@ public final class HistoryRing: Sendable {
   private let maxWriteFrames: Int
   /// Storage is channel-major (`channel * capacity + frame`), so a reader
   /// copies each channel contiguously.
-  private let blocks: ContiguousArray<SampleRing.Block>
+  private let blocks: ContiguousArray<AtomicBlock>
   /// Total frames ever written; stored by the writer only.
   private let writeIndex = Atomic<Int>(0)
 
@@ -128,13 +128,13 @@ public final class HistoryRing: Sendable {
     self.mask = size - 1
     self.maxWriteFrames = min(max(maxWriteFrames, 1), size)
     let cellCount = size * self.channels
-    let blockCount = (cellCount + SampleRing.Block.size - 1) / SampleRing.Block.size
-    blocks = ContiguousArray((0..<blockCount).map { _ in SampleRing.Block() })
+    let blockCount = (cellCount + AtomicBlock.size - 1) / AtomicBlock.size
+    blocks = ContiguousArray((0..<blockCount).map { _ in AtomicBlock() })
   }
 
   @inline(__always)
   private static func borrow<R>(
-    _ blocks: borrowing ContiguousArray<SampleRing.Block>, _ body: (Span<SampleRing.Block>) -> R
+    _ blocks: borrowing ContiguousArray<AtomicBlock>, _ body: (Span<AtomicBlock>) -> R
   ) -> R {
     body(blocks.span)
   }

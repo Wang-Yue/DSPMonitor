@@ -17,25 +17,14 @@ import Testing
       format: StreamFormat(sampleRate: 48000, channels: 1),
       processingParams: ProcessingParameters())
     return RenderEngine(
-      pipeline: pipeline, output: PlaybackQueue(channels: 1, chunkSize: Self.frames),
+      pipeline: pipeline,
       silence: SilenceDetector(
         thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000))
   }
 
   /// Render one chunk of a constant `value`.
   private func render(_ engine: RenderEngine, _ value: Float) {
-    let samples = [Float](repeating: value, count: Self.frames)
-    samples.withUnsafeBytes { bytes in
-      let input = unsafe InputBuffers(frames: Self.frames, context: bytes.baseAddress!) {
-        context, _, channel, body in
-        guard channel == 0 else { return false }
-        let span = unsafe Span(
-          _unsafeStart: context.assumingMemoryBound(to: Float.self), count: Self.frames)
-        body(span, 1, 0)
-        return true
-      }
-      engine.render(input)
-    }
+    _ = renderCycle(engine, [Float](repeating: value, count: Self.frames))
   }
 
   @Test func offByDefault() throws {

@@ -20,7 +20,9 @@ import Synchronization
 import Testing
 
 @testable import DSPAudio
+@testable import DSPBackend
 @testable import DSPConfig
+@testable import DSPEngine
 @testable import DSPFFT
 @testable import DSPFilters
 @testable import DSPLogging
@@ -409,21 +411,31 @@ struct HotPathAllocationTests {
     }
   }
 
-  // MARK: - Ring and silence detection
+  // MARK: - Telemetry and silence detection
 
-  @Test func SampleRing_AllocationFree() {
-    let ring = SampleRing(channels: 2, minimumFrames: 4096)
-    let chunks = makeRandomChunks(count: 32, channels: 2, frames: 1024)
-    let chunkCount = chunks.count
-    assertAllocationFree(label: "SampleRing") { i in
-      ring.write(chunks[i % chunkCount])
-      var sum: Float = 0
-      for frame in 0..<ring.availableToRead {
-        sum += ring.peek(frameOffset: frame, channel: i % 2)
+  @Test func RenderEngine_AllocationFree() throws {
+    let pipeline = try Pipeline(
+      config: DSPConfiguration(device: DeviceSettings(chunksize: 128)),
+      format: StreamFormat(sampleRate: 48000, channels: 2), processingParams: ProcessingParameters())
+    let engine = RenderEngine(
+      pipeline: pipeline, silence: SilenceDetector(thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000))
+    let input = (0..<renderTestFrames * 2).map { Float(sin(Double($0) * 0.01)) * 0.5 }
+    var output = [Float](repeating: 0, count: renderTestFrames * 2)
+    input.withUnsafeBytes { inBytes in
+      output.withUnsafeMutableBytes { outBytes in
+        let inBase = inBytes.baseAddress!
+        let outBase = outBytes.baseAddress!
+        // A 256-frame cycle, processed in two 128-frame pieces.
+        assertAllocationFree(label: "RenderEngine.render", warmup: 2) { _ in
+          let cycleIn = unsafe InputBuffers(
+            frames: renderTestFrames, context: inBase, reader: readRenderTestChannel)
+          let cycleOut = unsafe OutputBuffers(
+            frames: renderTestFrames, context: outBase, writer: writeRenderTestChannel)
+          engine.render(cycleIn, cycleOut)
+        }
       }
-      ring.consume(ring.availableToRead)
-      _ = sum
     }
+    #expect(output == input)
   }
 
   @Test func Telemetry_AllocationFree() {
@@ -489,4 +501,30 @@ struct HotPathAllocationTests {
   private func sine(frames: Int, freqHz: Double, sampleRate: Double) -> [PrcFmt] {
     (0..<frames).map { sin(2.0 * .pi * freqHz * Double($0) / sampleRate) }
   }
+}
+
+// Interleaved stereo cycle buffers for `RenderEngine_AllocationFree`; plain
+// functions, so building the buffer views allocates nothing.
+private let renderTestFrames = 256
+
+private func readRenderTestChannel(
+  context: UnsafeRawPointer, channelOffset: Int, channel: Int,
+  body: (_ interleaved: Span<Float>, _ stride: Int, _ lane: Int) -> Void
+) -> Bool {
+  guard channel < 2 else { return false }
+  let span = unsafe Span(
+    _unsafeStart: context.assumingMemoryBound(to: Float.self), count: renderTestFrames * 2)
+  body(span, 2, channel)
+  return true
+}
+
+private func writeRenderTestChannel(
+  context: UnsafeMutableRawPointer, channel: Int,
+  body: (_ interleaved: inout MutableSpan<Float>, _ stride: Int, _ lane: Int) -> Void
+) -> Bool {
+  guard channel < 2 else { return false }
+  var span = unsafe MutableSpan(
+    _unsafeStart: context.assumingMemoryBound(to: Float.self), count: renderTestFrames * 2)
+  body(&span, 2, channel)
+  return true
 }

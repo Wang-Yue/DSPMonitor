@@ -57,42 +57,41 @@ private func makeInputBuffers(_ list: UnsafePointer<AudioBufferList>, channelOff
     reader: readCoreAudioChannel)
 }
 
-/// The output of one IO cycle. Every buffer is interleaved Float32.
-@safe
-public struct OutputBuffers: ~Copyable {
-  private let list: UnsafeMutableAudioBufferListPointer
-  /// Frames in this cycle.
-  public let frames: Int
-
-  fileprivate init(_ list: UnsafeMutablePointer<AudioBufferList>) {
-    let list = unsafe UnsafeMutableAudioBufferListPointer(list)
-    self.list = list
-    self.frames = frameCount(list)
+/// Write `channel` of the CoreAudio `AudioBufferList` passed via `context`.
+/// Static function so `OutputBuffers` holds no capturing closure.
+private func writeCoreAudioChannel(
+  context: UnsafeMutableRawPointer,
+  channel: Int,
+  body: (_ interleaved: inout MutableSpan<Float>, _ stride: Int, _ lane: Int) -> Void
+) -> Bool {
+  let list = unsafe UnsafeMutableAudioBufferListPointer(context.assumingMemoryBound(to: AudioBufferList.self))
+  var first = 0
+  for unsafe buffer in list {
+    let count = Int(unsafe buffer.mNumberChannels)
+    if channel >= first, channel < first + count {
+      guard let data = unsafe buffer.mData else { return false }
+      let samples = unsafe UnsafeMutableBufferPointer(
+        start: data.assumingMemoryBound(to: Float.self),
+        count: Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+      var span = unsafe samples.mutableSpan
+      body(&span, count, channel - first)
+      return true
+    }
+    first += count
   }
+  return false
+}
 
-  /// Visit every buffer as `(samples, channels, firstChannel)`, where
-  /// `firstChannel` is the device channel of the buffer's first lane.
-  public func forEach(
-    _ body: (_ samples: inout MutableSpan<Float>, _ channels: Int, _ firstChannel: Int) -> Void
-  ) {
-    var first = 0
-    for unsafe buffer in list {
-      let count = Int(unsafe buffer.mNumberChannels)
-      if let data = unsafe buffer.mData, count > 0 {
-        let samples = unsafe UnsafeMutableBufferPointer(
-          start: data.assumingMemoryBound(to: Float.self),
-          count: Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
-        var span = unsafe samples.mutableSpan
-        body(&span, count, first)
-      }
-      first += count
+/// A view of an interleaved Float32 output list, silenced first.
+private func makeOutputBuffers(_ list: UnsafeMutablePointer<AudioBufferList>) -> OutputBuffers {
+  let buffers = unsafe UnsafeMutableAudioBufferListPointer(list)
+  for unsafe buffer in buffers {
+    if let data = unsafe buffer.mData {
+      unsafe data.initializeMemory(as: UInt8.self, repeating: 0, count: Int(buffer.mDataByteSize))
     }
   }
-
-  /// Fill every buffer with silence.
-  public func silence() {
-    forEach { samples, _, _ in samples.update(repeating: 0) }
-  }
+  return unsafe OutputBuffers(
+    frames: frameCount(buffers), context: UnsafeMutableRawPointer(list), writer: writeCoreAudioChannel)
 }
 
 /// Owns one block-based IOProc registration on a device.
@@ -110,7 +109,7 @@ final class IOProc {
     io: @escaping @Sendable (borrowing InputBuffers, borrowing OutputBuffers) -> Void
   ) throws(BackendError) {
     try unsafe self.init(device: device) { _, inputList, _, outputList, _ in
-      unsafe io(makeInputBuffers(inputList, channelOffset: channelOffset), OutputBuffers(outputList))
+      unsafe io(makeInputBuffers(inputList, channelOffset: channelOffset), makeOutputBuffers(outputList))
     }
   }
 

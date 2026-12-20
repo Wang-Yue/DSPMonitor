@@ -140,24 +140,14 @@ private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
       config: DSPConfiguration(device: DeviceSettings(chunksize: frames)),
       format: StreamFormat(sampleRate: 48000, channels: 1), processingParams: params)
     let engine = RenderEngine(
-      pipeline: pipeline, output: PlaybackQueue(channels: 1, chunkSize: frames),
+      pipeline: pipeline,
       silence: SilenceDetector(thresholdDb: -200, timeoutSeconds: 0, samplerate: 48000),
       shared: shared, processingParams: params)
     shared.setFaders([.init(volume: -10, mute: false)])
     shared.beatViewer()
     _ = shared.housekeep()
 
-    let samples = [Float](repeating: 0.5, count: frames)
-    samples.withUnsafeBytes { bytes in
-      let input = unsafe InputBuffers(frames: frames, context: bytes.baseAddress!) {
-        context, _, channel, body in
-        guard channel == 0 else { return false }
-        let span = unsafe Span(_unsafeStart: context.assumingMemoryBound(to: Float.self), count: frames)
-        body(span, 1, 0)
-        return true
-      }
-      engine.render(input)
-    }
+    _ = renderCycle(engine, [Float](repeating: 0.5, count: frames))
     #expect(params.targetVolume == -10)
     #expect(shared.history(capture: true, channel: 0, count: frames).count == frames)
     #expect(shared.peak(capture: true, channel: 0) == 0.5)

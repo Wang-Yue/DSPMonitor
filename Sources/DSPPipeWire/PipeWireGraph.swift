@@ -58,11 +58,10 @@ struct PipeWireGraphState: Sendable {
   var clockRate: Int?
   var forcedRate: Int?
   var allowedRates: [Int] = []
-  /// `clock.quantum`, `clock.force-quantum` (0 = not forced) and
-  /// `clock.max-quantum`, from the same metadata.
+  /// `clock.quantum` and `clock.force-quantum` (0 = not forced), from the
+  /// same metadata.
   var quantum: Int?
   var forcedQuantum: Int?
-  var maxQuantum: Int?
   /// The daemon went away; every stream on this connection is dead.
   var isBroken = false
 
@@ -77,8 +76,6 @@ struct PipeWireGraphState: Sendable {
 
   /// PipeWire's own defaults, while the settings say nothing.
   static let defaultQuantum = 1024
-  /// The longest cycle PipeWire runs (its default `clock.quantum-limit`).
-  static let quantumLimit = 8192
 
   /// Sinks in a stable order (by id).
   var orderedSinks: [PipeWireSink] { sinks.values.sorted { $0.id < $1.id } }
