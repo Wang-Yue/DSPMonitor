@@ -53,11 +53,10 @@ struct PipeWireGraphState: Sendable {
   var otherFilters: [UInt32: PipeWireOtherFilter] = [:]
   /// `node.name` of the session manager's default sink.
   var defaultSinkName: String?
-  /// `clock.rate`, `clock.force-rate` (0 = not forced) and
-  /// `clock.allowed-rates` from the `settings` metadata.
+  /// `clock.rate` and `clock.force-rate` (0 = not forced) from the
+  /// `settings` metadata.
   var clockRate: Int?
   var forcedRate: Int?
-  var allowedRates: [Int] = []
   /// `clock.quantum` and `clock.force-quantum` (0 = not forced), from the
   /// same metadata.
   var quantum: Int?

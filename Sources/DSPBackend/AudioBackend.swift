@@ -162,9 +162,6 @@ public protocol AudioBackend: Sendable {
   /// Names of the output devices that can be processed.
   func outputDeviceNames() -> [String]
 
-  /// Channel counts and sample rates `deviceName` supports.
-  func describeDevice(name: String) -> AudioDeviceDescriptor?
-
   /// The format `deviceName` (`nil` = default output) runs at now.
   func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat
 

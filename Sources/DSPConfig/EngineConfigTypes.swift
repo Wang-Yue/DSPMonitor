@@ -155,53 +155,6 @@ public struct AudioSamples: Codable, Sendable, Equatable {
   public var right: [Float] { channels.count > 1 ? channels[1] : (channels.first ?? []) }
 }
 
-// MARK: - Capability data model
-
-public enum SampleFormat: String, Codable, CaseIterable, Sendable {
-  case s16 = "S16"
-  case s24 = "S24"
-  case s32 = "S32"
-  case f32 = "F32"
-}
-
-public struct SamplerateCapability: Codable, Sendable, Equatable {
-  public let samplerate: Int
-  public let formats: [String]
-
-  public init(samplerate: Int, formats: [String]) {
-    self.samplerate = samplerate
-    self.formats = formats
-  }
-}
-
-public struct ChannelCapability: Codable, Sendable, Equatable {
-  public let channels: Int
-  public let samplerates: [SamplerateCapability]
-
-  public init(channels: Int, samplerates: [SamplerateCapability]) {
-    self.channels = channels
-    self.samplerates = samplerates
-  }
-}
-
-public struct DeviceCapabilitySet: Codable, Sendable, Equatable {
-  public let capabilities: [ChannelCapability]
-
-  public init(capabilities: [ChannelCapability]) {
-    self.capabilities = capabilities
-  }
-}
-
-public struct AudioDeviceDescriptor: Codable, Sendable, Equatable {
-  public let name: String
-  public let capability_sets: [DeviceCapabilitySet]
-
-  public init(name: String = "", capability_sets: [DeviceCapabilitySet] = []) {
-    self.name = name
-    self.capability_sets = capability_sets
-  }
-}
-
 // MARK: - Device settings
 
 /// The sample rate and channel count audio runs at. It always comes from the

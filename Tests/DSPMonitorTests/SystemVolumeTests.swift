@@ -111,7 +111,6 @@ private final class FakeVolumeBackend: AudioBackend, @unchecked Sendable {
   init(volume: SystemVolume?) { initial = volume }
 
   func outputDeviceNames() -> [String] { ["Fake"] }
-  func describeDevice(name: String) -> AudioDeviceDescriptor? { nil }
   func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat { format }
   func openStream(
     deviceName: String?, format: StreamFormat, chunkSize: Int,

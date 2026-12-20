@@ -402,9 +402,6 @@ private let metadataProperty:
         if key == nil || key == "clock.force-quantum" {
           state.forcedQuantum = value.flatMap { Int($0) }
         }
-        if key == nil || key == "clock.allowed-rates" {
-          state.allowedRates = parsePositions(value).compactMap { Int($0) }
-        }
       }
     case .defaults:
       guard key == nil || key == "default.audio.sink" else { return 0 }

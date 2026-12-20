@@ -15,10 +15,6 @@ public struct CoreAudioBackend: AudioBackend {
     AudioDevices.outputDeviceNames()
   }
 
-  public func describeDevice(name: String) -> AudioDeviceDescriptor? {
-    CoreAudioCapabilities.describe(deviceName: name, isCapture: false)
-  }
-
   public func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat {
     guard let device = CoreAudioDevice.deviceID(forName: deviceName, scope: .output) else {
       throw .deviceNotFound("Output device '\(deviceName ?? "default")' not found")

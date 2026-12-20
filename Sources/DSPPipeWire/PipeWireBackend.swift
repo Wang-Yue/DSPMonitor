@@ -24,21 +24,6 @@ public struct PipeWireBackend: AudioBackend {
     return graph.orderedSinks.map(\.description)
   }
 
-  /// The sink's channel count at the rates the graph may run at.
-  public func describeDevice(name: String) -> AudioDeviceDescriptor? {
-    guard let graph = try? PipeWireConnection.current().graph.snapshot,
-      let sink = graph.sink(named: name)
-    else { return nil }
-    var rates = graph.allowedRates
-    if rates.isEmpty { rates = [graph.rate(of: sink)] }
-    let capability = ChannelCapability(
-      channels: sink.channels,
-      samplerates: rates.map { SamplerateCapability(samplerate: $0, formats: ["F32"]) })
-    return AudioDeviceDescriptor(
-      name: sink.description,
-      capability_sets: [DeviceCapabilitySet(capabilities: [capability])])
-  }
-
   public func currentFormat(deviceName: String?) throws(BackendError) -> StreamFormat {
     let graph = try PipeWireConnection.current().graph.snapshot
     let sink = try Self.sink(deviceName, in: graph)

@@ -20,8 +20,6 @@ final class AudioDeviceManager {
   /// Per device name ("" for the default output): whether the main fader
   /// follows its system volume.
   private static let followSystemVolumeKey = "followSystemVolume"
-  /// Where earlier versions kept the device (with a rate and channel count).
-  private static let legacyConfigKey = "playbackConfig"
 
   let defaults = UserDefaults.standard
   let engine: DSPEngine
@@ -138,17 +136,7 @@ final class AudioDeviceManager {
   }
 
   private static func loadDeviceName(_ defaults: UserDefaults) -> String? {
-    if let name = defaults.string(forKey: deviceNameKey) { return name.isEmpty ? nil : name }
-    // Carry the device over from the old per-device config, once.
-    struct Legacy: Decodable {
-      struct Descriptor: Decodable { let name: String }
-      let capabilities: Descriptor
-    }
-    guard let data = defaults.data(forKey: legacyConfigKey),
-      let legacy = try? JSONDecoder().decode(Legacy.self, from: data)
-    else { return nil }
-    defaults.removeObject(forKey: legacyConfigKey)
-    let name = legacy.capabilities.name
-    return name.isEmpty ? nil : name
+    guard let name = defaults.string(forKey: deviceNameKey), !name.isEmpty else { return nil }
+    return name
   }
 }

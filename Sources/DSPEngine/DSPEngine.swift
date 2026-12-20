@@ -177,10 +177,6 @@ public actor SwiftDSPEngine {
     backend.outputDeviceNames().map(AudioDevice.init(name:))
   }
 
-  public func deviceCapabilities(name: String) -> AudioDeviceDescriptor? {
-    backend.describeDevice(name: name)
-  }
-
   /// The format `name` (`nil` = default output) runs at now.
   public func deviceFormat(name: String?) throws -> StreamFormat {
     do {

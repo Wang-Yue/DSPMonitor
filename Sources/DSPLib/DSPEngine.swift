@@ -108,11 +108,6 @@ public actor DSPEngine {
     await engine.outputDevices()
   }
 
-  /// Supported channel counts and sample rates of `name`.
-  public func deviceCapabilities(name: String) async -> AudioDeviceDescriptor? {
-    await engine.deviceCapabilities(name: name)
-  }
-
   /// The format `name` (`nil` = default output) runs at now.
   public func deviceFormat(name: String?) async throws -> StreamFormat {
     try await engine.deviceFormat(name: name)
