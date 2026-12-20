@@ -60,7 +60,13 @@ private func config(
     let config = try ConfigLoader.parse(json: "{}")
     #expect(config.device == DeviceSettings())
     #expect(config.device.name == nil)
-    #expect(config.device.chunksize == DeviceSettings.defaultChunkSize)
+    #expect(config.device.chunksize == nil)
+    #expect(config.device.chunkFrames == DeviceSettings.defaultChunkSize)
+  }
+
+  @Test func unsetChunkSizeIsNotWritten() throws {
+    let data = try JSONEncoder().encode(DeviceSettings(name: "DAC"))
+    #expect(!String(decoding: data, as: UTF8.self).contains("chunksize"))
   }
 
   @Test func emptyDeviceNameMeansDefaultDevice() throws {

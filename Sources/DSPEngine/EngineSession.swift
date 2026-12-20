@@ -53,7 +53,7 @@ final class EngineSession {
       throw .configuration(error)
     }
 
-    let output = PlaybackQueue(channels: format.channels, chunkSize: device.chunksize)
+    let output = PlaybackQueue(channels: format.channels, chunkSize: device.chunkFrames)
     let render = RenderEngine(
       pipeline: pipeline, output: output,
       silence: Self.silenceDetector(device, sampleRate: format.sampleRate),
@@ -61,7 +61,7 @@ final class EngineSession {
     let stream: any AudioStream
     do throws(BackendError) {
       stream = try backend.openStream(
-        deviceName: device.name, format: format, chunkSize: device.chunksize, output: output,
+        deviceName: device.name, format: format, chunkSize: device.chunkFrames, output: output,
         onEvent: onEvent, onInput: { input in render.render(input) })
       try stream.start()
     } catch {
@@ -123,6 +123,6 @@ final class EngineSession {
   {
     SilenceDetector(
       thresholdDb: device.silenceThreshold ?? 0, timeoutSeconds: device.silenceTimeout ?? 0,
-      samplerate: sampleRate, chunksize: device.chunksize)
+      samplerate: sampleRate, chunksize: device.chunkFrames)
   }
 }

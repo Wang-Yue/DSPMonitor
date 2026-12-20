@@ -159,7 +159,9 @@ struct DeviceSettings {
     /// The device to process (Linux: a sink's node name); unset follows the
     /// default device.
     std::optional<std::string> name;
-    int chunksize = defaultChunkSize;
+    /// Frames per processing chunk. Unset on Windows, where the audio
+    /// engine decides.
+    std::optional<int> chunksize;
     /// Pause processing after `silenceTimeout` seconds below this level (dB).
     std::optional<double> silenceThreshold;
     std::optional<double> silenceTimeout;

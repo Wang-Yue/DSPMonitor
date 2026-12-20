@@ -55,9 +55,7 @@ private func fadersURL(configURL: URL, instance: String?) -> URL {
 /// Filters the default sink and does nothing to the signal yet.
 private let starterConfigJSON = """
   {
-    "device": {
-      "chunksize": 1024
-    },
+    "device": {},
     "filters": {},
     "pipeline": []
   }

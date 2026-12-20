@@ -135,7 +135,7 @@ public actor SwiftDSPEngine {
   }
 
   /// Chunk size of the configuration being run (or waited for), if any.
-  public var chunkSize: Int? { wanted?.device.chunksize }
+  public var chunkSize: Int? { wanted?.device.chunkFrames }
 
   /// Device named by the configuration being run (`nil`: the default).
   public var deviceName: String? { wanted?.device.name }
@@ -279,7 +279,7 @@ public actor SwiftDSPEngine {
     lastCycles = 0
     lastProgress = .now
     logger.info(
-      "DSP engine started on \(config.device.name ?? "default output") at \(format), chunk=\(config.device.chunksize)"
+      "DSP engine started on \(config.device.name ?? "default output") at \(format), chunk=\(config.device.chunkFrames)"
     )
     if let session { syncSystemVolume(session.stream) }
   }

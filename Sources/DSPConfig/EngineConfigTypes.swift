@@ -234,13 +234,17 @@ public struct StreamFormat: Codable, Hashable, Sendable, CustomStringConvertible
 /// On macOS the device is tapped and processed in place; on Linux the
 /// engine inserts itself in front of it. The Windows APO is loaded by the
 /// audio engine for one endpoint and ignores `name`.
+///
+/// `chunksize` is read on macOS only. PipeWire and the Windows audio
+/// engine set the number of frames each cycle carries, and the engine
+/// processes cycles as they come.
 public struct DeviceSettings: Codable, Equatable, Sendable {
   public static let defaultChunkSize = 1024
 
   /// Output device name; `nil` for the system default.
   public var name: String?
-  /// Frames per processing chunk.
-  public var chunksize: Int
+  /// Frames per processing chunk (macOS); `nil` for the default.
+  public var chunksize: Int?
   /// Silence detection threshold (dB). Used only with a timeout.
   public var silenceThreshold: Double?
   /// Seconds below the threshold before output pauses. 0 or nil = never.
@@ -261,7 +265,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
   }
 
   public init(
-    name: String? = nil, chunksize: Int = DeviceSettings.defaultChunkSize,
+    name: String? = nil, chunksize: Int? = nil,
     silenceThreshold: Double? = nil, silenceTimeout: Double? = nil,
     followSystemVolume: Bool? = nil
   ) {
@@ -275,6 +279,9 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
   /// Whether the main fader follows the system volume.
   public var followsSystemVolume: Bool { followSystemVolume ?? false }
 
+  /// Frames per processing chunk where the configuration sets it.
+  public var chunkFrames: Int { chunksize ?? Self.defaultChunkSize }
+
   /// These settings without the ones the engine changes without
   /// restarting the device.
   public var restartRelevant: DeviceSettings {
@@ -287,7 +294,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     let name = try container.decodeIfPresent(String.self, forKey: .name)
     self.name = name?.isEmpty == true ? nil : name
-    chunksize = try container.decodeIfPresent(Int.self, forKey: .chunksize) ?? Self.defaultChunkSize
+    chunksize = try container.decodeIfPresent(Int.self, forKey: .chunksize)
     silenceThreshold = try container.decodeIfPresent(Double.self, forKey: .silenceThreshold)
     silenceTimeout = try container.decodeIfPresent(Double.self, forKey: .silenceTimeout)
     followSystemVolume = try container.decodeIfPresent(Bool.self, forKey: .followSystemVolume)

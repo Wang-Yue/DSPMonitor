@@ -203,7 +203,7 @@ public struct Pipeline: Sendable {
     registry: inout FilterSlotRegistry
   ) throws {
     let config = try config.resolvingTokens(for: format)
-    let frames = config.device.chunksize
+    let frames = config.device.chunkFrames
     let rate = format.sampleRate
     framesPerChunk = frames
     masterVolume = VolumeFilter(

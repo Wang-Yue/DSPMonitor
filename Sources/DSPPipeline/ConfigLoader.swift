@@ -83,7 +83,7 @@ public enum ConfigLoader {
   }
 
   private static func validateDeviceSettings(_ device: DeviceSettings) throws {
-    guard device.chunksize > 0 else {
+    if let chunksize = device.chunksize, chunksize <= 0 {
       throw ConfigError.validationError("Chunk size must be positive")
     }
     if let timeout = device.silenceTimeout {
