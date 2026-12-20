@@ -141,10 +141,12 @@ enum CoreAudioDevice {
       filler: AudioStreamID(0))
   }
 
-  /// Devices with at least one stream in `scope`, with their names.
+  /// Devices with at least one stream in `scope`, with their names,
+  /// leaving out our own tap aggregates.
   static func devices(scope: CoreAudioScope) -> [(id: AudioDeviceID, name: String)] {
     allIDs()
       .filter { !streams(of: $0, scope: scope).isEmpty }
+      .filter { !(uid(of: $0)?.hasPrefix(CoreAudioTap.aggregateUIDPrefix) ?? false) }
       .map { ($0, name(of: $0) ?? "") }
   }
 

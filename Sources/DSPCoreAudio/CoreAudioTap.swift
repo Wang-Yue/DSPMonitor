@@ -13,6 +13,10 @@ final class CoreAudioTap {
   /// Aggregate input channel at which the tap's channels start.
   let channelOffset: Int
 
+  /// UID prefix of the tap's aggregate device. Private aggregates are still
+  /// listed to the process that made them, so enumeration skips these.
+  static let aggregateUIDPrefix = "dsp-monitor.tap.aggregate."
+
   /// Tap the output device `deviceName` (or the default output), excluding
   /// this process's own audio.
   init(deviceName: String?, channels: Int) throws(BackendError) {
@@ -38,7 +42,7 @@ final class CoreAudioTap {
     let subDeviceChannels = CoreAudioDevice.channelCount(of: target, scope: .input)
     let aggregate: [String: Any] = [
       kAudioAggregateDeviceNameKey: "DSP Monitor CoreAudio Tap",
-      kAudioAggregateDeviceUIDKey: "dsp-monitor.tap.aggregate.\(tapUUID.uuidString)",
+      kAudioAggregateDeviceUIDKey: Self.aggregateUIDPrefix + tapUUID.uuidString,
       kAudioAggregateDeviceMainSubDeviceKey: targetUID,
       kAudioAggregateDeviceIsPrivateKey: 1,
       kAudioAggregateDeviceIsStackedKey: 0,
