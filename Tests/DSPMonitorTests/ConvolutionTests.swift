@@ -106,6 +106,51 @@ private func wav(format: UInt16, bits: Int, channels: Int, samples: [[UInt8]]) -
     #expect(maxError(run(&filter, x, chunk: 128), directConvolution(x, h)) < 1e-9)
   }
 
+  @Test(arguments: [
+    (taps: 1, chunk: 64),
+    (taps: 150, chunk: 64),
+    (taps: 1000, chunk: 256),
+  ])
+  func callsOfAnyLengthMatchADirectConvolution(taps: Int, chunk: Int) throws {
+    // Calls shorter than the segment, ones that straddle block boundaries
+    // and whole blocks, mixed: the output is the same as with whole blocks.
+    let h = noise(taps, seed: 3)
+    let x = noise(chunk * 12, seed: 5)
+    var filter = try conv(h, chunk: chunk)
+    let lengths = [chunk / 4, chunk, 1, chunk - 1, chunk + 7, chunk / 2, 2 * chunk, 3]
+    var out: [Double] = []
+    var start = 0
+    var call = 0
+    while start < x.count {
+      let end = min(x.count, start + lengths[call % lengths.count])
+      var block = Array(x[start..<end])
+      var span = block.mutableSpan
+      filter.process(&span)
+      out += block
+      start = end
+      call += 1
+    }
+    let error = maxError(out, directConvolution(x, h))
+    #expect(error < 1e-9, "taps \(taps), chunk \(chunk): error \(error)")
+  }
+
+  @Test func stateCarriesOverMidBlock() throws {
+    // A rebuild while a block is partly filled continues it.
+    let h = noise(300, seed: 8)
+    let x = noise(64 * 10, seed: 9)
+    let expected = directConvolution(x, h)
+    var first = try conv(h, chunk: 64)
+    var head = Array(x[0..<(64 * 4 + 20)])
+    var span = head.mutableSpan
+    first.process(&span)
+    var second = try conv(h, chunk: 64)
+    second.takeState(from: first, section: 0, sourceSection: 0)
+    var rest = Array(x[(64 * 4 + 20)...])
+    var restSpan = rest.mutableSpan
+    second.process(&restSpan)
+    #expect(maxError(head + rest, expected) < 1e-9)
+  }
+
   @Test func dummyPassesTheSignalThrough() throws {
     let x = noise(1000, seed: 1)
     var filter = try FilterFactory.create(

@@ -72,15 +72,23 @@ public final class ConvolutionKernelCache {
 
 /// A `Conv` filter: uniformly partitioned overlap-add FIR convolution.
 ///
-/// Every block of up to `segmentLength` input samples is zero-padded and
-/// transformed once. The spectra of the last `segments` blocks are kept in a
-/// ring; the output spectrum pairs the newest block with segment 0 of the
-/// response, the one before with segment 1, and so on. Its inverse
-/// transform covers two blocks: the first is output now (plus the tail
-/// carried from the previous block), the second is carried to the next.
+/// The input is cut into blocks of `segmentLength` samples, each
+/// zero-padded and transformed once. The spectra of the last `segments`
+/// blocks are kept in a ring; the output spectrum pairs the newest block
+/// with segment 0 of the response, the one before with segment 1, and so
+/// on. Its inverse transform covers two blocks: the first is output now
+/// (plus the tail carried from the previous block), the second is carried
+/// to the next.
 ///
-/// The latency is zero: each output block depends on the current input
-/// block. All buffers are allocated when the filter is built.
+/// Calls may carry any number of samples. A call that fills exactly one
+/// block takes the path above. Shorter calls fill a block bit by bit: when
+/// one starts, what the finished blocks contribute to it is worked out
+/// once, and every call then adds what the block so far, convolved with
+/// segment 0, gives for its own samples. Each call costs a transform pair
+/// more that way, but the result is the same as with whole blocks.
+///
+/// The latency is zero: each output sample depends only on input up to it.
+/// All buffers are allocated when the filter is built.
 public struct ConvolutionFilter: Filter {
   public let kernel: ConvolutionKernel
   /// Not reentrant, so copied on write like the buffers: a copy of the
@@ -88,7 +96,7 @@ public struct ConvolutionFilter: Filter {
   /// keeps each one with a single user, which makes sending it safe.
   nonisolated(unsafe) private var fft: RealFFT<Double>
   /// Spectra of past input blocks, one per kernel segment; `newest` is the
-  /// latest.
+  /// latest (while a block is being filled: that block so far).
   private var history: FFTSpectra<Double>
   private var newest = 0
   /// The output spectrum being accumulated (scratch).
@@ -97,6 +105,13 @@ public struct ConvolutionFilter: Filter {
   private var result: [Double]
   /// Second half of the last inverse transform, added to the next output.
   private var overlap: [Double]
+  /// Samples of the block being filled; `filled` of them so far.
+  private var pending: [Double]
+  private var filled = 0
+  /// While a block is being filled: what the finished blocks add to it,
+  /// tail included (`base`), and to the block after it (`pastTail`).
+  private var base: [Double]
+  private var pastTail: [Double]
 
   public init(kernel: ConvolutionKernel) throws {
     self.kernel = kernel
@@ -106,6 +121,9 @@ public struct ConvolutionFilter: Filter {
     sum = fft.makeSpectra(count: 1)
     result = [Double](repeating: 0, count: kernel.fftLength)
     overlap = [Double](repeating: 0, count: kernel.segmentLength)
+    pending = [Double](repeating: 0, count: kernel.segmentLength)
+    base = [Double](repeating: 0, count: kernel.segmentLength)
+    pastTail = [Double](repeating: 0, count: kernel.segmentLength)
   }
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
@@ -116,56 +134,144 @@ public struct ConvolutionFilter: Filter {
     let n = kernel.segmentLength
     var start = 0
     while start < samples.count {
-      let count = min(n, samples.count - start)
-      processBlock(&samples, start: start, count: count)
+      let count = min(n - filled, samples.count - start)
+      if filled == 0 && count == n {
+        processBlock(&samples, start: start)
+      } else {
+        processPart(&samples, start: start, count: count)
+      }
       start += count
     }
   }
 
-  /// One block of `count` (at most `segmentLength`) samples. A short block
-  /// is treated as a full one followed by silence.
-  private mutating func processBlock(_ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int)
-  {
+  /// One whole block, starting on a block boundary.
+  private mutating func processBlock(_ samples: inout MutableSpan<PrcFmt>, start: Int) {
     let n = kernel.segmentLength
-    let segments = kernel.segments
-    newest = newest + 1 == segments ? 0 : newest + 1
+    newest = newest + 1 == kernel.segments ? 0 : newest + 1
     let fft = unsafe fft
 
-    // 1. Transform the zero-padded block into history slot `newest`.
-    fft.forward(samples.span.extracting(start..<start + count), into: &history, at: newest)
+    // 1. Transform the block into history slot `newest`.
+    fft.forward(samples.span.extracting(start..<start + n), into: &history, at: newest)
 
     // 2. Multiply-accumulate: the block `s` blocks ago times segment `s`.
     fft.multiplySum(ring: history, newest: newest, by: kernel.spectra, into: &sum, 0)
 
     // 3. Back to time, then overlap-add.
     Self.overlapAdd(
-      &samples, start: start, count: count, segmentLength: n, fft: fft, sum: &sum,
-      result: &result, overlap: &overlap)
+      &samples, start: start, segmentLength: n, fft: fft, sum: &sum, result: &result,
+      overlap: &overlap)
   }
 
-  /// Step 3 of `processBlock`, with the buffers passed separately so their
-  /// spans can be open at the same time.
   private static func overlapAdd(
-    _ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int, segmentLength n: Int,
+    _ samples: inout MutableSpan<PrcFmt>, start: Int, segmentLength n: Int,
     fft: RealFFT<Double>, sum: inout FFTSpectra<Double>, result: inout [Double],
     overlap: inout [Double]
   ) {
     var out = result.mutableSpan
     fft.inverse(&sum, at: 0, into: &out)
     var tail = overlap.mutableSpan
-    for i in 0..<count { samples[start + i] = out[i] + tail[i] }
+    for i in 0..<n { samples[start + i] = out[i] + tail[i] }
     for i in 0..<n { tail[i] = out[n + i] }
   }
 
-  /// Continue from `source` after a rebuild. The pending tail carries over
-  /// whenever the block length is the same; the input history only when the
-  /// segment count matches too (it is indexed by segment). Allocation-free.
+  /// `count` samples that continue the block being filled, without going
+  /// past its end.
+  private mutating func processPart(
+    _ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int
+  ) {
+    let n = kernel.segmentLength
+    let fft = unsafe fft
+    if filled == 0 { beginBlock() }
+    let at = filled
+    do {
+      var block = pending.mutableSpan
+      for i in 0..<count { block[at + i] = samples[start + i] }
+    }
+    filled += count
+
+    // The block so far, zero-padded, is its spectrum in the ring; times
+    // segment 0 it gives the new samples' share of the current block.
+    fft.forward(pending.span.extracting(0..<filled), into: &history, at: newest)
+    fft.multiply(history, newest, by: kernel.spectra, 0, into: &sum, 0)
+    let done = filled == n
+    if done { filled = 0 }
+    Self.addPart(
+      &samples, start: start, count: count, at: at, segmentLength: n, done: done, fft: fft,
+      sum: &sum, result: &result, base: base, pastTail: pastTail, overlap: &overlap)
+  }
+
+  /// Output `count` samples of the block being filled, from position `at`:
+  /// the finished blocks' share plus the inverse of `sum`. With `done`,
+  /// also set the tail for the next block.
+  private static func addPart(
+    _ samples: inout MutableSpan<PrcFmt>, start: Int, count: Int, at: Int,
+    segmentLength n: Int, done: Bool, fft: RealFFT<Double>, sum: inout FFTSpectra<Double>,
+    result: inout [Double], base: [Double], pastTail: [Double], overlap: inout [Double]
+  ) {
+    var out = result.mutableSpan
+    fft.inverse(&sum, at: 0, into: &out)
+    let past = base.span
+    for i in 0..<count { samples[start + i] = past[at + i] + out[at + i] }
+    guard done else { return }
+    // Block done: its spectrum stays in the ring, and the next block gets
+    // its tail plus that of the older blocks.
+    var tail = overlap.mutableSpan
+    let older = pastTail.span
+    for i in 0..<n { tail[i] = older[i] + out[n + i] }
+  }
+
+  /// Start filling a block: work out what the finished blocks add to it
+  /// and to the one after it.
+  private mutating func beginBlock() {
+    let fft = unsafe fft
+    newest = newest + 1 == kernel.segments ? 0 : newest + 1
+    // With the new block still empty, the sum covers only older blocks.
+    history.clear(newest)
+    fft.multiplySum(ring: history, newest: newest, by: kernel.spectra, into: &sum, 0)
+    Self.splitPast(
+      segmentLength: kernel.segmentLength, fft: fft, sum: &sum, result: &result,
+      overlap: overlap, base: &base, pastTail: &pastTail)
+  }
+
+  private static func splitPast(
+    segmentLength n: Int, fft: RealFFT<Double>, sum: inout FFTSpectra<Double>,
+    result: inout [Double], overlap: [Double], base: inout [Double], pastTail: inout [Double]
+  ) {
+    var out = result.mutableSpan
+    fft.inverse(&sum, at: 0, into: &out)
+    var now = base.mutableSpan
+    var next = pastTail.mutableSpan
+    let tail = overlap.span
+    for i in 0..<n {
+      now[i] = out[i] + tail[i]
+      next[i] = out[n + i]
+    }
+  }
+
+  /// Continue from `source` after a rebuild. The pending tail (and a
+  /// partly filled block) carries over whenever the block length is the
+  /// same; the input history only when the segment count matches too (it
+  /// is indexed by segment). Allocation-free.
   mutating func takeState(from source: ConvolutionFilter) {
     guard source.kernel.segmentLength == kernel.segmentLength,
       source.kernel.fftLength == kernel.fftLength
     else { return }
-    for i in overlap.indices { overlap[i] = source.overlap[i] }
-    guard source.kernel.segments == kernel.segments else { return }
+    for i in overlap.indices {
+      overlap[i] = source.overlap[i]
+      pending[i] = source.pending[i]
+      base[i] = source.base[i]
+      pastTail[i] = source.pastTail[i]
+    }
+    filled = source.filled
+    guard source.kernel.segments == kernel.segments else {
+      // The block being filled has no slot here yet: start one, keeping
+      // what the old blocks add to it.
+      if filled > 0 {
+        newest = 0
+        history.clear(0)
+      }
+      return
+    }
     history.copy(from: source.history)
     newest = source.newest
   }

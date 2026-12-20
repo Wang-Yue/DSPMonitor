@@ -243,6 +243,20 @@ struct HotPathAllocationTests {
     }
   }
 
+  @Test func ConvolutionShortCalls_AllocationFree() throws {
+    // Calls shorter than the segment, and ones across block boundaries.
+    let taps = (0..<2500).map { i in exp(-Double(i) / 300) * (i % 2 == 0 ? 1 : -0.5) }
+    var filter = try FilterFactory.create(
+      config: .conv(ConvParameters(type: .values, values: taps)), sampleRate: 44100,
+      chunkSize: 1024)
+    var wave = sine(frames: 700, freqHz: 1000, sampleRate: 44100)
+
+    assertAllocationFree(label: "Convolution, short calls") { _ in
+      var span = wave.mutableSpan
+      filter.process(&span)
+    }
+  }
+
   @Test func RealFFT_AllocationFree() throws {
     let fft = try RealFFT<Double>(length: 2048)
     let wave = sine(frames: 2048, freqHz: 1000, sampleRate: 44100)
