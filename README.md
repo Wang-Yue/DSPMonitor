@@ -640,7 +640,10 @@ published:
   the new format and, if the backend can follow it in place (PipeWire, for a
   rate change), swaps in a pipeline built for the new rate. Otherwise it
   reopens the session. The stop reason and status carry the new format, so
-  the app follows along.
+  the app follows along. On macOS the device's rate, channels, liveness and
+  volume are read from the HAL once and kept until one of its property
+  listeners reports a change (which also asks for an early check), so the
+  poll itself doesn't query the device.
 - **Reconnect.** A disconnected device ends the session with a device
   error. While a configuration is wanted but no session runs (device gone,
   or a format the configuration can't handle), the engine retries about

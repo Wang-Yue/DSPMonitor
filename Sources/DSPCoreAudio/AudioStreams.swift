@@ -114,7 +114,7 @@ public final class CoreAudioStream: AudioStream {
 
   public var isAlive: Bool { watcher.isAlive }
 
-  public var systemVolume: SystemVolume? { watcher.volume?.reading }
+  public var systemVolume: SystemVolume? { watcher.volume }
 
   public func start() throws(BackendError) { try ioProc.start() }
 

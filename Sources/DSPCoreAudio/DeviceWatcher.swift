@@ -3,58 +3,120 @@
 
 import CoreAudio
 import Dispatch
+import Synchronization
 import DSPBackend
 import DSPConfig
 
 /// Watches one output device's format (nominal sample rate and output
 /// channel layout), "is alive" state and volume control.
 ///
-/// The listeners only signal `onEvent` (on a private serial queue, never the
-/// IO thread); the current values are read on demand, so a change that
-/// happened between reading the format and installing the listeners is
-/// still seen.
+/// The values are read from the HAL once and kept until a listener reports
+/// a change (on a private serial queue, never the IO thread), which also
+/// signals `onEvent`. Polling them is then free. The first read happens
+/// after the listeners are installed, so no change is missed; if any
+/// listener could not be installed, every read goes to the HAL.
 @safe
-public final class DeviceWatcher {
+public final class DeviceWatcher: Sendable {
   private static let queue = DispatchQueue(label: "dsp.device-watcher")
 
+  private struct Snapshot {
+    var isAlive: Bool
+    var format: StreamFormat?
+    var volume: SystemVolume?
+  }
+
+  private struct State {
+    var listeners: [PropertyListener] = []
+    /// Dropped by every listener event; nil until first read.
+    var snapshot: Snapshot?
+    /// Counts listener events, so a read they overlap is not kept.
+    var changes = 0
+    /// Some property could not be watched: never keep a snapshot.
+    var unwatched = false
+  }
+
   private let device: AudioDeviceID
-  private var listeners: [PropertyListener] = []
+  private let volumeControl: CoreAudioVolume?
+  private let state = Locked()
+
+  /// Shared with the listener blocks.
+  private final class Locked: Sendable {
+    private let mutex = Mutex(State())
+    func withLock<R>(_ body: (inout State) -> R) -> R { mutex.withLock { body(&$0) } }
+  }
 
   init(device: AudioDeviceID, onEvent: @escaping @Sendable () -> Void) {
     self.device = device
-    volume = CoreAudioVolume(device: device)
-    for selector in [
-      kAudioDevicePropertyNominalSampleRate,
-      kAudioDevicePropertyDeviceIsAlive,
-    ] {
-      add(CoreAudioDevice.address(selector), onEvent)
+    volumeControl = CoreAudioVolume(device: device)
+    var addresses = [
+      CoreAudioDevice.address(kAudioDevicePropertyNominalSampleRate),
+      CoreAudioDevice.address(kAudioDevicePropertyDeviceIsAlive),
+      CoreAudioDevice.address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput),
+    ]
+    addresses += volumeControl?.addresses ?? []
+    let state = state
+    let changed: @Sendable () -> Void = {
+      state.withLock {
+        $0.snapshot = nil
+        $0.changes &+= 1
+      }
+      onEvent()
     }
-    add(CoreAudioDevice.address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput), onEvent)
-    for address in volume?.addresses ?? [] { add(address, onEvent) }
+    var listeners: [PropertyListener] = []
+    var unwatched = false
+    for address in addresses where CoreAudioDevice.hasProperty(device, address) {
+      if let listener = PropertyListener(object: device, address: address, queue: Self.queue, changed) {
+        listeners.append(listener)
+      } else {
+        unwatched = true
+      }
+    }
+    state.withLock {
+      $0.listeners = listeners
+      $0.unwatched = unwatched
+    }
   }
-
-  /// The device's volume control, if it has one.
-  let volume: CoreAudioVolume?
 
   deinit { dispose() }
 
   /// The device's format now, or `nil` while it reports an unusable one
   /// (mid-reconfiguration) or is gone.
   var currentFormat: StreamFormat? {
-    guard isAlive else { return nil }
-    return deviceFormat(of: device)
+    let now = current
+    return now.isAlive ? now.format : nil
   }
 
-  var isAlive: Bool { CoreAudioDevice.isAlive(device) }
+  var isAlive: Bool { current.isAlive }
+
+  /// The device's volume control now, if it has one.
+  var volume: SystemVolume? { current.volume }
 
   /// Remove the listeners. Idempotent.
-  func dispose() { listeners.removeAll() }
-
-  private func add(_ address: AudioObjectPropertyAddress, _ handler: @escaping @Sendable () -> Void) {
-    guard CoreAudioDevice.hasProperty(device, address) else { return }
-    if let listener = PropertyListener(object: device, address: address, queue: Self.queue, handler) {
-      listeners.append(listener)
+  func dispose() {
+    state.withLock {
+      $0.listeners.removeAll()
+      $0.unwatched = true
     }
+  }
+
+  /// The kept snapshot, or a fresh one read from the HAL (kept unless an
+  /// event landed during the read).
+  private var current: Snapshot {
+    if let kept = state.withLock({ $0.unwatched ? nil : $0.snapshot }) { return kept }
+    let before = state.withLock { $0.changes }
+    let fresh = read()
+    state.withLock {
+      if !$0.unwatched, $0.changes == before { $0.snapshot = fresh }
+    }
+    return fresh
+  }
+
+  private func read() -> Snapshot {
+    let alive = CoreAudioDevice.isAlive(device)
+    return Snapshot(
+      isAlive: alive,
+      format: alive ? deviceFormat(of: device) : nil,
+      volume: volumeControl?.reading)
   }
 }
 
