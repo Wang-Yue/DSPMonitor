@@ -153,13 +153,13 @@ endif
 ## test: Run the Swift test suite
 test:
 	@echo "🧪 Running Swift tests..."
-	$(SWIFT) test $(SWIFT_NATIVE_FLAGS) --skip FilterBenchmarkTests
+	$(SWIFT) test $(SWIFT_NATIVE_FLAGS)
 
 ## bench: Run filter benchmarks in release mode
 bench:
 	@echo "⏱️  Running Filter benchmarks in release mode..."
 	cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml
-	$(SWIFT) test -c release $(SWIFT_NATIVE_FLAGS) --filter FilterBenchmarkTests
+	$(SWIFT) run -c release $(SWIFT_NATIVE_FLAGS) DSPBenchmark
 
 ## clean: Remove all build artifacts
 clean:

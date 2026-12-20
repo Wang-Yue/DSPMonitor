@@ -2,10 +2,17 @@ import DSPAudio
 import DSPConfig
 import DSPFilters
 import DSPPipeline
-import Foundation
-import Testing
+// Swift filters and pipelines timed against the reference Rust harness.
+// Run with `make bench`, which builds the harness and this in release mode.
 
-@Suite(.serialized) struct FilterBenchmarkTests {
+import Foundation
+
+guard let rust = RustBenchmark() else { exit(1) }
+let benchmarks = Benchmarks()
+try benchmarks.filterBenchmarks(rust: rust)
+try benchmarks.pipelineBenchmarks(rust: rust)
+
+struct Benchmarks {
   private static let sampleRate = 48_000
   private static let chunkSizes = [128, 512, 1024, 2048, 4096]
   private static let tapSizes = [1_024, 4_096, 16_384, 65_536, 262_144]
@@ -35,8 +42,7 @@ import Testing
     1.00, 0.94, 0.92, 0.88, 0.84, 0.80, 0.76, 0.72,
   ]
 
-  @Test func filterBenchmarks() throws {
-    guard let rust = RustBenchmark() else { return }
+  func filterBenchmarks(rust: RustBenchmark) throws {
     print("\nFilter benchmark (ns/frame; Swift vs reference Rust)")
     print("Filter       Taps   Chunk       Swift          Rust   Rust/Swift")
 
@@ -79,8 +85,7 @@ import Testing
     }
   }
 
-  @Test func pipelineBenchmarks() throws {
-    guard let rust = RustBenchmark() else { return }
+  func pipelineBenchmarks(rust: RustBenchmark) throws {
     print("\nPipeline benchmark (ms/chunk; Swift vs reference Rust, single-threaded)")
     print("Pipeline     Taps   Chunk       Swift          Rust   Rust/Swift")
 
@@ -133,8 +138,7 @@ import Testing
     let elapsed = DispatchTime.now().uptimeNanoseconds - start
     let swiftNsPerFrame = Double(elapsed) / Double(chunkSize * iters)
     let rustNsPerFrame = try rust.run(rustArguments)
-    #expect(swiftNsPerFrame.isFinite && swiftNsPerFrame > 0)
-    #expect(rustNsPerFrame.isFinite && rustNsPerFrame > 0)
+    try check(swiftNsPerFrame, "Swift \(label)")
     let tapLabel = taps.map(String.init) ?? "-"
     print(
       "\(label.padding(toLength: 12, withPad: " ", startingAt: 0)) \(tapLabel.padding(toLength: 6, withPad: " ", startingAt: 0)) \(chunkSize) \(format(swiftNsPerFrame, decimals: 2)) \(format(rustNsPerFrame, decimals: 2)) \(format(rustNsPerFrame / swiftNsPerFrame, decimals: 2))x"
@@ -167,8 +171,7 @@ import Testing
     let elapsed = DispatchTime.now().uptimeNanoseconds - start
     let swiftMsPerChunk = Double(elapsed) / Double(iters) / 1_000_000
     let rustMsPerChunk = try rust.run(rustArguments)
-    #expect(swiftMsPerChunk.isFinite && swiftMsPerChunk > 0)
-    #expect(rustMsPerChunk.isFinite && rustMsPerChunk > 0)
+    try check(swiftMsPerChunk, "Swift pipeline")
     let label = taps == nil ? "Biquad" : "Biquad+Conv"
     let tapLabel = taps.map(String.init) ?? "-"
     print(
@@ -255,16 +258,24 @@ import Testing
     }
   }
 
+  private func check(_ timing: Double, _ what: String) throws {
+    guard timing.isFinite, timing > 0 else {
+      throw BenchmarkError("\(what) benchmark returned invalid timing: \(timing)")
+    }
+  }
+
   private func iterations(_ chunkSize: Int, targetFrames: Int) -> Int {
     max(20, targetFrames / chunkSize)
   }
 
   private func format(_ value: Double, decimals: Int) -> String {
-    String(format: "%.*f", decimals, value)
+    value.formatted(
+      .number.precision(.fractionLength(decimals)).grouping(.never)
+        .locale(Locale(identifier: "en_US_POSIX")))
   }
 }
 
-private struct RustBenchmark {
+struct RustBenchmark {
   private let binary: String
 
   init?() {
@@ -275,7 +286,8 @@ private struct RustBenchmark {
         URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
-        .appendingPathComponent("RustHarnesses/target/release/reference_filters")
+        .deletingLastPathComponent()
+        .appendingPathComponent("Tests/RustHarnesses/target/release/reference_filters")
         .path
       #if os(Windows)
         path += ".exe"
@@ -284,7 +296,7 @@ private struct RustBenchmark {
     }
     guard FileManager.default.isExecutableFile(atPath: binary) else {
       print(
-        "Skipping Rust benchmarks: harness not found at \(binary). Build it with `cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml` or set REFERENCE_FILTERS_BIN."
+        "Rust harness not found at \(binary). Build it with `cargo build --release --manifest-path Tests/RustHarnesses/Cargo.toml` or set REFERENCE_FILTERS_BIN."
       )
       return nil
     }

@@ -157,6 +157,15 @@ let package = Package(
       swiftSettings: libSettings
     ),
 
+    // Filter and pipeline timings against the reference Rust harness; kept
+    // out of the tests so they stay fast. Run with `make bench`.
+    .executableTarget(
+      name: "DSPBenchmark",
+      dependencies: ["DSPAudio", "DSPConfig", "DSPFilters", "DSPPipeline"],
+      path: "Benchmarks/DSPBenchmark",
+      swiftSettings: libSettings
+    ),
+
     .testTarget(
       name: "DSPMonitorTests",
       dependencies: testDependencies + ["DSPWindowsAPO"],
