@@ -120,9 +120,21 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
   }
 
   @Test(arguments: [0.3, 0.5, 1.0, 1.7, 10.05, 10.3, 99.9])
-  func subsampleDelayAddsUpToTheRequest(samples: Double) throws {
+  func subsampleDelayAddsUpToTheRequest(samples: Double) {
     let design = DelayFilter.design(samples: samples, subsample: true)
-    let allpass = try #require(design.allpass)
+
+    let nearestInt = samples.rounded()
+    if samples == nearestInt {
+      #expect(design.allpass == nil)
+      #expect(design.wholeSamples == Int(nearestInt))
+      return
+    }
+
+    guard let allpass = design.allpass else {
+      Issue.record("Expected allpass section for non-integer delay \(samples)")
+      return
+    }
+
     let total = Double(design.wholeSamples) + dcGroupDelay(allpass)
     #expect(abs(total - samples) < 1e-3)
     // The all-pass keeps the level.

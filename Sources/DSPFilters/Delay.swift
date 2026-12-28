@@ -27,28 +27,46 @@ public struct DelayFilter: Filter {
   /// Whole samples of the delay line.
   public var wholeSamples: Int { line.count }
 
-  /// Split a delay into whole samples and, for a subsample delay, a Thiran
-  /// all-pass for the fractional remainder.
+  /// Splits a delay into whole samples and, when fractional, a Thiran
+  /// all-pass filter for the remaining subsample offset.
   ///
-  /// Delays in `[0.1, 1.0]` use a first-order Thiran section; longer delays
-  /// split off `whole` integer samples so the remaining delay `d` falls near
-  /// the optimal second-order Thiran range `[1.5, 2.5)` (or `(1.0, 1.5)`
-  /// when `samples < 1.5`).
+  /// - Parameters:
+  ///   - samples: Target delay in samples. Non-finite or negative values
+  ///     return `(0, nil)`.
+  ///   - subsample: Whether to synthesize a Thiran all-pass for non-integer
+  ///     delays. When `false`, returns the nearest integer delay with `nil`.
+  /// - Returns: A tuple of `(wholeSamples, allpass)`. Exact integer delays
+  ///   (within `1e-9` samples) and delays `< 0.1` samples omit the all-pass
+  ///   (`allpass == nil`). Delays in `[0.1, 1.0)` use a 1st-order Thiran
+  ///   section with `wholeSamples == 0`; delays `>= 1.0` use a 2nd-order
+  ///   Thiran section with `wholeSamples = max(0, Int((samples - 2).rounded()))`
+  ///   and `d = samples - Double(wholeSamples)`.
   static func design(samples: Double, subsample: Bool)
     -> (wholeSamples: Int, allpass: BiquadCoefficients?)
   {
     guard samples.isFinite, samples >= 0 else { return (0, nil) }
-    guard subsample else { return (Int(samples.rounded()), nil) }
-    if samples < 0.1 { return (0, nil) }
-    if samples <= 1.0 {
-      let c = (1.0 - samples) / (1.0 + samples)
-      return (0, BiquadCoefficients(b0: c, b1: 1, b2: 0, a1: c, a2: 0))
+
+    let nearestInt = samples.rounded()
+    let integerTolerance: Double = 1e-9
+    if abs(samples - nearestInt) <= integerTolerance {
+      return (Int(nearestInt), nil)
     }
+
+    guard subsample else { return (Int(nearestInt), nil) }
+    if samples < 0.1 { return (0, nil) }
+
+    // 1st-order Thiran for [0.1, 1.0) with no integer headroom.
+    if samples < 1.0 {
+      let c = (1.0 - samples) / (1.0 + samples)
+      return (0, BiquadCoefficients(b0: c, b1: 1.0, b2: 0.0, a1: c, a2: 0.0))
+    }
+
+    // 2nd-order Thiran; for delays >= 2.5 this centers d near [1.5, 2.5].
     let whole = max(0, Int((samples - 2.0).rounded()))
     let d = samples - Double(whole)
     let c1 = 2.0 * (2.0 - d) / (1.0 + d)
     let c2 = ((2.0 - d) * (1.0 - d)) / ((2.0 + d) * (1.0 + d))
-    return (whole, BiquadCoefficients(b0: c2, b1: c1, b2: 1, a1: c1, a2: c2))
+    return (whole, BiquadCoefficients(b0: c2, b1: c1, b2: 1.0, a1: c1, a2: c2))
   }
 
   public mutating func process(_ samples: inout MutableSpan<Sample>) {
