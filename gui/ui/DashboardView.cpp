@@ -80,8 +80,6 @@ void DashboardView::updateVisibility() {
 
     if (m_pipelineOverviewWidget)
         m_pipelineOverviewWidget->setVisible(showSignalGraph);
-    if (m_signalGraphCard)
-        m_signalGraphCard->setVisible(showSignalGraph);
     if (m_levelMetersGroup)
         m_levelMetersGroup->setVisible(showLevelMeters);
     if (m_analogVUGroup)
@@ -128,8 +126,6 @@ void DashboardView::updateFaderUi() {
 void DashboardView::updateSignalChain() {
     if (m_pipelineOverviewWidget)
         m_pipelineOverviewWidget->rebuildOverview();
-    if (m_signalGraphCard)
-        m_signalGraphCard->updateCard();
 }
 
 void DashboardView::setupUi() {
