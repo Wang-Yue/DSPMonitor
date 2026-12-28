@@ -119,7 +119,7 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
     #expect(DelayFilter.design(samples: 10.6, subsample: false).allpass == nil)
   }
 
-  @Test(arguments: [0.3, 0.5, 1.0, 1.7, 10.05, 10.3, 99.9])
+  @Test(arguments: [0.3, 0.5, 1.0, 1.001, 1.05, 1.2, 1.7, 10.05, 10.3, 99.9])
   func subsampleDelayAddsUpToTheRequest(samples: Double) {
     let design = DelayFilter.design(samples: samples, subsample: true)
 
@@ -140,6 +140,30 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
     // The all-pass keeps the level.
     for f in [100.0, 1000.0, 10000.0] {
       #expect(abs(allpass.gainDB(atFreqHz: f, sampleRate: rate)) < 1e-9)
+    }
+  }
+
+  /// No delay from one sample up may put a pole near the unit circle, where
+  /// the all-pass would ring, or stray far from the request at 10 kHz.
+  @Test func subsampleDelaysSettleFastAndStayAccurate() {
+    for step in 1...4000 {
+      let samples = 1.0 + Double(step) * 0.001
+      let design = DelayFilter.design(samples: samples, subsample: true)
+      guard let c = design.allpass else { continue }
+
+      let half = -c.a1 / 2
+      let discriminant = half * half - c.a2
+      let radius =
+        discriminant < 0
+        ? c.a2.squareRoot() : abs(half) + discriminant.squareRoot()
+      #expect(radius < 0.8, "pole at \(radius) for \(samples) samples")
+
+      // Phase delay at 10 kHz, compared modulo one period.
+      let w = 2 * Double.pi * 10_000 / Double(rate)
+      let phase =
+        c.phaseRad(atFreqHz: 10_000, sampleRate: rate) + w * (samples - Double(design.wholeSamples))
+      let error = abs(phase.remainder(dividingBy: 2 * .pi)) / w
+      #expect(error < 0.08, "off by \(error) for \(samples) samples")
     }
   }
 

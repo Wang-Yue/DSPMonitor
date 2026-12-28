@@ -37,8 +37,8 @@ public struct DelayFilter: Filter {
   ///     delays. When `false`, returns the nearest integer delay with `nil`.
   /// - Returns: A tuple of `(wholeSamples, allpass)`. Exact integer delays
   ///   (within `1e-9` samples) and delays `< 0.1` samples omit the all-pass
-  ///   (`allpass == nil`). Delays in `[0.1, 1.0)` use a 1st-order Thiran
-  ///   section with `wholeSamples == 0`; delays `>= 1.0` use a 2nd-order
+  ///   (`allpass == nil`). Delays in `[0.1, 1.2)` use a 1st-order Thiran
+  ///   section with `wholeSamples == 0`; delays `>= 1.2` use a 2nd-order
   ///   Thiran section with `wholeSamples = max(0, Int((samples - 2).rounded()))`
   ///   and `d = samples - Double(wholeSamples)`.
   static func design(samples: Double, subsample: Bool)
@@ -55,8 +55,11 @@ public struct DelayFilter: Filter {
     guard subsample else { return (Int(nearestInt), nil) }
     if samples < 0.1 { return (0, nil) }
 
-    // 1st-order Thiran for [0.1, 1.0) with no integer headroom.
-    if samples < 1.0 {
+    // 1st-order Thiran while there are no whole samples to spare. It runs a
+    // little past 1.0 because the 2nd-order section has a pole that reaches
+    // z = -1 as its delay falls to 1.0, so just above that it would ring
+    // near Nyquist.
+    if samples < 1.2 {
       let c = (1.0 - samples) / (1.0 + samples)
       return (0, BiquadCoefficients(b0: c, b1: 1.0, b2: 0.0, a1: c, a2: 0.0))
     }
