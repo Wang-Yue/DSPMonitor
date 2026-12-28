@@ -119,6 +119,27 @@ final class ConvolutionPreset: Identifiable, Codable, Equatable {
     return irPaths[bestRate]
   }
 
+  /// Filename to write into a `ConvParameters` config for `rate`. When
+  /// this preset has multiple rates whose paths all follow a single
+  /// `$samplerate$` pattern and `rate` is present, returns the tokenized
+  /// template so engine-side rate changes (`EngineSession.follow`) pick
+  /// up the matching IR automatically. Otherwise falls back to
+  /// `irPath(forSampleRate:)`.
+  func irFilename(forSampleRate rate: Int) -> String? {
+    if irPaths.count > 1, let exact = irPaths[rate] {
+      let rateStr = String(rate)
+      if let range = exact.range(of: rateStr, options: .backwards) {
+        let template = exact.replacingCharacters(in: range, with: "$samplerate$")
+        if irPaths.allSatisfy({ r, p in
+          template.replacingOccurrences(of: "$samplerate$", with: String(r)) == p
+        }) {
+          return template
+        }
+      }
+    }
+    return irPath(forSampleRate: rate)
+  }
+
   /// Sample rates this preset has IRs for, sorted ascending. Useful
   /// for the detail-view rate picker.
   var availableSampleRates: [Int] {

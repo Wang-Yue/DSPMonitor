@@ -775,4 +775,19 @@ private func everyStage(
       ConvParameters(type: .raw, filename: path, format: "F64_LE"))
     #expect(read == taps)
   }
+
+  @Test func convolutionUsesSampleRateTokenForMultiRatePreset() {
+    let preset = ConvolutionPreset(
+      name: "Room",
+      irPaths: [
+        44100: "/tmp/IRs/Room-1234-44100.f64",
+        48000: "/tmp/IRs/Room-1234-48000.f64",
+      ],
+      taps: 1024,
+      kindLabel: "Min-phase")
+    #expect(preset.irFilename(forSampleRate: 44100) == "/tmp/IRs/Room-1234-$samplerate$.f64")
+    #expect(preset.irFilename(forSampleRate: 48000) == "/tmp/IRs/Room-1234-$samplerate$.f64")
+    // Missing rate falls back to closest concrete path rather than a broken token.
+    #expect(preset.irFilename(forSampleRate: 96000) == "/tmp/IRs/Room-1234-48000.f64")
+  }
 }

@@ -33,6 +33,35 @@ std::string ConvolutionPreset::irPath(int sampleRate) const {
     return irPaths.at(bestRate);
 }
 
+std::string ConvolutionPreset::irFilename(int sampleRate) const {
+    auto it = irPaths.find(sampleRate);
+    if (irPaths.size() > 1 && it != irPaths.end()) {
+        const std::string& exact = it->second;
+        const std::string rateStr = std::to_string(sampleRate);
+        const auto pos = exact.rfind(rateStr);
+        if (pos != std::string::npos) {
+            std::string tmpl = exact;
+            tmpl.replace(pos, rateStr.size(), "$samplerate$");
+            bool allMatch = true;
+            for (const auto& [r, p] : irPaths) {
+                std::string expanded = tmpl;
+                const auto tokPos = expanded.find("$samplerate$");
+                if (tokPos != std::string::npos) {
+                    expanded.replace(tokPos, 12, std::to_string(r));
+                }
+                if (expanded != p) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (allMatch) {
+                return tmpl;
+            }
+        }
+    }
+    return irPath(sampleRate);
+}
+
 std::vector<int> ConvolutionPreset::availableSampleRates() const {
     std::vector<int> rates;
     for (const auto& [rate, path] : irPaths) {

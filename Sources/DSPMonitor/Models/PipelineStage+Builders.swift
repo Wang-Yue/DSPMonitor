@@ -67,7 +67,7 @@ extension PipelineStage {
 
     case .convolution:
       guard let preset = convPresets.first(where: { $0.id == convPresetID }),
-        let path = preset.irPath(forSampleRate: sampleRate)
+        let path = preset.irFilename(forSampleRate: sampleRate)
       else { break }
       out.filters["\(prefix)_conv"] = .conv(
         ConvParameters(type: .raw, filename: path, format: "F64_LE"))

@@ -975,7 +975,7 @@ StageBuildResult StageBuilders::buildStage(const PipelineStage& stage, int sampl
         if (!stage.convPresetId.has_value() || !convPresets.count(stage.convPresetId.value()) || chList.empty())
             break;
         const auto& preset = convPresets.at(stage.convPresetId.value());
-        std::string path = preset.irPath(sampleRate);
+        std::string path = preset.irFilename(sampleRate);
         if (path.empty())
             break;
 

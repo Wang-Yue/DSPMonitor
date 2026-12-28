@@ -20,6 +20,7 @@ public:
                       const std::string& kindLabel = "User IR");
 
     std::string irPath(int sampleRate) const;
+    std::string irFilename(int sampleRate) const;
     std::vector<int> availableSampleRates() const;
     double latencyMilliseconds(int sampleRate) const;
     std::string kindLabel() const { return kindLabelStr; }
