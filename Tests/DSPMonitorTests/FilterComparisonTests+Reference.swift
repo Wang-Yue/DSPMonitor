@@ -209,7 +209,7 @@ extension FilterComparisonTests {
   static let delays: [(Double, String, Bool)] = [
     (50, "samples", false),
     (0.6, "samples", true),
-    (2.3, "samples", true),
+    (1.7, "samples", true),
     (7.5, "samples", false),
     (1.5, "ms", true),
     (250, "us", false),
