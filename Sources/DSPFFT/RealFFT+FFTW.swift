@@ -194,6 +194,77 @@
     }
   }
 
+  /// The conversions on spans, with sizes checked once per call.
+  extension FFTWScalar {
+    @inline(__always)
+    static func split(
+      _ complex: Span<Self>, into real: inout MutableSpan<Self>,
+      _ imag: inout MutableSpan<Self>, count: Int
+    ) {
+      precondition(
+        complex.count >= 2 * count && real.count >= count && imag.count >= count,
+        "FFTW split: buffer too short")
+      complex.withUnsafeBufferPointer { c in
+        real.withUnsafeMutableBufferPointer { re in
+          imag.withUnsafeMutableBufferPointer { im in
+            unsafe split(c.baseAddress!, into: re.baseAddress!, im.baseAddress!, count: count)
+          }
+        }
+      }
+    }
+
+    /// The same, to the two parts of one spectrum.
+    @inline(__always)
+    static func split(
+      _ complex: Span<Self>, into spectrum: inout MutableSpan<Self>, _ layout: SplitLayout
+    ) {
+      precondition(
+        complex.count >= 2 * layout.bins && spectrum.count >= layout.imag + layout.bins,
+        "FFTW split: buffer too short")
+      complex.withUnsafeBufferPointer { c in
+        spectrum.withUnsafeMutableBufferPointer { s in
+          let s = s.baseAddress!
+          unsafe split(c.baseAddress!, into: s, s + layout.imag, count: layout.bins)
+        }
+      }
+    }
+
+    @inline(__always)
+    static func interleave(
+      _ real: Span<Self>, _ imag: Span<Self>, into complex: inout MutableSpan<Self>,
+      at start: Int, count: Int
+    ) {
+      precondition(
+        real.count >= count && imag.count >= count && start >= 0
+          && complex.count >= start + 2 * count,
+        "FFTW interleave: buffer too short")
+      real.withUnsafeBufferPointer { re in
+        imag.withUnsafeBufferPointer { im in
+          complex.withUnsafeMutableBufferPointer { c in
+            unsafe interleave(
+              re.baseAddress!, im.baseAddress!, into: c.baseAddress! + start, count: count)
+          }
+        }
+      }
+    }
+
+    /// `source` to `destination`, from index `start` on.
+    @inline(__always)
+    static func copy(
+      _ source: Span<Self>, into destination: inout MutableSpan<Self>, at start: Int = 0
+    ) {
+      precondition(
+        start >= 0 && start + source.count <= destination.count,
+        "FFTW copy: destination too short")
+      guard !source.isEmpty else { return }
+      source.withUnsafeBufferPointer { from in
+        destination.withUnsafeMutableBufferPointer { to in
+          unsafe (to.baseAddress! + start).update(from: from.baseAddress!, count: from.count)
+        }
+      }
+    }
+  }
+
   @safe final class FFTWEngine<T: FFTWScalar>: FFTEngine {
     private let length: Int
     private let layout: SplitLayout
@@ -256,21 +327,20 @@
     /// both up to a 64-byte boundary.
     var scratchLength: Int { paddedLength + 2 * layout.bins + Self.perLine }
 
-    /// Calls `body` with the sample buffer (N) and the complex buffer
-    /// (N/2 + 1 interleaved values, what the plans transform) in `scratch`.
-    @specialized(where T == Double)
-    @specialized(where T == Float)
-    private func withBuffers(
-      _ scratch: inout MutableSpan<T>,
-      _ body: (_ samples: UnsafeMutablePointer<T>, _ complex: UnsafeMutablePointer<T>) -> Void
-    ) {
-      precondition(scratch.count >= scratchLength, "FFTWEngine: scratch too short")
-      let paddedLength = paddedLength
-      scratch.withUnsafeMutableBufferPointer { buffer in
-        let samples = unsafe UnsafeMutableRawPointer(buffer.baseAddress!)
-          .alignedUp(toMultipleOf: 64).assumingMemoryBound(to: T.self)
-        unsafe body(samples, samples + paddedLength)
+    /// Where in `scratch` its first 64-byte boundary is: the sample buffer
+    /// (N) starts there, and the complex buffer (N/2 + 1 interleaved values,
+    /// what the plans transform) `paddedLength` later.
+    private func alignedStart(_ scratch: borrowing MutableSpan<T>) -> Int {
+      scratch.withUnsafeBufferPointer { buffer in
+        let base = unsafe UnsafeRawPointer(buffer.baseAddress!)
+        return unsafe (base.alignedUp(toMultipleOf: 64) - base) / MemoryLayout<T>.stride
       }
+    }
+
+    private func samples(at start: Int) -> Range<Int> { start..<start + length }
+
+    private func complex(at start: Int) -> Range<Int> {
+      start + paddedLength..<start + paddedLength + 2 * layout.bins
     }
 
     // MARK: Split bins 0...N/2
@@ -282,16 +352,10 @@
       scratch: inout MutableSpan<T>
     ) {
       let bins = layout.bins
-      unsafe withBuffers(&scratch) { samples, complex in
-        unsafe transformForward(input, samples, complex)
-        real.withUnsafeMutableBufferPointer { re in
-          imag.withUnsafeMutableBufferPointer { im in
-            unsafe T.split(complex, into: re.baseAddress!, im.baseAddress!, count: bins)
-            unsafe im[0] = 0
-            unsafe im[bins - 1] = 0
-          }
-        }
-      }
+      let start = transformForward(input, &scratch)
+      T.split(scratch.span.extracting(complex(at: start)), into: &real, &imag, count: bins)
+      imag[0] = 0
+      imag[bins - 1] = 0
     }
 
     @specialized(where T == Double)
@@ -300,15 +364,7 @@
       real: Span<T>, imag: Span<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
     ) {
-      let bins = layout.bins
-      unsafe withBuffers(&scratch) { samples, complex in
-        real.withUnsafeBufferPointer { re in
-          imag.withUnsafeBufferPointer { im in
-            unsafe T.interleave(re.baseAddress!, im.baseAddress!, into: complex, count: bins)
-          }
-        }
-        unsafe transformInverse(samples, complex, into: &output)
-      }
+      transformInverse(real, imag, into: &output, &scratch)
     }
 
     // MARK: Native (split) spectra
@@ -322,13 +378,8 @@
     func forward(
       _ input: Span<T>, spectrum out: inout MutableSpan<T>, scratch: inout MutableSpan<T>
     ) {
-      let (imag, bins) = (layout.imag, layout.bins)
-      unsafe withBuffers(&scratch) { samples, complex in
-        unsafe transformForward(input, samples, complex)
-        out.withUnsafeMutableBufferPointer { s in
-          unsafe T.split(complex, into: s.baseAddress!, s.baseAddress! + imag, count: bins)
-        }
-      }
+      let start = transformForward(input, &scratch)
+      T.split(scratch.span.extracting(complex(at: start)), into: &out, layout)
     }
 
     @specialized(where T == Double)
@@ -337,28 +388,16 @@
       spectrum input: inout MutableSpan<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
     ) {
-      let (imag, bins) = (layout.imag, layout.bins)
-      unsafe withBuffers(&scratch) { samples, complex in
-        input.withUnsafeMutableBufferPointer { s in
-          unsafe T.interleave(s.baseAddress!, s.baseAddress! + imag, into: complex, count: bins)
-        }
-        unsafe transformInverse(samples, complex, into: &output)
-      }
+      let spectrum = input.span
+      transformInverse(
+        spectrum.extracting(0..<layout.bins),
+        spectrum.extracting(layout.imag..<layout.imag + layout.bins), into: &output, &scratch)
     }
 
     @specialized(where T == Double)
     @specialized(where T == Float)
     func multiply(_ x: Span<T>, _ y: Span<T>, into z: inout MutableSpan<T>, accumulate: Bool) {
-      let layout = layout
-      x.withUnsafeBufferPointer { x in
-        y.withUnsafeBufferPointer { y in
-          z.withUnsafeMutableBufferPointer { z in
-            unsafe T.multiply(
-              x.baseAddress!, y.baseAddress!, into: z.baseAddress!, layout,
-              accumulate: accumulate)
-          }
-        }
-      }
+      T.multiply(x, y, into: &z, layout, accumulate: accumulate)
     }
 
     @specialized(where T == Double)
@@ -367,58 +406,53 @@
       ring x: Span<T>, count ring: Int, newest: Int, by y: Span<T>, terms: Int,
       into z: inout MutableSpan<T>
     ) {
-      let layout = layout
-      x.withUnsafeBufferPointer { x in
-        y.withUnsafeBufferPointer { y in
-          z.withUnsafeMutableBufferPointer { z in
-            unsafe T.multiplySum(
-              ring: x.baseAddress!, count: ring, newest: newest, by: y.baseAddress!,
-              terms: terms, into: z.baseAddress!, layout)
-          }
-        }
-      }
+      T.multiplySum(ring: x, count: ring, newest: newest, by: y, terms: terms, into: &z, layout)
     }
 
     // MARK: Transforms
 
     /// `input` (at most N samples), zero-padded to N, into the complex
-    /// buffer.
+    /// buffer. Returns the aligned start of `scratch`.
     @specialized(where T == Double)
     @specialized(where T == Float)
-    private func transformForward(
-      _ input: Span<T>, _ samples: UnsafeMutablePointer<T>, _ complex: UnsafeMutablePointer<T>
-    ) {
-      let (count, size) = (input.count, MemoryLayout<T>.stride)
-      input.withUnsafeBufferPointer { x in
-        if let x = x.baseAddress {
-          unsafe UnsafeMutableRawPointer(samples).copyMemory(from: x, byteCount: count * size)
-        }
+    private func transformForward(_ input: Span<T>, _ scratch: inout MutableSpan<T>) -> Int {
+      let start = alignedStart(scratch)
+      T.copy(input, into: &scratch, at: start)
+      zero(&scratch, start + input.count..<start + length)
+      precondition(complex(at: start).upperBound <= scratch.count, "FFTW: scratch too short")
+      scratch.withUnsafeMutableBufferPointer { buffer in
+        let samples = unsafe buffer.baseAddress! + start
+        unsafe T.executeForward(forwardPlan, samples, samples + paddedLength)
       }
-      unsafe UnsafeMutableRawPointer(samples + count).initializeMemory(
-        as: UInt8.self, repeating: 0, count: (length - count) * size)
-      unsafe T.executeForward(forwardPlan, samples, complex)
+      return start
     }
 
-    /// The complex buffer (overwritten) to `output`.
+    /// Split bins `real` and `imag` (N/2 + 1 each) to `output`, through the
+    /// complex buffer, which the transform overwrites.
     @specialized(where T == Double)
     @specialized(where T == Float)
     private func transformInverse(
-      _ samples: UnsafeMutablePointer<T>, _ complex: UnsafeMutablePointer<T>,
-      into output: inout MutableSpan<T>
+      _ real: Span<T>, _ imag: Span<T>, into output: inout MutableSpan<T>,
+      _ scratch: inout MutableSpan<T>
     ) {
+      let bins = layout.bins
+      let start = alignedStart(scratch)
+      let complex = complex(at: start)
+      T.interleave(real, imag, into: &scratch, at: complex.lowerBound, count: bins)
       // The imaginary parts of DC and Nyquist are 0 for a real signal.
-      unsafe complex[1] = 0
-      unsafe complex[2 * layout.bins - 1] = 0
-      let size = length * MemoryLayout<T>.stride
-      output.withUnsafeMutableBufferPointer { y in
-        let y = y.baseAddress!
-        if unsafe T.alignment(of: y) == planAlignment {
-          unsafe T.executeInverse(inversePlan, complex, y)
-        } else {
-          unsafe T.executeInverse(inversePlan, complex, samples)
-          unsafe UnsafeMutableRawPointer(y).copyMemory(from: samples, byteCount: size)
+      scratch[complex.lowerBound + 1] = 0
+      scratch[complex.upperBound - 1] = 0
+      precondition(output.count == length, "FFTW: output must have \(length) samples")
+      let direct = scratch.withUnsafeMutableBufferPointer { buffer in
+        output.withUnsafeMutableBufferPointer { y in
+          let samples = unsafe buffer.baseAddress! + start
+          let y = y.baseAddress!
+          let direct = unsafe T.alignment(of: y) == planAlignment
+          unsafe T.executeInverse(inversePlan, samples + paddedLength, direct ? y : samples)
+          return direct
         }
       }
+      if !direct { T.copy(scratch.span.extracting(samples(at: start)), into: &output) }
     }
   }
 

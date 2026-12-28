@@ -158,6 +158,12 @@ public struct RealFFT<Scalar: FFTScalar>: Sendable {
   }
 }
 
+/// Set `range` of `span` to 0.
+@inline(__always)
+func zero<T: FFTScalar>(_ span: inout MutableSpan<T>, _ range: Range<Int>) {
+  for i in range { span[i] = 0 }
+}
+
 /// 2·3·5·7-smooth: the lengths FFTW transforms fastest.
 func isSmooth(_ n: Int) -> Bool {
   var m = n

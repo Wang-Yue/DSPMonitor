@@ -11,8 +11,8 @@
 // 1 / (4N). Products use the split loops of SplitSpectrumMath; bin 0 is
 // two real values, so they fix it up separately.
 //
-// Every step is a vDSP call (strided copies and scaling included), so one
-// engine serves both precisions without per-sample generic code.
+// The engine works on spans. Only the wrappers in VDSPScalar, which check
+// sizes once per call, turn them into the pointers vDSP takes.
 
 #if !FFTW && canImport(Accelerate)
 
@@ -54,10 +54,6 @@
     static func dftExecute(
       _ setup: OpaquePointer, _ inReal: UnsafePointer<Self>, _ inImag: UnsafePointer<Self>,
       _ outReal: UnsafeMutablePointer<Self>, _ outImag: UnsafeMutablePointer<Self>)
-    /// `dst[i·dstStride] = k · src[i·srcStride]` for `i < count`.
-    static func scale(
-      _ src: UnsafePointer<Self>, _ srcStride: Int, _ k: Self,
-      _ dst: UnsafeMutablePointer<Self>, _ dstStride: Int, _ count: Int)
     /// `evens[i] = src[2i]`, `odds[i] = src[2i + 1]` for `i < pairs`.
     static func deinterleave(
       _ src: UnsafePointer<Self>, _ evens: UnsafeMutablePointer<Self>,
@@ -66,7 +62,92 @@
     static func interleave(
       _ evens: UnsafePointer<Self>, _ odds: UnsafePointer<Self>,
       _ dst: UnsafeMutablePointer<Self>, _ pairs: Int)
-    static func clear(_ dst: UnsafeMutablePointer<Self>, _ count: Int)
+  }
+
+  /// The same on spans. A `packed` span holds two parts of equal length back
+  /// to back: evens and odds of a signal, or the real and imaginary parts of
+  /// a spectrum.
+  extension VDSPScalar {
+    /// `setup`, made for 2 · `half` samples, from `input` to `output`.
+    @inline(__always)
+    static func dftExecute(
+      _ setup: OpaquePointer, half: Int, packed input: Span<Self>,
+      into output: inout MutableSpan<Self>
+    ) {
+      precondition(
+        input.count == 2 * half && output.count == 2 * half, "vDSP DFT: wrong buffer size")
+      input.withUnsafeBufferPointer { x in
+        output.withUnsafeMutableBufferPointer { y in
+          let (x, y) = (x.baseAddress!, y.baseAddress!)
+          unsafe dftExecute(setup, x, x + half, y, y + half)
+        }
+      }
+    }
+
+    /// The same, with the parts of the output in separate spans.
+    @inline(__always)
+    static func dftExecute(
+      _ setup: OpaquePointer, half: Int, packed input: Span<Self>,
+      real: inout MutableSpan<Self>, imag: inout MutableSpan<Self>
+    ) {
+      precondition(
+        input.count == 2 * half && real.count >= half && imag.count >= half,
+        "vDSP DFT: wrong buffer size")
+      input.withUnsafeBufferPointer { x in
+        real.withUnsafeMutableBufferPointer { re in
+          imag.withUnsafeMutableBufferPointer { im in
+            let x = x.baseAddress!
+            unsafe dftExecute(setup, x, x + half, re.baseAddress!, im.baseAddress!)
+          }
+        }
+      }
+    }
+
+    /// The same, with the parts of the input in separate spans.
+    @inline(__always)
+    static func dftExecute(
+      _ setup: OpaquePointer, half: Int, real: Span<Self>, imag: Span<Self>,
+      into output: inout MutableSpan<Self>
+    ) {
+      precondition(
+        real.count >= half && imag.count >= half && output.count == 2 * half,
+        "vDSP DFT: wrong buffer size")
+      real.withUnsafeBufferPointer { re in
+        imag.withUnsafeBufferPointer { im in
+          output.withUnsafeMutableBufferPointer { y in
+            let y = y.baseAddress!
+            unsafe dftExecute(setup, re.baseAddress!, im.baseAddress!, y, y + half)
+          }
+        }
+      }
+    }
+
+    /// The whole pairs of `input` to the starts of the two parts of `packed`.
+    @inline(__always)
+    static func deinterleave(_ input: Span<Self>, into packed: inout MutableSpan<Self>) {
+      precondition(input.count <= packed.count, "vDSP deinterleave: input too long")
+      let (half, pairs) = (packed.count / 2, input.count / 2)
+      guard pairs > 0 else { return }
+      input.withUnsafeBufferPointer { x in
+        packed.withUnsafeMutableBufferPointer { p in
+          let p = p.baseAddress!
+          unsafe deinterleave(x.baseAddress!, p, p + half, pairs)
+        }
+      }
+    }
+
+    /// The two parts of `packed` to alternating samples of `output`.
+    @inline(__always)
+    static func interleave(_ packed: Span<Self>, into output: inout MutableSpan<Self>) {
+      precondition(packed.count == output.count, "vDSP interleave: sizes differ")
+      let half = packed.count / 2
+      packed.withUnsafeBufferPointer { p in
+        output.withUnsafeMutableBufferPointer { y in
+          let p = p.baseAddress!
+          unsafe interleave(p, p + half, y.baseAddress!, half)
+        }
+      }
+    }
   }
 
   extension Double: VDSPScalar {
@@ -81,13 +162,6 @@
       _ outReal: UnsafeMutablePointer<Double>, _ outImag: UnsafeMutablePointer<Double>
     ) {
       unsafe vDSP_DFT_ExecuteD(setup, inReal, inImag, outReal, outImag)
-    }
-    static func scale(
-      _ src: UnsafePointer<Double>, _ srcStride: Int, _ k: Double,
-      _ dst: UnsafeMutablePointer<Double>, _ dstStride: Int, _ count: Int
-    ) {
-      var k = k
-      unsafe vDSP_vsmulD(src, srcStride, &k, dst, dstStride, vDSP_Length(count))
     }
     static func deinterleave(
       _ src: UnsafePointer<Double>, _ evens: UnsafeMutablePointer<Double>,
@@ -108,9 +182,6 @@
         unsafe vDSP_ztocD(&split, 1, c, 2, vDSP_Length(pairs))
       }
     }
-    static func clear(_ dst: UnsafeMutablePointer<Double>, _ count: Int) {
-      unsafe vDSP_vclrD(dst, 1, vDSP_Length(count))
-    }
   }
 
   extension Float: VDSPScalar {
@@ -125,13 +196,6 @@
       _ outReal: UnsafeMutablePointer<Float>, _ outImag: UnsafeMutablePointer<Float>
     ) {
       unsafe vDSP_DFT_Execute(setup, inReal, inImag, outReal, outImag)
-    }
-    static func scale(
-      _ src: UnsafePointer<Float>, _ srcStride: Int, _ k: Float,
-      _ dst: UnsafeMutablePointer<Float>, _ dstStride: Int, _ count: Int
-    ) {
-      var k = k
-      unsafe vDSP_vsmul(src, srcStride, &k, dst, dstStride, vDSP_Length(count))
     }
     static func deinterleave(
       _ src: UnsafePointer<Float>, _ evens: UnsafeMutablePointer<Float>,
@@ -152,9 +216,6 @@
         unsafe vDSP_ztoc(&split, 1, c, 2, vDSP_Length(pairs))
       }
     }
-    static func clear(_ dst: UnsafeMutablePointer<Float>, _ count: Int) {
-      unsafe vDSP_vclr(dst, 1, vDSP_Length(count))
-    }
   }
 
   @safe final class VDSPEngine<T: VDSPScalar>: FFTEngine {
@@ -164,8 +225,8 @@
     nonisolated(unsafe) private let forwardSetup: OpaquePointer
     nonisolated(unsafe) private let inverseSetup: OpaquePointer
 
-    /// Up to three buffers of N/2: the packed signal and spectrum.
-    var scratchLength: Int { 3 * half }
+    /// One packed signal.
+    var scratchLength: Int { 2 * half }
 
     init?(length n: Int) {
       guard let forward = unsafe T.dftCreate(nil, n, .FORWARD) else { return nil }
@@ -191,28 +252,15 @@
       _ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
     ) {
-      let half = half
-      scratch.withUnsafeMutableBufferPointer { scratch in
-        let evens = scratch.baseAddress!
-        let odds = unsafe scratch.baseAddress! + half
-        input.withUnsafeBufferPointer { x in
-          unsafe T.deinterleave(x.baseAddress!, evens, odds, half)
-        }
-        let setup = unsafe forwardSetup
-        real.withUnsafeMutableBufferPointer { re in
-          imag.withUnsafeMutableBufferPointer { im in
-            let re = re.baseAddress!
-            let im = im.baseAddress!
-            // Bins 0..<N/2, with bin N/2's real part in im[0].
-            unsafe T.dftExecute(setup, evens, odds, re, im)
-            unsafe re[half] = im[0]
-            unsafe im[0] = 0
-            unsafe im[half] = 0
-            unsafe T.scale(re, 1, 0.5, re, 1, half + 1)
-            unsafe T.scale(im, 1, 0.5, im, 1, half + 1)
-          }
-        }
-      }
+      T.deinterleave(input, into: &scratch)
+      // Bins 0..<N/2, with bin N/2's real part in imag[0].
+      unsafe T.dftExecute(
+        forwardSetup, half: half, packed: scratch.span, real: &real, imag: &imag)
+      real[half] = imag[0]
+      imag[0] = 0
+      imag[half] = 0
+      for k in real.indices { real[k] *= 0.5 }
+      for k in imag.indices { imag[k] *= 0.5 }
     }
 
     @specialized(where T == Double)
@@ -221,25 +269,13 @@
       real: Span<T>, imag: Span<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
     ) {
-      let half = half
-      scratch.withUnsafeMutableBufferPointer { scratch in
-        let packedImag = scratch.baseAddress!
-        let evens = unsafe scratch.baseAddress! + half
-        let odds = unsafe scratch.baseAddress! + 2 * half
-        let setup = unsafe inverseSetup
-        real.withUnsafeBufferPointer { re in
-          imag.withUnsafeBufferPointer { im in
-            let re = re.baseAddress!
-            // Bin N/2's real part goes in the imaginary part of bin 0.
-            unsafe packedImag[0] = re[half]
-            unsafe T.scale(im.baseAddress! + 1, 1, 1, packedImag + 1, 1, half - 1)
-            unsafe T.dftExecute(setup, re, packedImag, evens, odds)
-          }
-        }
-        output.withUnsafeMutableBufferPointer { y in
-          unsafe T.interleave(evens, odds, y.baseAddress!, half)
-        }
-      }
+      // Bin N/2's real part goes in the imaginary part of bin 0. `output`
+      // has room for that copy of the imaginary parts.
+      output[0] = real[half]
+      for k in 1..<half { output[k] = imag[k] }
+      unsafe T.dftExecute(
+        inverseSetup, half: half, real: real, imag: output.span, into: &scratch)
+      T.interleave(scratch.span, into: &output)
     }
 
     // MARK: Native (packed) spectra
@@ -253,29 +289,16 @@
     func forward(
       _ input: Span<T>, spectrum: inout MutableSpan<T>, scratch: inout MutableSpan<T>
     ) {
-      let half = half
-      scratch.withUnsafeMutableBufferPointer { scratch in
-        let evens = scratch.baseAddress!
-        let odds = unsafe scratch.baseAddress! + half
-        let pairs = input.count / 2
-        var filled = pairs
-        input.withUnsafeBufferPointer { x in
-          guard let x = x.baseAddress else { return }
-          unsafe T.deinterleave(x, evens, odds, pairs)
-          if input.count % 2 == 1 {
-            unsafe evens[pairs] = x[2 * pairs]
-            unsafe odds[pairs] = 0
-            filled += 1
-          }
-        }
-        unsafe T.clear(evens + filled, half - filled)
-        unsafe T.clear(odds + filled, half - filled)
-        let setup = unsafe forwardSetup
-        spectrum.withUnsafeMutableBufferPointer { s in
-          let re = s.baseAddress!
-          unsafe T.dftExecute(setup, evens, odds, re, re + half)
-        }
+      T.deinterleave(input, into: &scratch)
+      var filled = input.count / 2
+      if input.count % 2 == 1 {
+        scratch[filled] = input[input.count - 1]
+        scratch[half + filled] = 0
+        filled += 1
       }
+      zero(&scratch, filled..<half)
+      zero(&scratch, half + filled..<2 * half)
+      unsafe T.dftExecute(forwardSetup, half: half, packed: scratch.span, into: &spectrum)
     }
 
     @specialized(where T == Double)
@@ -284,19 +307,8 @@
       spectrum: inout MutableSpan<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
     ) {
-      let half = half
-      scratch.withUnsafeMutableBufferPointer { scratch in
-        let evens = scratch.baseAddress!
-        let odds = unsafe scratch.baseAddress! + half
-        let setup = unsafe inverseSetup
-        spectrum.withUnsafeBufferPointer { s in
-          let re = s.baseAddress!
-          unsafe T.dftExecute(setup, re, re + half, evens, odds)
-        }
-        output.withUnsafeMutableBufferPointer { y in
-          unsafe T.interleave(evens, odds, y.baseAddress!, half)
-        }
-      }
+      unsafe T.dftExecute(inverseSetup, half: half, packed: spectrum.span, into: &scratch)
+      T.interleave(scratch.span, into: &output)
     }
 
     /// Bin 0 packs DC and Nyquist, which the shared loops handle.
@@ -307,16 +319,7 @@
     @specialized(where T == Double)
     @specialized(where T == Float)
     func multiply(_ x: Span<T>, _ y: Span<T>, into z: inout MutableSpan<T>, accumulate: Bool) {
-      let layout = layout
-      x.withUnsafeBufferPointer { x in
-        y.withUnsafeBufferPointer { y in
-          z.withUnsafeMutableBufferPointer { z in
-            unsafe T.multiply(
-              x.baseAddress!, y.baseAddress!, into: z.baseAddress!, layout,
-              accumulate: accumulate)
-          }
-        }
-      }
+      T.multiply(x, y, into: &z, layout, accumulate: accumulate)
     }
 
     @specialized(where T == Double)
@@ -325,16 +328,7 @@
       ring x: Span<T>, count ring: Int, newest: Int, by y: Span<T>, terms: Int,
       into z: inout MutableSpan<T>
     ) {
-      let layout = layout
-      x.withUnsafeBufferPointer { x in
-        y.withUnsafeBufferPointer { y in
-          z.withUnsafeMutableBufferPointer { z in
-            unsafe T.multiplySum(
-              ring: x.baseAddress!, count: ring, newest: newest, by: y.baseAddress!,
-              terms: terms, into: z.baseAddress!, layout)
-          }
-        }
-      }
+      T.multiplySum(ring: x, count: ring, newest: newest, by: y, terms: terms, into: &z, layout)
     }
   }
 

@@ -31,6 +31,48 @@ protocol SplitSpectrumMath: FFTScalar {
     terms: Int, into z: UnsafeMutablePointer<Self>, _ layout: SplitLayout)
 }
 
+/// The same on spans, which is what the engines call. The sizes are checked
+/// once per call, so the loops themselves need no bounds checks.
+extension SplitSpectrumMath {
+  @inline(__always)
+  static func multiply(
+    _ x: Span<Self>, _ y: Span<Self>, into z: inout MutableSpan<Self>, _ layout: SplitLayout,
+    accumulate: Bool
+  ) {
+    precondition(
+      x.count >= layout.stride && y.count >= layout.stride && z.count >= layout.stride,
+      "SplitSpectrumMath.multiply: spectrum too short")
+    x.withUnsafeBufferPointer { x in
+      y.withUnsafeBufferPointer { y in
+        z.withUnsafeMutableBufferPointer { z in
+          unsafe multiply(
+            x.baseAddress!, y.baseAddress!, into: z.baseAddress!, layout, accumulate: accumulate)
+        }
+      }
+    }
+  }
+
+  @inline(__always)
+  static func multiplySum(
+    ring x: Span<Self>, count ring: Int, newest: Int, by y: Span<Self>, terms: Int,
+    into z: inout MutableSpan<Self>, _ layout: SplitLayout
+  ) {
+    precondition(
+      newest >= 0 && newest < ring && x.count >= ring * layout.stride
+        && y.count >= terms * layout.stride && z.count >= layout.stride,
+      "SplitSpectrumMath.multiplySum: spectra too short")
+    x.withUnsafeBufferPointer { x in
+      y.withUnsafeBufferPointer { y in
+        z.withUnsafeMutableBufferPointer { z in
+          unsafe multiplySum(
+            ring: x.baseAddress!, count: ring, newest: newest, by: y.baseAddress!, terms: terms,
+            into: z.baseAddress!, layout)
+        }
+      }
+    }
+  }
+}
+
 extension Double: SplitSpectrumMath {
   static func multiply(
     _ x: UnsafePointer<Double>, _ y: UnsafePointer<Double>, into z: UnsafeMutablePointer<Double>,
