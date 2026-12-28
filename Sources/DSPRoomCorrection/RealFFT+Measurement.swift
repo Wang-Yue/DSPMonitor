@@ -7,13 +7,13 @@
 import DSPFFT
 
 extension RealFFT where Scalar == Double {
-  func forward(realIn: [Double], specRe: inout [Double], specIm: inout [Double]) {
+  mutating func forward(realIn: [Double], specRe: inout [Double], specIm: inout [Double]) {
     var re = specRe.mutableSpan
     var im = specIm.mutableSpan
     forward(realIn.span, real: &re, imag: &im)
   }
 
-  func inverse(specRe: [Double], specIm: [Double], realOut: inout [Double]) {
+  mutating func inverse(specRe: [Double], specIm: [Double], realOut: inout [Double]) {
     var out = realOut.mutableSpan
     inverse(real: specRe.span, imag: specIm.span, into: &out)
   }

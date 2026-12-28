@@ -260,7 +260,7 @@ struct HotPathAllocationTests {
   }
 
   @Test func RealFFT_AllocationFree() throws {
-    let fft = try RealFFT<Double>(length: 2048)
+    var fft = try RealFFT<Double>(length: 2048)
     let wave = sine(frames: 2048, freqHz: 1000, sampleRate: 44100)
     var real = [Sample](repeating: 0, count: fft.spectrumLength)
     var imag = real
@@ -276,7 +276,7 @@ struct HotPathAllocationTests {
   }
 
   @Test func RealFFTFloat_AllocationFree() throws {
-    let fft = try RealFFT<Float>(length: 2048)
+    var fft = try RealFFT<Float>(length: 2048)
     let wave = sine(frames: 2048, freqHz: 1000, sampleRate: 44100).map { Float($0) }
     var real = [Float](repeating: 0, count: fft.spectrumLength)
     var imag = real

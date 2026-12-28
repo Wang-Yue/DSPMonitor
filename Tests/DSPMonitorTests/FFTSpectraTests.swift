@@ -32,7 +32,7 @@ private func maxError<T: FFTScalar>(_ a: [T], _ b: [Double]) -> Double {
 
 /// `inverse(forward(a) · forward(b) · productScale)` through the native API.
 private func convolve<T: FFTScalar>(
-  _ fft: RealFFT<T>, _ a: [T], _ b: [T], accumulateOnto c: [T]? = nil
+  _ fft: inout RealFFT<T>, _ a: [T], _ b: [T], accumulateOnto c: [T]? = nil
 ) -> [T] {
   var spectra = fft.makeSpectra(count: 3)
   let scaled = b.map { $0 * fft.productScale }
@@ -62,18 +62,19 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
 @Suite struct FFTSpectraTests {
   @Test(arguments: lengths)
   func productIsACircularConvolution(n: Int) throws {
-    let fft = try RealFFT<Double>(length: n)
+    var fft = try RealFFT<Double>(length: n)
     let a = randomSignal(n, seed: 1)
     let b = randomSignal(n, seed: 2)
-    #expect(maxError(convolve(fft, a, b), circularConvolution(a, b, n)) < 1e-12 * Double(n))
+    let out = convolve(&fft, a, b)
+    #expect(maxError(out, circularConvolution(a, b, n)) < 1e-12 * Double(n))
   }
 
   @Test(arguments: lengths)
   func floatProductIsACircularConvolution(n: Int) throws {
-    let fft = try RealFFT<Float>(length: n)
+    var fft = try RealFFT<Float>(length: n)
     let a = randomSignal(n, seed: 3)
     let b = randomSignal(n, seed: 4)
-    let out = convolve(fft, a.map { Float($0) }, b.map { Float($0) })
+    let out = convolve(&fft, a.map { Float($0) }, b.map { Float($0) })
     #expect(maxError(out, circularConvolution(a, b, n)) < 1e-5 * Double(n))
   }
 
@@ -82,31 +83,33 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
   @Test(arguments: [0, 1, 7, 8, 31, 32])
   func shortInputsAreZeroPadded(count: Int) throws {
     let n = 64
-    let fft = try RealFFT<Double>(length: n)
+    var fft = try RealFFT<Double>(length: n)
     let a = randomSignal(count, seed: 5)
     let b = randomSignal(32 - count, seed: 6)
     // Leftovers from a full-length transform must not leak into the next.
-    _ = convolve(fft, randomSignal(n, seed: 7), randomSignal(n, seed: 8))
-    #expect(maxError(convolve(fft, a, b), circularConvolution(a, b, n)) < 1e-12 * Double(n))
+    _ = convolve(&fft, randomSignal(n, seed: 7), randomSignal(n, seed: 8))
+    let out = convolve(&fft, a, b)
+    #expect(maxError(out, circularConvolution(a, b, n)) < 1e-12 * Double(n))
   }
 
   @Test func multiplyAddAccumulates() throws {
     let n = 240
-    let fft = try RealFFT<Double>(length: n)
+    var fft = try RealFFT<Double>(length: n)
     let a = randomSignal(n, seed: 9)
     let b = randomSignal(n, seed: 10)
     let c = randomSignal(n, seed: 11)
     let expected = zip(circularConvolution(a, b, n), c).map { $0 + $1 }
-    #expect(maxError(convolve(fft, a, b, accumulateOnto: c), expected) < 1e-12 * Double(n))
+    let out = convolve(&fft, a, b, accumulateOnto: c)
+    #expect(maxError(out, expected) < 1e-12 * Double(n))
   }
 
   @Test func floatMultiplyAddAccumulates() throws {
     let n = 240
-    let fft = try RealFFT<Float>(length: n)
+    var fft = try RealFFT<Float>(length: n)
     let (a, b, c) = (randomSignal(n, seed: 12), randomSignal(n, seed: 13), randomSignal(n, seed: 14))
     let expected = zip(circularConvolution(a, b, n), c).map { $0 + $1 }
     let out = convolve(
-      fft, a.map { Float($0) }, b.map { Float($0) }, accumulateOnto: c.map { Float($0) })
+      &fft, a.map { Float($0) }, b.map { Float($0) }, accumulateOnto: c.map { Float($0) })
     #expect(maxError(out, expected) < 1e-5 * Double(n))
   }
 
@@ -114,7 +117,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
   /// path, with the same result.
   @Test func misalignedOutputMatches() throws {
     let n = 256
-    let fft = try RealFFT<Double>(length: n)
+    var fft = try RealFFT<Double>(length: n)
     let a = randomSignal(n, seed: 15)
     var spectra = fft.makeSpectra(count: 1)
     fft.forward(a.span, into: &spectra, at: 0)
@@ -136,7 +139,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
   @Test(arguments: [(1, 1, 0), (5, 5, 0), (5, 5, 3), (6, 4, 1), (6, 4, 5)])
   func multiplySumWalksTheRingBackwards(ring: Int, terms: Int, newest: Int) throws {
     let n = 96
-    let fft = try RealFFT<Double>(length: n)
+    var fft = try RealFFT<Double>(length: n)
     var x = fft.makeSpectra(count: ring)
     var y = fft.makeSpectra(count: terms)
     for i in 0..<ring {
@@ -167,7 +170,7 @@ private let lengths = [16, 32, 48, 80, 240, 1024, 1920, 4096]
   }
 
   @Test func spectraCopyAndClear() throws {
-    let fft = try RealFFT<Double>(length: 32)
+    var fft = try RealFFT<Double>(length: 32)
     var a = fft.makeSpectra(count: 2)
     fft.forward(randomSignal(32, seed: 16).span, into: &a, at: 0)
     fft.forward(randomSignal(32, seed: 17).span, into: &a, at: 1)

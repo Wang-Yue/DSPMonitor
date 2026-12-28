@@ -28,6 +28,7 @@ private func directDFT(_ x: [Double]) -> (real: [Double], imag: [Double]) {
 }
 
 private func forward<T: FFTScalar>(_ fft: RealFFT<T>, _ x: [T]) -> (real: [T], imag: [T]) {
+  var fft = fft
   var real = [T](repeating: .nan, count: fft.spectrumLength)
   var imag = real
   var r = real.mutableSpan
@@ -37,6 +38,7 @@ private func forward<T: FFTScalar>(_ fft: RealFFT<T>, _ x: [T]) -> (real: [T], i
 }
 
 private func inverse<T: FFTScalar>(_ fft: RealFFT<T>, _ real: [T], _ imag: [T]) -> [T] {
+  var fft = fft
   var out = [T](repeating: .nan, count: fft.length)
   var span = out.mutableSpan
   fft.inverse(real: real.span, imag: imag.span, into: &span)

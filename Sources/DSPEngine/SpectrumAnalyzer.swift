@@ -78,14 +78,14 @@ public final class SpectrumAnalyzer {
     }
     let n = Self.fftLength(minFreq: minFreq, sampleRate: sampleRate, capacity: capacity)
     try configure(length: n)
-    guard let samples = latest(n), samples.count == n, let fft else {
+    guard let samples = latest(n), samples.count == n, fft != nil else {
       throw AudioBackendError.bufferEmpty
     }
 
     for i in 0..<n { windowed[i] = Float(samples[i]) * window[i] }
     var realSpan = real.mutableSpan
     var imaginarySpan = imaginary.mutableSpan
-    fft.forward(windowed.span, real: &realSpan, imag: &imaginarySpan)
+    fft?.forward(windowed.span, real: &realSpan, imag: &imaginarySpan)
 
     let half = n / 2
     let scale = 2 / windowSum

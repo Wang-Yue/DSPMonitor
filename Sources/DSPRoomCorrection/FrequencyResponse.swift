@@ -119,7 +119,7 @@ public struct FrequencyResponse: Sendable {
     }
     let n = nextPowerOfTwo(max(16, fftSize ?? ir.count))
     let bins = n / 2 + 1
-    guard let fft = try? RealFFT<Double>(length: n) else {
+    guard var fft = try? RealFFT<Double>(length: n) else {
       return FrequencyResponse(real: [], imag: [], sampleRate: ir.sampleRate, fftSize: n)
     }
 
@@ -219,7 +219,7 @@ public struct FrequencyResponse: Sendable {
       hann[i] = 0.5 * (1.0 - cos(2.0 * Double.pi * Double(i) / Double(windowLength - 1)))
     }
 
-    guard let fft = try? RealFFT<Double>(length: fftSize) else { return [] }
+    guard var fft = try? RealFFT<Double>(length: fftSize) else { return [] }
     let bins = fftSize / 2 + 1
 
     var padded = [Double](repeating: 0, count: fftSize)

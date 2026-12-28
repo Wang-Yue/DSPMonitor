@@ -89,22 +89,26 @@ extension RealFFT {
 
   /// Transforms `input` (at most N samples, zero-padded to N) into
   /// spectrum `index` of `spectra`.
-  public func forward(
+  public mutating func forward(
     _ input: Span<Scalar>, into spectra: inout FFTSpectra<Scalar>, at index: Int
   ) {
     check(spectra)
     precondition(input.count <= length, "RealFFT.forward: input exceeds \(length) samples")
-    spectra.withSpectrum(index) { engine.forward(input, spectrum: &$0) }
+    let engine = engine
+    var work = scratch.mutableSpan
+    spectra.withSpectrum(index) { engine.forward(input, spectrum: &$0, scratch: &work) }
   }
 
   /// Transforms spectrum `index` of `spectra` into `output` (N samples).
   /// The spectrum is used as scratch: its contents afterwards are undefined.
-  public func inverse(
+  public mutating func inverse(
     _ spectra: inout FFTSpectra<Scalar>, at index: Int, into output: inout MutableSpan<Scalar>
   ) {
     check(spectra)
     precondition(output.count == length, "RealFFT.inverse: output must have \(length) samples")
-    spectra.withSpectrum(index) { engine.inverse(spectrum: &$0, into: &output) }
+    let engine = engine
+    var work = scratch.mutableSpan
+    spectra.withSpectrum(index) { engine.inverse(spectrum: &$0, into: &output, scratch: &work) }
   }
 
   /// Spectrum `k` of `z` becomes spectrum `i` of `x` times spectrum `j` of

@@ -41,7 +41,7 @@ public enum SweepDeconvolver {
     }
     let n = nextPowerOfTwo(max(16, m))
     let bins = n / 2 + 1
-    guard let fft = try? RealFFT<Double>(length: n) else { return [] }
+    guard var fft = try? RealFFT<Double>(length: n) else { return [] }
 
     var aPadded = [Double](repeating: 0, count: n)
     var bPadded = [Double](repeating: 0, count: n)

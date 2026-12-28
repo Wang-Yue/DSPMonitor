@@ -159,12 +159,13 @@
 
   @safe final class VDSPEngine<T: VDSPScalar>: FFTEngine {
     private let half: Int
-    private let forwardSetup: OpaquePointer
-    private let inverseSetup: OpaquePointer
-    // N/2 values each: the packed signal and the packed spectrum.
-    private let bufferA: UnsafeMutablePointer<T>
-    private let bufferB: UnsafeMutablePointer<T>
-    private let bufferC: UnsafeMutablePointer<T>
+    // C pointers are never Sendable, but executing a setup only reads it, so
+    // sharing one between threads is safe.
+    nonisolated(unsafe) private let forwardSetup: OpaquePointer
+    nonisolated(unsafe) private let inverseSetup: OpaquePointer
+
+    /// Up to three buffers of N/2: the packed signal and spectrum.
+    var scratchLength: Int { 3 * half }
 
     init?(length n: Int) {
       guard let forward = unsafe T.dftCreate(nil, n, .FORWARD) else { return nil }
@@ -175,64 +176,65 @@
       half = n / 2
       unsafe forwardSetup = forward
       unsafe inverseSetup = inverse
-      unsafe bufferA = .allocate(capacity: half)
-      unsafe bufferB = .allocate(capacity: half)
-      unsafe bufferC = .allocate(capacity: half)
-      unsafe bufferA.initialize(repeating: 0, count: half)
-      unsafe bufferB.initialize(repeating: 0, count: half)
-      unsafe bufferC.initialize(repeating: 0, count: half)
     }
 
     deinit {
       unsafe T.dftDestroy(inverseSetup)
       unsafe T.dftDestroy(forwardSetup)
-      unsafe bufferA.deallocate()
-      unsafe bufferB.deallocate()
-      unsafe bufferC.deallocate()
     }
 
     // MARK: Split bins 0...N/2
 
-    func forward(_ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>) {
+    func forward(
+      _ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>,
+      scratch: inout MutableSpan<T>
+    ) {
       let half = half
-      let evens = unsafe bufferA
-      let odds = unsafe bufferB
-      input.withUnsafeBufferPointer { x in
-        unsafe T.deinterleave(x.baseAddress!, evens, odds, half)
-      }
-      let setup = unsafe forwardSetup
-      real.withUnsafeMutableBufferPointer { re in
-        imag.withUnsafeMutableBufferPointer { im in
-          let re = re.baseAddress!
-          let im = im.baseAddress!
-          // Bins 0..<N/2, with bin N/2's real part in im[0].
-          unsafe T.dftExecute(setup, evens, odds, re, im)
-          unsafe re[half] = im[0]
-          unsafe im[0] = 0
-          unsafe im[half] = 0
-          unsafe T.scale(re, 1, 0.5, re, 1, half + 1)
-          unsafe T.scale(im, 1, 0.5, im, 1, half + 1)
+      scratch.withUnsafeMutableBufferPointer { scratch in
+        let evens = scratch.baseAddress!
+        let odds = unsafe scratch.baseAddress! + half
+        input.withUnsafeBufferPointer { x in
+          unsafe T.deinterleave(x.baseAddress!, evens, odds, half)
+        }
+        let setup = unsafe forwardSetup
+        real.withUnsafeMutableBufferPointer { re in
+          imag.withUnsafeMutableBufferPointer { im in
+            let re = re.baseAddress!
+            let im = im.baseAddress!
+            // Bins 0..<N/2, with bin N/2's real part in im[0].
+            unsafe T.dftExecute(setup, evens, odds, re, im)
+            unsafe re[half] = im[0]
+            unsafe im[0] = 0
+            unsafe im[half] = 0
+            unsafe T.scale(re, 1, 0.5, re, 1, half + 1)
+            unsafe T.scale(im, 1, 0.5, im, 1, half + 1)
+          }
         }
       }
     }
 
-    func inverse(real: Span<T>, imag: Span<T>, into output: inout MutableSpan<T>) {
+    func inverse(
+      real: Span<T>, imag: Span<T>, into output: inout MutableSpan<T>,
+      scratch: inout MutableSpan<T>
+    ) {
       let half = half
-      let packedImag = unsafe bufferA
-      let evens = unsafe bufferB
-      let odds = unsafe bufferC
-      let setup = unsafe inverseSetup
-      real.withUnsafeBufferPointer { re in
-        imag.withUnsafeBufferPointer { im in
-          let re = re.baseAddress!
-          // Bin N/2's real part goes in the imaginary part of bin 0.
-          unsafe packedImag[0] = re[half]
-          unsafe T.scale(im.baseAddress! + 1, 1, 1, packedImag + 1, 1, half - 1)
-          unsafe T.dftExecute(setup, re, packedImag, evens, odds)
+      scratch.withUnsafeMutableBufferPointer { scratch in
+        let packedImag = scratch.baseAddress!
+        let evens = unsafe scratch.baseAddress! + half
+        let odds = unsafe scratch.baseAddress! + 2 * half
+        let setup = unsafe inverseSetup
+        real.withUnsafeBufferPointer { re in
+          imag.withUnsafeBufferPointer { im in
+            let re = re.baseAddress!
+            // Bin N/2's real part goes in the imaginary part of bin 0.
+            unsafe packedImag[0] = re[half]
+            unsafe T.scale(im.baseAddress! + 1, 1, 1, packedImag + 1, 1, half - 1)
+            unsafe T.dftExecute(setup, re, packedImag, evens, odds)
+          }
         }
-      }
-      output.withUnsafeMutableBufferPointer { y in
-        unsafe T.interleave(evens, odds, y.baseAddress!, half)
+        output.withUnsafeMutableBufferPointer { y in
+          unsafe T.interleave(evens, odds, y.baseAddress!, half)
+        }
       }
     }
 
@@ -242,41 +244,50 @@
 
     var productScale: T { 1 / T(8 * half) }
 
-    func forward(_ input: Span<T>, spectrum: inout MutableSpan<T>) {
+    func forward(
+      _ input: Span<T>, spectrum: inout MutableSpan<T>, scratch: inout MutableSpan<T>
+    ) {
       let half = half
-      let evens = unsafe bufferA
-      let odds = unsafe bufferB
-      let pairs = input.count / 2
-      var filled = pairs
-      input.withUnsafeBufferPointer { x in
-        guard let x = x.baseAddress else { return }
-        unsafe T.deinterleave(x, evens, odds, pairs)
-        if input.count % 2 == 1 {
-          unsafe evens[pairs] = x[2 * pairs]
-          unsafe odds[pairs] = 0
-          filled += 1
+      scratch.withUnsafeMutableBufferPointer { scratch in
+        let evens = scratch.baseAddress!
+        let odds = unsafe scratch.baseAddress! + half
+        let pairs = input.count / 2
+        var filled = pairs
+        input.withUnsafeBufferPointer { x in
+          guard let x = x.baseAddress else { return }
+          unsafe T.deinterleave(x, evens, odds, pairs)
+          if input.count % 2 == 1 {
+            unsafe evens[pairs] = x[2 * pairs]
+            unsafe odds[pairs] = 0
+            filled += 1
+          }
         }
-      }
-      unsafe T.clear(evens + filled, half - filled)
-      unsafe T.clear(odds + filled, half - filled)
-      let setup = unsafe forwardSetup
-      spectrum.withUnsafeMutableBufferPointer { s in
-        let re = s.baseAddress!
-        unsafe T.dftExecute(setup, evens, odds, re, re + half)
+        unsafe T.clear(evens + filled, half - filled)
+        unsafe T.clear(odds + filled, half - filled)
+        let setup = unsafe forwardSetup
+        spectrum.withUnsafeMutableBufferPointer { s in
+          let re = s.baseAddress!
+          unsafe T.dftExecute(setup, evens, odds, re, re + half)
+        }
       }
     }
 
-    func inverse(spectrum: inout MutableSpan<T>, into output: inout MutableSpan<T>) {
+    func inverse(
+      spectrum: inout MutableSpan<T>, into output: inout MutableSpan<T>,
+      scratch: inout MutableSpan<T>
+    ) {
       let half = half
-      let evens = unsafe bufferA
-      let odds = unsafe bufferB
-      let setup = unsafe inverseSetup
-      spectrum.withUnsafeBufferPointer { s in
-        let re = s.baseAddress!
-        unsafe T.dftExecute(setup, re, re + half, evens, odds)
-      }
-      output.withUnsafeMutableBufferPointer { y in
-        unsafe T.interleave(evens, odds, y.baseAddress!, half)
+      scratch.withUnsafeMutableBufferPointer { scratch in
+        let evens = scratch.baseAddress!
+        let odds = unsafe scratch.baseAddress! + half
+        let setup = unsafe inverseSetup
+        spectrum.withUnsafeBufferPointer { s in
+          let re = s.baseAddress!
+          unsafe T.dftExecute(setup, re, re + half, evens, odds)
+        }
+        output.withUnsafeMutableBufferPointer { y in
+          unsafe T.interleave(evens, odds, y.baseAddress!, half)
+        }
       }
     }
 

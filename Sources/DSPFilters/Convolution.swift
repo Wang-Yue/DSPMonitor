@@ -25,7 +25,7 @@ public struct ConvolutionKernel: Sendable {
       throw ConfigError.invalidFilter("Conv filter has no coefficients")
     }
     let fftLength = RealFFT<Sample>.goodLength(atLeast: 2 * segmentLength)
-    let fft = try RealFFT<Sample>(length: fftLength)
+    var fft = try RealFFT<Sample>(length: fftLength)
     self.segmentLength = segmentLength
     self.fftLength = fftLength
     segments = (taps.count + segmentLength - 1) / segmentLength
@@ -91,10 +91,7 @@ public final class ConvolutionKernelCache {
 /// All buffers are allocated when the filter is built.
 public struct ConvolutionFilter: Filter {
   public let kernel: ConvolutionKernel
-  /// Not reentrant, so copied on write like the buffers: a copy of the
-  /// filter makes its own before it first processes (see `process`). That
-  /// keeps each one with a single user, which makes sending it safe.
-  nonisolated(unsafe) private var fft: RealFFT<Sample>
+  private var fft: RealFFT<Sample>
   /// Spectra of past input blocks, one per kernel segment; `newest` is the
   /// latest (while a block is being filled: that block so far).
   private var history: FFTSpectra<Sample>
@@ -116,7 +113,7 @@ public struct ConvolutionFilter: Filter {
   public init(kernel: ConvolutionKernel) throws {
     self.kernel = kernel
     let fft = try RealFFT<Sample>(length: kernel.fftLength)
-    unsafe self.fft = fft
+    self.fft = fft
     history = fft.makeSpectra(count: kernel.segments)
     sum = fft.makeSpectra(count: 1)
     result = [Sample](repeating: 0, count: kernel.fftLength)
@@ -127,10 +124,6 @@ public struct ConvolutionFilter: Filter {
   }
 
   public mutating func process(_ samples: inout MutableSpan<Sample>) {
-    if unsafe !isKnownUniquelyReferenced(&fft) {
-      // The length was accepted when this filter was built.
-      unsafe fft = try! RealFFT<Sample>(length: kernel.fftLength)
-    }
     let n = kernel.segmentLength
     var start = 0
     while start < samples.count {
@@ -148,7 +141,6 @@ public struct ConvolutionFilter: Filter {
   private mutating func processBlock(_ samples: inout MutableSpan<Sample>, start: Int) {
     let n = kernel.segmentLength
     newest = newest + 1 == kernel.segments ? 0 : newest + 1
-    let fft = unsafe fft
 
     // 1. Transform the block into history slot `newest`.
     fft.forward(samples.span.extracting(start..<start + n), into: &history, at: newest)
@@ -158,13 +150,13 @@ public struct ConvolutionFilter: Filter {
 
     // 3. Back to time, then overlap-add.
     Self.overlapAdd(
-      &samples, start: start, segmentLength: n, fft: fft, sum: &sum, result: &result,
+      &samples, start: start, segmentLength: n, fft: &fft, sum: &sum, result: &result,
       overlap: &overlap)
   }
 
   private static func overlapAdd(
     _ samples: inout MutableSpan<Sample>, start: Int, segmentLength n: Int,
-    fft: RealFFT<Sample>, sum: inout FFTSpectra<Sample>, result: inout [Sample],
+    fft: inout RealFFT<Sample>, sum: inout FFTSpectra<Sample>, result: inout [Sample],
     overlap: inout [Sample]
   ) {
     var out = result.mutableSpan
@@ -180,7 +172,6 @@ public struct ConvolutionFilter: Filter {
     _ samples: inout MutableSpan<Sample>, start: Int, count: Int
   ) {
     let n = kernel.segmentLength
-    let fft = unsafe fft
     if filled == 0 { beginBlock() }
     let at = filled
     do {
@@ -196,7 +187,7 @@ public struct ConvolutionFilter: Filter {
     let done = filled == n
     if done { filled = 0 }
     Self.addPart(
-      &samples, start: start, count: count, at: at, segmentLength: n, done: done, fft: fft,
+      &samples, start: start, count: count, at: at, segmentLength: n, done: done, fft: &fft,
       sum: &sum, result: &result, base: base, pastTail: pastTail, overlap: &overlap)
   }
 
@@ -205,7 +196,7 @@ public struct ConvolutionFilter: Filter {
   /// also set the tail for the next block.
   private static func addPart(
     _ samples: inout MutableSpan<Sample>, start: Int, count: Int, at: Int,
-    segmentLength n: Int, done: Bool, fft: RealFFT<Sample>, sum: inout FFTSpectra<Sample>,
+    segmentLength n: Int, done: Bool, fft: inout RealFFT<Sample>, sum: inout FFTSpectra<Sample>,
     result: inout [Sample], base: [Sample], pastTail: [Sample], overlap: inout [Sample]
   ) {
     var out = result.mutableSpan
@@ -223,18 +214,17 @@ public struct ConvolutionFilter: Filter {
   /// Start filling a block: work out what the finished blocks add to it
   /// and to the one after it.
   private mutating func beginBlock() {
-    let fft = unsafe fft
     newest = newest + 1 == kernel.segments ? 0 : newest + 1
     // With the new block still empty, the sum covers only older blocks.
     history.clear(newest)
     fft.multiplySum(ring: history, newest: newest, by: kernel.spectra, into: &sum, 0)
     Self.splitPast(
-      segmentLength: kernel.segmentLength, fft: fft, sum: &sum, result: &result,
+      segmentLength: kernel.segmentLength, fft: &fft, sum: &sum, result: &result,
       overlap: overlap, base: &base, pastTail: &pastTail)
   }
 
   private static func splitPast(
-    segmentLength n: Int, fft: RealFFT<Sample>, sum: inout FFTSpectra<Sample>,
+    segmentLength n: Int, fft: inout RealFFT<Sample>, sum: inout FFTSpectra<Sample>,
     result: inout [Sample], overlap: [Sample], base: inout [Sample], pastTail: inout [Sample]
   ) {
     var out = result.mutableSpan

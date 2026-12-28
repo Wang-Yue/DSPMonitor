@@ -91,7 +91,7 @@ public enum FIRDesign {
   ) -> [Double] {
     let n = options.fftSize
     let bins = n / 2 + 1
-    guard let fft = try? RealFFT<Double>(length: n) else { return [] }
+    guard var fft = try? RealFFT<Double>(length: n) else { return [] }
 
     // Step 1-2: build log-magnitude spectrum from the biquad chain.
     let floorLin = pow(10.0, options.floorDB / 20.0)
@@ -113,7 +113,7 @@ public enum FIRDesign {
 
     // Step 3: inverse-FFT log|H| (treated as a real, even spectrum
     // with zero imag part) → real, even cepstrum of length n.
-    let cepstrum = inverseFFTRealSpectrum(re: logMag, fft: fft)
+    let cepstrum = inverseFFTRealSpectrum(re: logMag, fft: &fft)
 
     // Step 4: causal min-phase cepstrum c_mp.
     var cMp = [Double](repeating: 0, count: n)
@@ -130,7 +130,7 @@ public enum FIRDesign {
     // C_mp = log|H| + j·φ_min where φ_min = −Hilbert(log|H|).
     var cMpRe = [Double](repeating: 0, count: bins)
     var cMpIm = [Double](repeating: 0, count: bins)
-    forwardFFTReal(input: cMp, re: &cMpRe, im: &cMpIm, fft: fft)
+    forwardFFTReal(input: cMp, re: &cMpRe, im: &cMpIm, fft: &fft)
 
     // Step 6: H_mp = exp(C_mp). Magnitude = |H|, phase = φ_min.
     var hMpRe = [Double](repeating: 0, count: bins)
@@ -142,7 +142,7 @@ public enum FIRDesign {
     }
 
     // Step 7: inverse-FFT H_mp → real, causal min-phase IR.
-    var ir = inverseFFTComplexSpectrum(re: hMpRe, im: hMpIm, fft: fft)
+    var ir = inverseFFTComplexSpectrum(re: hMpRe, im: hMpIm, fft: &fft)
     let outLen = options.outputLength ?? n
     if outLen < ir.count { ir.removeLast(ir.count - outLen) }
     return ir
@@ -159,7 +159,7 @@ public enum FIRDesign {
   ) -> [Double] {
     let n = options.fftSize
     let bins = n / 2 + 1
-    guard let fft = try? RealFFT<Double>(length: n) else { return [] }
+    guard var fft = try? RealFFT<Double>(length: n) else { return [] }
 
     // Build the magnitude spectrum from the chain. For linear phase,
     // we want IR even-symmetric around the centre, which corresponds
@@ -189,7 +189,7 @@ public enum FIRDesign {
       hIm[k] = lin * sin(phase)
     }
 
-    let ir = inverseFFTComplexSpectrum(re: hRe, im: hIm, fft: fft)
+    let ir = inverseFFTComplexSpectrum(re: hRe, im: hIm, fft: &fft)
     return ir
   }
 
@@ -218,7 +218,7 @@ public enum FIRDesign {
   ) -> [Double] {
     let n = options.fftSize
     let bins = n / 2 + 1
-    guard let fft = try? RealFFT<Double>(length: n) else { return [] }
+    guard var fft = try? RealFFT<Double>(length: n) else { return [] }
 
     let measuredBinHz = Double(measured.sampleRate) / Double(measured.fftSize)
     let designBinHz = Double(designSampleRate) / Double(n)
@@ -286,7 +286,7 @@ public enum FIRDesign {
       // as `minimumPhase` but we keep the result in spectrum form
       // and blend the angle with the linear-phase target.
       let minPhaseAngle = computeMinimumPhaseAngle(
-        magnitude: corrMag, fft: fft, floorLin: floorLin)
+        magnitude: corrMag, fft: &fft, floorLin: floorLin)
       for k in 0..<bins {
         // Wrap the linear-phase target into the same branch as the
         // min-phase angle before blending, otherwise the linear
@@ -299,7 +299,7 @@ public enum FIRDesign {
       }
     }
 
-    var ir = inverseFFTComplexSpectrum(re: hRe, im: hIm, fft: fft)
+    var ir = inverseFFTComplexSpectrum(re: hRe, im: hIm, fft: &fft)
 
     // Hann window. For full linear-phase the IR is centred at n/2;
     // for pure min-phase the IR is concentrated near n=0. Mixed
@@ -325,7 +325,7 @@ public enum FIRDesign {
   /// via real cepstrum: ifft(log|H|) → causal-only cepstrum → fft →
   /// imag part is the min-phase angle (Smith §10.3).
   private static func computeMinimumPhaseAngle(
-    magnitude: [Double], fft: RealFFT<Double>, floorLin: Double
+    magnitude: [Double], fft: inout RealFFT<Double>, floorLin: Double
   ) -> [Double] {
     let bins = magnitude.count
     let n = fft.length
@@ -335,7 +335,7 @@ public enum FIRDesign {
       logMag[k] = log(max(magnitude[k], floorLin))
       if !logMag[k].isFinite { logMag[k] = logFloor }
     }
-    let cepstrum = inverseFFTRealSpectrum(re: logMag, fft: fft)
+    let cepstrum = inverseFFTRealSpectrum(re: logMag, fft: &fft)
     var causal = [Double](repeating: 0, count: n)
     causal[0] = cepstrum[0]
     if n / 2 >= 1 {
@@ -346,7 +346,7 @@ public enum FIRDesign {
     }
     var re = [Double](repeating: 0, count: bins)
     var im = [Double](repeating: 0, count: bins)
-    forwardFFTReal(input: causal, re: &re, im: &im, fft: fft)
+    forwardFFTReal(input: causal, re: &re, im: &im, fft: &fft)
     return im  // imag part of FFT(causal-cepstrum) = min-phase angle
   }
 
@@ -433,7 +433,7 @@ public enum FIRDesign {
     input: [Double],
     re: inout [Double],
     im: inout [Double],
-    fft: RealFFT<Double>
+    fft: inout RealFFT<Double>
   ) {
     fft.forward(realIn: input, specRe: &re, specIm: &im)
   }
@@ -443,12 +443,12 @@ public enum FIRDesign {
   /// `fft.length`. Output is normalised so `inverse(forward(x)) ≈ x`.
   private static func inverseFFTRealSpectrum(
     re: [Double],
-    fft: RealFFT<Double>
+    fft: inout RealFFT<Double>
   ) -> [Double] {
     let n = fft.length
     let bins = n / 2 + 1
     let zeroIm = [Double](repeating: 0, count: bins)
-    return inverseFFTComplexSpectrum(re: re, im: zeroIm, fft: fft)
+    return inverseFFTComplexSpectrum(re: re, im: zeroIm, fft: &fft)
   }
 
   /// Inverse FFT of a complex spectrum, with 1/n normalisation
@@ -457,7 +457,7 @@ public enum FIRDesign {
   private static func inverseFFTComplexSpectrum(
     re: [Double],
     im: [Double],
-    fft: RealFFT<Double>
+    fft: inout RealFFT<Double>
   ) -> [Double] {
     let n = fft.length
     var out = [Double](repeating: 0, count: n)
