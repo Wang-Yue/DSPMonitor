@@ -149,12 +149,7 @@ void DashboardView::setupUi() {
     m_pipelineOverviewWidget->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mainLayout->addWidget(m_pipelineOverviewWidget);
 
-    // 2. Detailed DSP Signal Graph Card
-    m_signalGraphCard = new DSPDetailedSignalGraphCard(m_dspController, container);
-    m_signalGraphCard->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    mainLayout->addWidget(m_signalGraphCard);
-
-    // 3. Level Meters Card
+    // 2. Level Meters Card
     m_levelMetersGroup = new QGroupBox("Level Meters", container);
     m_levelMetersGroup->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto levelGroupLayout = new QVBoxLayout(m_levelMetersGroup);

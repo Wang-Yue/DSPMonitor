@@ -8,7 +8,6 @@
 #include "models/SpectrumEngine.h"         // for SpectrumEngine
 #include "models/VectorScopeEngine.h"      // for VectorScopeEngine
 #include "ui/AnalogVUMeterView.h"          // for AnalogVUMeterView
-#include "ui/DSPDetailedSignalGraphCard.h" // for DSPDetailedSignalGraphCard
 #include "ui/LevelMeterView.h"             // for LevelMetersCard
 #include "ui/PipelineOverviewWidget.h"     // for PipelineOverviewWidget
 #include "ui/SpectrogramView.h"            // for SpectrogramView
@@ -47,7 +46,6 @@ private:
     std::shared_ptr<VectorScopeEngine> m_vectorScopeEngine;
 
     PipelineOverviewWidget* m_pipelineOverviewWidget = nullptr;
-    DSPDetailedSignalGraphCard* m_signalGraphCard = nullptr;
 
     QGroupBox* m_levelMetersGroup = nullptr;
     LevelMetersCard* m_levelMetersCard = nullptr;

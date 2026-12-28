@@ -28,31 +28,27 @@ public struct DelayFilter: Filter {
   public var wholeSamples: Int { line.count }
 
   /// Split a delay into whole samples and, for a subsample delay, a Thiran
-  /// all-pass for the rest.
+  /// all-pass for the fractional remainder.
   ///
-  /// A first-order all-pass covers delays below 1.1 samples (it isn't
-  /// usable below 0.1). Longer delays move one or two samples from the
-  /// line into a second-order all-pass, whose delay then stays in
-  /// [1.1, 2.1) samples, where it is stable and flat.
+  /// Delays in `[0.1, 1.0]` use a first-order Thiran section; longer delays
+  /// split off `whole` integer samples so the remaining delay `d` falls near
+  /// the optimal second-order Thiran range `[1.5, 2.5)` (or `(1.0, 1.5)`
+  /// when `samples < 1.5`).
   static func design(samples: Double, subsample: Bool)
     -> (wholeSamples: Int, allpass: BiquadCoefficients?)
   {
     guard samples.isFinite, samples >= 0 else { return (0, nil) }
     guard subsample else { return (Int(samples.rounded()), nil) }
     if samples < 0.1 { return (0, nil) }
-    if samples < 1.1 {
+    if samples <= 1.0 {
       let c = (1.0 - samples) / (1.0 + samples)
       return (0, BiquadCoefficients(b0: c, b1: 1, b2: 0, a1: c, a2: 0))
     }
-    var whole = samples.rounded(.down) - 1
-    var fraction = samples - samples.rounded(.down) + 1
-    if fraction < 1.1 {
-      whole -= 1
-      fraction += 1
-    }
-    let c1 = 2.0 * (2.0 - fraction) / (1.0 + fraction)
-    let c2 = ((2.0 - fraction) / (2.0 + fraction)) * ((1.0 - fraction) / (1.0 + fraction))
-    return (Int(whole), BiquadCoefficients(b0: c2, b1: c1, b2: 1, a1: c1, a2: c2))
+    let whole = max(0, Int((samples - 2.0).rounded()))
+    let d = samples - Double(whole)
+    let c1 = 2.0 * (2.0 - d) / (1.0 + d)
+    let c2 = ((2.0 - d) * (1.0 - d)) / ((2.0 + d) * (1.0 + d))
+    return (whole, BiquadCoefficients(b0: c2, b1: c1, b2: 1, a1: c1, a2: c2))
   }
 
   public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {

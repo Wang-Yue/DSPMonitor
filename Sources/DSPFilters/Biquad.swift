@@ -141,24 +141,14 @@ public struct BiquadFilter: Filter {
   /// Continue from `source`'s delay line, keeping this section's own
   /// coefficients. Allocation-free.
   ///
-  /// If the new coefficients would ring louder from the same state than the old ones did, the state
-  /// is scaled down to the old ring amplitude, so a coefficient jump can
-  /// never turn stored energy into a burst. A non-finite source state is
-  /// discarded rather than fed back.
+  /// A non-finite source state is discarded rather than fed back.
   mutating func takeState(from source: BiquadFilter) {
-    var s1 = source.s1
-    var s2 = source.s2
+    let s1 = source.s1
+    let s2 = source.s2
     guard s1.isFinite, s2.isFinite else {
       self.s1 = 0
       self.s2 = 0
       return
-    }
-    let sourceRing = Self.ringEstimate(source.c, s1, s2)
-    let ownRing = Self.ringEstimate(c, s1, s2)
-    let scale = ownRing > 0 ? sourceRing / ownRing : 1
-    if scale.isFinite, scale < 1 {
-      s1 *= scale
-      s2 *= scale
     }
     self.s1 = s1
     self.s2 = s2
@@ -167,16 +157,6 @@ public struct BiquadFilter: Filter {
   /// Copy `source` as-is: coefficients and state.
   mutating func copyAll(from source: BiquadFilter) {
     self = source
-  }
-
-  /// Peak amplitude of the free ringing that state `(s1, s2)` produces
-  /// through coefficients `c`.
-  /// Infinite for a section that is not stable.
-  static func ringEstimate(_ c: BiquadCoefficients, _ s1: PrcFmt, _ s2: PrcFmt) -> PrcFmt {
-    let denominator = (1 + c.a2 - c.a1) * (1 + c.a2 + c.a1)
-    guard denominator > 0 else { return .infinity }
-    let numerator = max(0, 2 * (1 + c.a2) * (s1 * s1 + s2 * s2) - 4 * c.a1 * s1 * s2)
-    return (numerator / denominator).squareRoot()
   }
 
   /// The delay line. Settable for the multi-channel kernel, which runs

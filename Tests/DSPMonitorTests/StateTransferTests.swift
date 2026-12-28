@@ -168,28 +168,14 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     #expect(target.delayLine == (0, 0))
   }
 
-  @Test func louderRingingIsScaledDown() throws {
-    // A very low lowpass has its poles next to z = 1, so the same delay
-    // line rings far louder through it; the transfer limits the state to
-    // the old ring amplitude.
+  @Test func differentCoefficientsCopyDelayLineDirectly() throws {
     let mild = try coefficients(gain: 1)
     let sharp = try BiquadFilter.computeCoefficients(
       BiquadParameters(type: .lowpass, freq: 20, q: 0.7), sampleRate: rate)
     let source = primed(mild)
     var target = BiquadFilter(coefficients: sharp)
     target.takeState(from: source)
-    let (s1, s2) = source.delayLine
-    let (t1, t2) = target.delayLine
-    let before = BiquadFilter.ringEstimate(mild, s1, s2)
-    let after = BiquadFilter.ringEstimate(sharp, t1, t2)
-    #expect(BiquadFilter.ringEstimate(sharp, s1, s2) > before)
-    #expect(abs(after - before) <= 1e-9 * max(1, before))
-  }
-
-  @Test func ringEstimateOfUnstableSectionIsInfinite() {
-    let unstable = BiquadCoefficients(b0: 1, b1: 0, b2: 0, a1: -2.5, a2: 1.5)
-    #expect(BiquadFilter.ringEstimate(unstable, 0.1, 0.1) == .infinity)
-    #expect(BiquadFilter.ringEstimate(.passthrough, 0, 0) == 0)
+    #expect(target.delayLine == source.delayLine)
   }
 }
 
