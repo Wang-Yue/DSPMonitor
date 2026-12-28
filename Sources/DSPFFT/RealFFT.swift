@@ -34,6 +34,11 @@ extension Double: FFTScalar {}
 /// An engine is immutable, so any number of threads can use one at once.
 /// The transforms work in the caller's `scratch`: `scratchLength` scalars,
 /// whose contents mean nothing between calls.
+///
+/// The transform and product methods here and in RealFFT are `@specialized`
+/// for both precisions: run as unspecialized generics, their span and closure
+/// steps cost metadata lookups and retains on every call, which is
+/// noticeable for short blocks.
 protocol FFTEngine<Scalar>: AnyObject, Sendable {
   associatedtype Scalar: FFTScalar
   /// Scalars of scratch space each transform needs.
@@ -121,6 +126,8 @@ public struct RealFFT<Scalar: FFTScalar>: Sendable {
   }
 
   /// Transforms `input` (N samples) into `real` and `imag` (N/2 + 1 each).
+  @specialized(where Scalar == Double)
+  @specialized(where Scalar == Float)
   public mutating func forward(
     _ input: Span<Scalar>, real: inout MutableSpan<Scalar>, imag: inout MutableSpan<Scalar>
   ) {
@@ -136,6 +143,8 @@ public struct RealFFT<Scalar: FFTScalar>: Sendable {
   /// Transforms `real` and `imag` (N/2 + 1 bins each) into `output` (N
   /// samples), scaled by N. The imaginary parts of bin 0 and bin N/2 are
   /// ignored.
+  @specialized(where Scalar == Double)
+  @specialized(where Scalar == Float)
   public mutating func inverse(
     real: Span<Scalar>, imag: Span<Scalar>, into output: inout MutableSpan<Scalar>
   ) {

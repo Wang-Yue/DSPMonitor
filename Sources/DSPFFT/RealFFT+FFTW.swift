@@ -258,6 +258,8 @@
 
     /// Calls `body` with the sample buffer (N) and the complex buffer
     /// (N/2 + 1 interleaved values, what the plans transform) in `scratch`.
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     private func withBuffers(
       _ scratch: inout MutableSpan<T>,
       _ body: (_ samples: UnsafeMutablePointer<T>, _ complex: UnsafeMutablePointer<T>) -> Void
@@ -273,6 +275,8 @@
 
     // MARK: Split bins 0...N/2
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func forward(
       _ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
@@ -290,6 +294,8 @@
       }
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func inverse(
       real: Span<T>, imag: Span<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
@@ -311,6 +317,8 @@
 
     var productScale: T { 1 / T(length) }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func forward(
       _ input: Span<T>, spectrum out: inout MutableSpan<T>, scratch: inout MutableSpan<T>
     ) {
@@ -323,6 +331,8 @@
       }
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func inverse(
       spectrum input: inout MutableSpan<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
@@ -336,6 +346,8 @@
       }
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func multiply(_ x: Span<T>, _ y: Span<T>, into z: inout MutableSpan<T>, accumulate: Bool) {
       let layout = layout
       x.withUnsafeBufferPointer { x in
@@ -349,6 +361,8 @@
       }
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func multiplySum(
       ring x: Span<T>, count ring: Int, newest: Int, by y: Span<T>, terms: Int,
       into z: inout MutableSpan<T>
@@ -369,6 +383,8 @@
 
     /// `input` (at most N samples), zero-padded to N, into the complex
     /// buffer.
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     private func transformForward(
       _ input: Span<T>, _ samples: UnsafeMutablePointer<T>, _ complex: UnsafeMutablePointer<T>
     ) {
@@ -384,6 +400,8 @@
     }
 
     /// The complex buffer (overwritten) to `output`.
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     private func transformInverse(
       _ samples: UnsafeMutablePointer<T>, _ complex: UnsafeMutablePointer<T>,
       into output: inout MutableSpan<T>

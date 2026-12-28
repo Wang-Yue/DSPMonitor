@@ -185,6 +185,8 @@
 
     // MARK: Split bins 0...N/2
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func forward(
       _ input: Span<T>, real: inout MutableSpan<T>, imag: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
@@ -213,6 +215,8 @@
       }
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func inverse(
       real: Span<T>, imag: Span<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
@@ -244,6 +248,8 @@
 
     var productScale: T { 1 / T(8 * half) }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func forward(
       _ input: Span<T>, spectrum: inout MutableSpan<T>, scratch: inout MutableSpan<T>
     ) {
@@ -272,6 +278,8 @@
       }
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func inverse(
       spectrum: inout MutableSpan<T>, into output: inout MutableSpan<T>,
       scratch: inout MutableSpan<T>
@@ -296,6 +304,8 @@
       SplitLayout(imag: half, bins: half, stride: 2 * half, packed: true)
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func multiply(_ x: Span<T>, _ y: Span<T>, into z: inout MutableSpan<T>, accumulate: Bool) {
       let layout = layout
       x.withUnsafeBufferPointer { x in
@@ -309,6 +319,8 @@
       }
     }
 
+    @specialized(where T == Double)
+    @specialized(where T == Float)
     func multiplySum(
       ring x: Span<T>, count ring: Int, newest: Int, by y: Span<T>, terms: Int,
       into z: inout MutableSpan<T>

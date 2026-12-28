@@ -89,6 +89,8 @@ extension RealFFT {
 
   /// Transforms `input` (at most N samples, zero-padded to N) into
   /// spectrum `index` of `spectra`.
+  @specialized(where Scalar == Double)
+  @specialized(where Scalar == Float)
   public mutating func forward(
     _ input: Span<Scalar>, into spectra: inout FFTSpectra<Scalar>, at index: Int
   ) {
@@ -101,6 +103,8 @@ extension RealFFT {
 
   /// Transforms spectrum `index` of `spectra` into `output` (N samples).
   /// The spectrum is used as scratch: its contents afterwards are undefined.
+  @specialized(where Scalar == Double)
+  @specialized(where Scalar == Float)
   public mutating func inverse(
     _ spectra: inout FFTSpectra<Scalar>, at index: Int, into output: inout MutableSpan<Scalar>
   ) {
@@ -113,6 +117,8 @@ extension RealFFT {
 
   /// Spectrum `k` of `z` becomes spectrum `i` of `x` times spectrum `j` of
   /// `y`, bin by bin.
+  @specialized(where Scalar == Double)
+  @specialized(where Scalar == Float)
   public func multiply(
     _ x: FFTSpectra<Scalar>, _ i: Int, by y: FFTSpectra<Scalar>, _ j: Int,
     into z: inout FFTSpectra<Scalar>, _ k: Int
@@ -135,6 +141,8 @@ extension RealFFT {
   /// a partitioned convolution (`x` the input blocks, `y` the response's
   /// segments) in one call, which costs far less than one `multiplyAdd` per
   /// segment. `x` needs at least as many spectra as `y`.
+  @specialized(where Scalar == Double)
+  @specialized(where Scalar == Float)
   public func multiplySum(
     ring x: FFTSpectra<Scalar>, newest: Int, by y: FFTSpectra<Scalar>,
     into z: inout FFTSpectra<Scalar>, _ k: Int
@@ -151,6 +159,8 @@ extension RealFFT {
     }
   }
 
+  @specialized(where Scalar == Double)
+  @specialized(where Scalar == Float)
   private func multiply(
     _ x: FFTSpectra<Scalar>, _ i: Int, _ y: FFTSpectra<Scalar>, _ j: Int,
     _ z: inout FFTSpectra<Scalar>, _ k: Int, accumulate: Bool
