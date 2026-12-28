@@ -141,17 +141,13 @@ public struct BiquadFilter: Filter {
   /// Continue from `source`'s delay line, keeping this section's own
   /// coefficients. Allocation-free.
   ///
-  /// A non-finite source state is discarded rather than fed back.
+  /// Only a retuned filter continues. A different one starts from silence,
+  /// as the old delay line would mean something else to it and could burst.
+  /// So does one whose source state is not finite.
   mutating func takeState(from source: BiquadFilter) {
-    let s1 = source.s1
-    let s2 = source.s2
-    guard s1.isFinite, s2.isFinite else {
-      self.s1 = 0
-      self.s2 = 0
-      return
-    }
-    self.s1 = s1
-    self.s2 = s2
+    let continues = c.isRetune(of: source.c) && source.s1.isFinite && source.s2.isFinite
+    s1 = continues ? source.s1 : 0
+    s2 = continues ? source.s2 : 0
   }
 
   /// Copy `source` as-is: coefficients and state.
@@ -309,6 +305,16 @@ public struct BiquadCoefficients: Sendable, Equatable {
   public var a2: Double
 
   public static let passthrough = BiquadCoefficients(b0: 1, b1: 0, b2: 0, a1: 0, a2: 0)
+
+  /// Whether this is `other` with its settings nudged, not another filter:
+  /// the same order, and tuned within about half an octave of it.
+  ///
+  /// The denominator at DC, 1 + a1 + a2, grows with the square of the
+  /// tuning frequency, so half an octave is a factor of two.
+  func isRetune(of other: BiquadCoefficients) -> Bool {
+    let ratio = (1 + a1 + a2) / (1 + other.a1 + other.a2)
+    return (a2 == 0) == (other.a2 == 0) && ratio >= 0.5 && ratio <= 2
+  }
 
   public static func compute(
     parameters: BiquadParameters,

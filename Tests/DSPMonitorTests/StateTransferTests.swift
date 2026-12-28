@@ -168,14 +168,64 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     #expect(target.delayLine == (0, 0))
   }
 
-  @Test func differentCoefficientsCopyDelayLineDirectly() throws {
-    let mild = try coefficients(gain: 1)
-    let sharp = try BiquadFilter.computeCoefficients(
-      BiquadParameters(type: .lowpass, freq: 20, q: 0.7), sampleRate: rate)
-    let source = primed(mild)
-    var target = BiquadFilter(coefficients: sharp)
-    target.takeState(from: source)
-    #expect(target.delayLine == source.delayLine)
+  private func design(_ type: BiquadType, _ freq: Double, q: Double? = nil, gain: Double? = nil)
+    throws -> BiquadCoefficients
+  {
+    try BiquadFilter.computeCoefficients(
+      BiquadParameters(type: type, freq: freq, gain: gain, q: q), sampleRate: rate)
+  }
+
+  @Test func retunedFilterKeepsItsState() throws {
+    let source = primed(try coefficients(gain: 3))
+    for c in [
+      try coefficients(gain: 12), try coefficients(gain: -12),
+      try design(.peaking, 1000, q: 5, gain: 3),
+      try design(.peaking, 750, q: 1, gain: 3), try design(.peaking, 1350, q: 1, gain: 3),
+    ] {
+      var target = BiquadFilter(coefficients: c)
+      target.takeState(from: source)
+      #expect(target.delayLine == source.delayLine)
+    }
+  }
+
+  @Test func differentFilterStartsFromSilence() throws {
+    let source = primed(try coefficients(gain: 3))
+    for c in [
+      try design(.peaking, 30, q: 1, gain: 3), try design(.peaking, 12000, q: 1, gain: 3),
+      try design(.lowpass, 20, q: 0.7), try design(.lowpassFO, 1000),
+    ] {
+      var target = BiquadFilter(coefficients: c)
+      target.takeState(from: source)
+      #expect(target.delayLine == (0, 0))
+    }
+  }
+
+  /// Any filter can follow any other, as when switching EQ presets. With the
+  /// input gone, what is left of the old one must not get much louder.
+  @Test func noChangeOfFilterBursts() throws {
+    var filters: [BiquadCoefficients] = []
+    for freq in [20.0, 35, 60, 100, 180, 320, 1000, 1700, 5000, 9000, 18000] {
+      filters.append(try design(.lowpassFO, freq))
+      for q in [0.5, 4] {
+        filters.append(try design(.lowpass, freq, q: q))
+        filters.append(try design(.highpass, freq, q: q))
+        filters.append(try design(.peaking, freq, q: q, gain: 12))
+      }
+    }
+    for old in filters {
+      var source = BiquadFilter(coefficients: old)
+      var wave = (0..<1500).map { sin(2 * .pi * 300 * Double($0) / Double(rate)) }
+      source.process(waveform: &wave)
+      let level = max(1, wave.map(abs).max()!)
+      for new in filters {
+        var target = BiquadFilter(coefficients: new)
+        target.takeState(from: source)
+        guard target.delayLine != (0, 0) else { continue }
+        var tail = [Sample](repeating: 0, count: 1500)
+        target.process(waveform: &tail)
+        #expect(tail.map(abs).max()! < 2 * level, "\(old) to \(new)")
+      }
+    }
   }
 }
 
@@ -252,12 +302,8 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
       }
     }
 
-    // The transfer may scale the state down slightly (the sharper filter
-    // would ring louder), so allow a small difference.
-    let adoptedError = maxDifference(adoptedOut, reference)
-    let freshError = maxDifference(freshOut, reference)
-    #expect(adoptedError < 0.01)
-    #expect(freshError > 10 * adoptedError)
+    #expect(maxDifference(adoptedOut, reference) < 1e-12)
+    #expect(maxDifference(freshOut, reference) > 0.01)
   }
 
   @Test func mixerChangeKeepsFilterState() throws {
