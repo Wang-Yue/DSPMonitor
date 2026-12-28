@@ -15,7 +15,7 @@ public struct AudioChunk: Sendable {
   public let frames: Int
   /// Number of channels.
   public let channels: Int
-  @usableFromInline var storage: [PrcFmt]
+  @usableFromInline var storage: [Sample]
   @usableFromInline var valid: Int
 
   /// Number of valid frames per channel, always clamped to `0...frames`.
@@ -38,13 +38,13 @@ public struct AudioChunk: Sendable {
   public init(frames: Int, channels: Int) {
     self.frames = frames
     self.channels = channels
-    self.storage = [PrcFmt](repeating: 0, count: frames * channels)
+    self.storage = [Sample](repeating: 0, count: frames * channels)
     self.valid = frames
   }
 
   /// A chunk holding a copy of `waveforms`. Capacity is the longest
   /// channel; shorter channels are zero-padded. Not for the audio thread.
-  public init(waveforms: [[PrcFmt]], validFrames: Int? = nil) {
+  public init(waveforms: [[Sample]], validFrames: Int? = nil) {
     let frames = max(waveforms.map(\.count).max() ?? 0, 1)
     self.init(frames: frames, channels: max(waveforms.count, 1))
     for (ch, wave) in waveforms.enumerated() {
@@ -55,13 +55,13 @@ public struct AudioChunk: Sendable {
 
   /// Snapshot of every channel at full capacity. Allocates; not for the
   /// audio thread.
-  public var waveforms: [[PrcFmt]] {
+  public var waveforms: [[Sample]] {
     (0..<channels).map { ch in Array(storage[ch * frames..<(ch + 1) * frames]) }
   }
 
   /// Sample access by channel and frame (frame may be up to `frames`).
   @inlinable
-  public subscript(channel: Int, frame: Int) -> PrcFmt {
+  public subscript(channel: Int, frame: Int) -> Sample {
     get {
       precondition(channel < channels && frame < frames, "AudioChunk index out of range")
       return storage[channel * frames + frame]
@@ -75,7 +75,7 @@ public struct AudioChunk: Sendable {
   /// Read-only view of the valid frames of one channel.
   @inlinable
   public func withChannel<R, E: Error>(
-    _ channel: Int, _ body: (Span<PrcFmt>) throws(E) -> R
+    _ channel: Int, _ body: (Span<Sample>) throws(E) -> R
   ) throws(E) -> R {
     precondition(channel < channels, "AudioChunk channel out of range")
     let start = channel * frames
@@ -85,7 +85,7 @@ public struct AudioChunk: Sendable {
   /// Mutable view of the valid frames of one channel.
   @inlinable
   public mutating func withMutableChannel<R, E: Error>(
-    _ channel: Int, _ body: (inout MutableSpan<PrcFmt>) throws(E) -> R
+    _ channel: Int, _ body: (inout MutableSpan<Sample>) throws(E) -> R
   ) throws(E) -> R {
     precondition(channel < channels, "AudioChunk channel out of range")
     let start = channel * frames
@@ -100,7 +100,7 @@ public struct AudioChunk: Sendable {
   /// `validFrames` samples are valid.
   @inlinable
   public mutating func withMutableChannels<R, E: Error>(
-    _ body: (inout MutableSpan<PrcFmt>) throws(E) -> R
+    _ body: (inout MutableSpan<Sample>) throws(E) -> R
   ) throws(E) -> R {
     var all = storage.mutableSpan
     return try body(&all)
@@ -126,12 +126,12 @@ public struct AudioChunk: Sendable {
     all.update(repeating: 0)
   }
 
-  /// Loudest absolute sample across all channels, in dB (-1000 for silence).
-  public func peakDB() -> PrcFmt {
-    var peak: PrcFmt = 0
+  /// Loudest absolute sample across all channels, in dB (`-.infinity` for silence).
+  public func peakDB() -> Sample {
+    var peak: Sample = 0
     for ch in 0..<channels {
       peak = max(peak, withChannel(ch) { DSPOps.peakAbsolute($0) })
     }
-    return PrcFmt.toDB(peak)
+    return Sample.toDB(peak)
   }
 }

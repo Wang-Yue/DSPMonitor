@@ -88,8 +88,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     var pipeline = try Pipeline(
       config: config(["v": volume(fader: .aux1)]), format: format, processingParams: params)
     let out = try run(&pipeline)
-    #expect(abs(out[0, 0] - PrcFmt.fromDB(-6)) < 1e-12)
-    #expect(abs(out[1, frames - 1] - PrcFmt.fromDB(-6)) < 1e-12)
+    #expect(abs(out[0, 0] - Sample.fromDB(-6)) < 1e-12)
+    #expect(abs(out[1, frames - 1] - Sample.fromDB(-6)) < 1e-12)
     #expect(params.fader(.aux1).currentVolume == -6)
     // The main fader is not touched by an aux filter.
     #expect(params.currentVolume == 0)
@@ -102,7 +102,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     var pipeline = try Pipeline(
       config: config(["v": volume(fader: .aux2)]), format: format, processingParams: params)
     let out = try run(&pipeline)
-    #expect(abs(out[0, 10] - PrcFmt.fromDB(-12)) < 1e-12)
+    #expect(abs(out[0, 10] - Sample.fromDB(-12)) < 1e-12)
   }
 
   @Test func limitCapsTheVolume() throws {
@@ -111,7 +111,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     var pipeline = try Pipeline(
       config: config(["v": volume(limit: 3)]), format: format, processingParams: params)
     let out = try run(&pipeline)
-    #expect(abs(out[0, 0] - PrcFmt.fromDB(3)) < 1e-12)
+    #expect(abs(out[0, 0] - Sample.fromDB(3)) < 1e-12)
     #expect(params.fader(.aux1).currentVolume == 3)
   }
 
@@ -121,7 +121,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     var pipeline = try Pipeline(
       config: config(["v": volume(rampTime: 100)]), format: format, processingParams: params)
     let out = try run(&pipeline)
-    #expect(abs(out[0, 0] - PrcFmt.fromDB(-20)) < 1e-12)
+    #expect(abs(out[0, 0] - Sample.fromDB(-20)) < 1e-12)
   }
 
   @Test func changesRampSmoothlyOverTheRampTime() throws {
@@ -135,10 +135,10 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     let first = try run(&pipeline)
     let second = try run(&pipeline)
     let third = try run(&pipeline)
-    let end = PrcFmt.fromDB(-20)
+    let end = Sample.fromDB(-20)
 
-    var previous: PrcFmt = 1.0
-    var largestStep: PrcFmt = 0
+    var previous: Sample = 1.0
+    var largestStep: Sample = 0
     for chunk in [first, second] {
       for t in 0..<frames {
         #expect(chunk[0, t] <= previous)
@@ -189,7 +189,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
       registry: &registry)
     next.adoptState(from: running)
     let after = try run(&next)
-    let perSample = (1.0 - PrcFmt.fromDB(-20)) / PrcFmt(40 * rate / 1000)
+    let perSample = (1.0 - Sample.fromDB(-20)) / Sample(40 * rate / 1000)
     #expect(abs((before[0, frames - 1] - after[0, 0]) - perSample) < 1e-9)
     #expect(ConfigChange.between(original, config(["v": volume(rampTime: 40, limit: 10)]))
       == .filterParameters)
@@ -207,13 +207,13 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     params.targetVolume = -60  // main is ignored by this loudness filter
     for _ in 0..<5 { _ = try run(&pipeline) }
     let flat = try run(&pipeline)
-    #expect(abs(flat[0, frames - 1] - PrcFmt.fromDB(-60)) < 1e-9)
+    #expect(abs(flat[0, frames - 1] - Sample.fromDB(-60)) < 1e-9)
 
     // Aux 1 well below the reference: the low shelf boosts DC.
     params.fader(.aux1).targetVolume = -45
     for _ in 0..<200 { _ = try run(&pipeline) }
     let boosted = try run(&pipeline)
-    let expected = PrcFmt.fromDB(-60 - 45 + 10)
+    let expected = Sample.fromDB(-60 - 45 + 10)
     #expect(abs(boosted[0, frames - 1] / expected - 1) < 0.02)
   }
 }
@@ -228,8 +228,8 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     var pipeline = try Pipeline(
       config: config(["v": volume(fader: .aux2)]), format: format, processingParams: params)
     let out = try run(&pipeline)
-    #expect(abs(out[0, 0] - PrcFmt.fromDB(-6)) < 1e-9)
-    #expect(abs(out[1, frames - 1] - PrcFmt.fromDB(-6)) < 1e-9)
+    #expect(abs(out[0, 0] - Sample.fromDB(-6)) < 1e-9)
+    #expect(abs(out[1, frames - 1] - Sample.fromDB(-6)) < 1e-9)
   }
 
   @Test func mainChangesRampOnEveryChannelAlike() throws {
@@ -239,7 +239,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     _ = try run(&pipeline)
     params.targetVolume = -20
     let out = try run(&pipeline)
-    let perSample = (1.0 - PrcFmt.fromDB(-20)) / PrcFmt(rampFrames)
+    let perSample = (1.0 - Sample.fromDB(-20)) / Sample(rampFrames)
     #expect(abs(out[0, 0] - 1.0) < 1e-9)
     #expect(abs((out[0, 0] - out[0, 1]) - perSample) < 1e-9)
     for t in 0..<frames { #expect(out[0, t] == out[1, t]) }
@@ -247,7 +247,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
     // The ramp reaches the target after the ramp time and stays there.
     for _ in 0..<(rampFrames / frames) { _ = try run(&pipeline) }
     let settled = try run(&pipeline)
-    #expect(abs(settled[0, 0] - PrcFmt.fromDB(-20)) < 1e-9)
+    #expect(abs(settled[0, 0] - Sample.fromDB(-20)) < 1e-9)
   }
 
   @Test func mainMuteRampsToSilence() throws {
@@ -278,7 +278,7 @@ private func volume(fader: Fader = .aux1, rampTime: Double = 0, limit: Double? =
       processingParams: params, registry: &registry)
     next.adoptState(from: running)
     let after = try run(&next)
-    let perSample = (1.0 - PrcFmt.fromDB(-20)) / PrcFmt(rampFrames)
+    let perSample = (1.0 - Sample.fromDB(-20)) / Sample(rampFrames)
     #expect(abs((before[0, frames - 1] - after[0, 0]) - perSample) < 1e-9)
   }
 }

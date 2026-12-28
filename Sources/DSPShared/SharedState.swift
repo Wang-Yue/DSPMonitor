@@ -213,7 +213,7 @@ import Synchronization
     for fader in Fader.allCases {
       let i = Int32(fader.rawValue)
       let state = params.fader(fader)
-      let volume = PrcFmt(unsafe dspm_bits_to_float(dspm_load32_relaxed(dspm_fader_volume(block, i))))
+      let volume = Sample(unsafe dspm_bits_to_float(dspm_load32_relaxed(dspm_fader_volume(block, i))))
       if state.targetVolume != volume { state.targetVolume = volume }
       let muted = unsafe dspm_load32_relaxed(dspm_fader_muted(block, i)) != 0
       if state.isMuted != muted { state.isMuted = muted }
@@ -284,8 +284,8 @@ import Synchronization
     for ch in 0..<count {
       let history = unsafe dspm_side_history(side, Int32(ch))!
       let start = unsafe dspm_load64(&side.pointee.write_index)
-      var sum: PrcFmt = 0
-      var peak: PrcFmt = 0
+      var sum: Sample = 0
+      var peak: Sample = 0
       chunk.withChannel(ch) { samples in
         for i in 0..<frames {
           let x = samples[i]
@@ -295,7 +295,7 @@ import Synchronization
           unsafe dspm_store32_relaxed(history + at, dspm_float_to_bits(Float(x)))
         }
       }
-      let rms = frames > 0 ? (sum / PrcFmt(frames)).squareRoot() : 0
+      let rms = frames > 0 ? (sum / Sample(frames)).squareRoot() : 0
       unsafe dspm_store32_relaxed(dspm_side_rms(side, Int32(ch)), dspm_float_to_bits(Float(rms)))
       unsafe dspm_store32_relaxed(dspm_side_peak(side, Int32(ch)), dspm_float_to_bits(Float(peak)))
     }

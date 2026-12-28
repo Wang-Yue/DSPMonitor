@@ -68,7 +68,7 @@ private let stereo = StreamFormat(sampleRate: 44100, channels: 2)
     try pipeline.process(input: chunk, into: &output)
 
     // Channel 0 should be attenuated by -6dB (~0.501)
-    #expect(abs(output.waveforms[0][0] - PrcFmt.fromDB(-6.0)) <= 1e-5)
+    #expect(abs(output.waveforms[0][0] - Sample.fromDB(-6.0)) <= 1e-5)
     // Channel 1 should be untouched (1.0)
     #expect(abs(output.waveforms[1][0] - 1.0) <= 1e-5)
   }
@@ -189,8 +189,8 @@ private let stereo = StreamFormat(sampleRate: 44100, channels: 2)
     try pipeline.process(input: chunk, into: &output)
 
     // Volume is applied immediately for the whole chunk!
-    #expect(abs(output.waveforms[0][0] - PrcFmt.fromDB(-10.0)) <= 1e-5)
-    #expect(abs(output.waveforms[0][1023] - PrcFmt.fromDB(-10.0)) <= 1e-5)
+    #expect(abs(output.waveforms[0][0] - Sample.fromDB(-10.0)) <= 1e-5)
+    #expect(abs(output.waveforms[0][1023] - Sample.fromDB(-10.0)) <= 1e-5)
   }
 
   @Test func PipelineMute() throws {
@@ -315,16 +315,16 @@ private let stereo = StreamFormat(sampleRate: 44100, channels: 2)
 
     // A 50 Hz tone sits under the 70 Hz low shelf. At reference volume the
     // filter is inactive; 20 dB below reference it applies the full boost.
-    func gainDb(atVolume volume: PrcFmt) throws -> PrcFmt {
+    func gainDb(atVolume volume: Sample) throws -> Sample {
       let procParams = ProcessingParameters()
       procParams.targetVolume = volume
       var pipeline = try Pipeline(config: config, format: stereo, processingParams: procParams)
       var output = AudioChunk(frames: 1024, channels: 2)
-      var result: PrcFmt = 0
+      var result: Sample = 0
       for block in 0..<8 {
         var input = AudioChunk(frames: 1024, channels: 2)
         for t in 0..<1024 {
-          let n = PrcFmt(block * 1024 + t)
+          let n = Sample(block * 1024 + t)
           input[0, t] = 0.1 * sin(2 * .pi * 50 * n / 44100)
         }
         try pipeline.process(input: input, into: &output)
@@ -453,7 +453,7 @@ private let stereo = StreamFormat(sampleRate: 44100, channels: 2)
 
     // 4. Test output capacity too small
     var tooSmallOutput = AudioChunk(waveforms: [
-      [PrcFmt](repeating: 0, count: 512), [PrcFmt](repeating: 0, count: 512),
+      [Sample](repeating: 0, count: 512), [Sample](repeating: 0, count: 512),
     ])
     do {
       _ = try pipeline.process(input: input, into: &tooSmallOutput)

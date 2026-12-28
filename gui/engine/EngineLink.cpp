@@ -23,7 +23,7 @@
 
 namespace {
 
-constexpr float kSilentDb = -100.0f;
+constexpr float kSilentDb = -std::numeric_limits<float>::infinity();
 /// Frames a reader may trust behind the newest (the engine writes up to
 /// DSPM_HISTORY_MAX_WRITE frames ahead of what it has published).
 constexpr uint64_t kTrustedFrames = DSPM_HISTORY_FRAMES - DSPM_HISTORY_MAX_WRITE;
@@ -36,9 +36,7 @@ std::mutex s_logMutex;
 EngineLink::LogCallback s_logCallback;
 
 float toDb(double value) {
-    if (!(value > 0.0) || !std::isfinite(value))
-        return kSilentDb;
-    return std::max(static_cast<float>(20.0 * std::log10(value)), kSilentDb);
+    return static_cast<float>(20.0 * std::log10(value));
 }
 
 dspm_side* side(dspm_shared* block, bool isCapture) {

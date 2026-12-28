@@ -9,7 +9,7 @@
 
 extension Filter {
   /// Process an array in place. Convenience for tests only.
-  mutating func process(waveform: inout [PrcFmt]) {
+  mutating func process(waveform: inout [Sample]) {
     var span = waveform.mutableSpan
     process(&span)
   }
@@ -19,7 +19,7 @@ extension AudioMixer {
   func process(chunk: AudioChunk) -> AudioChunk {
     let validFrames = chunk.validFrames
     var output = AudioChunk(
-      waveforms: (0..<channelsOut).map { _ in [PrcFmt](repeating: 0, count: validFrames) },
+      waveforms: (0..<channelsOut).map { _ in [Sample](repeating: 0, count: validFrames) },
       validFrames: 0)
     try! process(input: chunk, into: &output)
     return output

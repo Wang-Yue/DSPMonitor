@@ -33,7 +33,7 @@ extension BiquadCascade {
     count: Int,
     starts: InlineArray<4, Int>,
     frames: Int,
-    samples: inout MutableSpan<PrcFmt>
+    samples: inout MutableSpan<Sample>
   ) {
     precondition(count == 2 || count == 4, "Lane kernel runs 2 or 4 channels")
     let sections = cascades[0].count
@@ -50,9 +50,9 @@ extension BiquadCascade {
     samples.withUnsafeMutableBufferPointer { buffer in
       guard let base = buffer.baseAddress else { return }
       if count == 2 {
-        unsafe runPasses(SIMD2<PrcFmt>.self, &cascades, sections, base, starts, frames)
+        unsafe runPasses(SIMD2<Sample>.self, &cascades, sections, base, starts, frames)
       } else {
-        unsafe runPasses(SIMD4<PrcFmt>.self, &cascades, sections, base, starts, frames)
+        unsafe runPasses(SIMD4<Sample>.self, &cascades, sections, base, starts, frames)
       }
     }
   }
@@ -66,8 +66,8 @@ extension BiquadCascade {
   /// per section and channel at depths 1, 2 and 4.
   private static func runPasses<Lanes: SIMD>(
     _: Lanes.Type, _ cascades: inout InlineArray<4, BiquadCascade>, _ sections: Int,
-    _ base: UnsafeMutablePointer<PrcFmt>, _ starts: InlineArray<4, Int>, _ frames: Int
-  ) where Lanes.Scalar == PrcFmt {
+    _ base: UnsafeMutablePointer<Sample>, _ starts: InlineArray<4, Int>, _ frames: Int
+  ) where Lanes.Scalar == Sample {
     let passes = (sections + 3) / 4
     var first = 0
     for pass in 0..<passes {
@@ -98,7 +98,7 @@ extension BiquadCascade {
   /// (the ramp and the drain); those run the masked step.
   private static func run<Stage: LaneStage>(
     _: Stage.Type, _ cascades: inout InlineArray<4, BiquadCascade>, _ first: Int,
-    _ base: UnsafeMutablePointer<PrcFmt>, _ starts: InlineArray<4, Int>, _ n: Int
+    _ base: UnsafeMutablePointer<Sample>, _ starts: InlineArray<4, Int>, _ n: Int
   ) {
     typealias Lanes = Stage.Lanes
     let width = Lanes.scalarCount
@@ -133,7 +133,7 @@ extension BiquadCascade {
 
 /// One cascade position across the lanes: lane k holds that section of
 /// channel k's cascade.
-struct LaneSection<Lanes: SIMD> where Lanes.Scalar == PrcFmt {
+struct LaneSection<Lanes: SIMD> where Lanes.Scalar == Sample {
   var b0 = Lanes(), b1 = Lanes(), b2 = Lanes(), na1 = Lanes(), na2 = Lanes()
   var s1 = Lanes(), s2 = Lanes()
 
@@ -170,7 +170,7 @@ struct LaneSection<Lanes: SIMD> where Lanes.Scalar == PrcFmt {
 /// A skewed pass of sections, built as a type-level list so each depth
 /// compiles to straight-line code with the state in registers.
 protocol LaneStage {
-  associatedtype Lanes: SIMD where Lanes.Scalar == PrcFmt
+  associatedtype Lanes: SIMD where Lanes.Scalar == Sample
   static var depth: Int { get }
   init(first: Int, _ load: (Int) -> LaneSection<Lanes>)
   func save(first: Int, _ body: (Int, LaneSection<Lanes>) -> Void)
@@ -182,7 +182,7 @@ protocol LaneStage {
 }
 
 /// The last section of a pass.
-struct LastStage<Lanes: SIMD>: LaneStage where Lanes.Scalar == PrcFmt {
+struct LastStage<Lanes: SIMD>: LaneStage where Lanes.Scalar == Sample {
   var section: LaneSection<Lanes>
 
   static var depth: Int { 1 }

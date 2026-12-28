@@ -38,7 +38,7 @@ private func level(_ db: Double, muted: Bool = false) -> SystemVolume {
     params.isMuted = true
     params.fader(.main).isAppliedBySystem = true
     var filter = VolumeFilter(processingParameters: params)
-    var samples = [PrcFmt](repeating: 1, count: 64)
+    var samples = [Sample](repeating: 1, count: 64)
     var span = samples.mutableSpan
     filter.process(&span)
     #expect(samples.allSatisfy { $0 == 1 })
@@ -47,10 +47,10 @@ private func level(_ db: Double, muted: Bool = false) -> SystemVolume {
     // Back to applying it here: ramps down to the muted gain.
     params.fader(.main).isAppliedBySystem = false
     params.isMuted = false
-    var more = [PrcFmt](repeating: 1, count: 64)
+    var more = [Sample](repeating: 1, count: 64)
     var moreSpan = more.mutableSpan
     filter.process(&moreSpan)
-    #expect(abs(more[63] - PrcFmt.fromDB(-20)) < 1e-9)
+    #expect(abs(more[63] - Sample.fromDB(-20)) < 1e-9)
   }
 }
 

@@ -8,7 +8,7 @@ import Testing
 @testable import DSPEngine
 @testable import DSPShared
 
-private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
+private func chunk(_ values: [[Sample]]) -> AudioChunk {
   var chunk = AudioChunk(frames: values[0].count, channels: values.count)
   for (ch, samples) in values.enumerated() {
     chunk.withMutableChannel(ch) { out in
@@ -54,7 +54,7 @@ private func running(_ shared: SharedState, rate: Int = 48000, channels: Int = 2
     let first = link.levels()
     #expect(abs(first.capture_peak[0] - Float(20 * log10(0.5))) < 1e-4)
     #expect(abs(first.capture_rms[0] - Float(20 * log10(0.5))) < 1e-4)
-    #expect(first.capture_peak[1] == -100)
+    #expect(first.capture_peak[1] == -.infinity)
     #expect(abs(first.playback_peak[0]) < 1e-4)
     #expect(abs(first.playback_peak[1] + 20) < 1e-3)
 
@@ -63,7 +63,7 @@ private func running(_ shared: SharedState, rate: Int = 48000, channels: Int = 2
 
     // Not running: silence.
     shared.publish(SharedState.Status(state: .paused, format: nil, chunkSize: 0, device: ""))
-    #expect(link.levels().capture_peak.allSatisfy { $0 == -100 })
+    #expect(link.levels().capture_peak.allSatisfy { $0 == -.infinity })
   }
 
   @Test func computesTheSpectrumAndSamples() throws {
@@ -74,7 +74,7 @@ private func running(_ shared: SharedState, rate: Int = 48000, channels: Int = 2
     }
     running(shared, channels: 1)
     let rate = 48000.0
-    let tone = (0..<16384).map { PrcFmt(sin(2 * Double.pi * 1000 * Double($0) / rate)) }
+    let tone = (0..<16384).map { Sample(sin(2 * Double.pi * 1000 * Double($0) / rate)) }
     for start in stride(from: 0, to: tone.count, by: 4096) {
       shared.publishPlayback(chunk([Array(tone[start..<start + 4096])]))
     }

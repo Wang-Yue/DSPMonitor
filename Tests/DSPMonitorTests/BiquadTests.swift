@@ -33,7 +33,7 @@ import Testing
     var f1 = BiquadFilter(coefficients: coeffs)
     var f2 = BiquadFilter(coefficients: coeffs)
 
-    let impulse: [PrcFmt] = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let impulse: [Sample] = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     var out1 = impulse
     var out2 = impulse.map { $0 * 2.5 }
     f1.process(waveform: &out1)
@@ -154,11 +154,11 @@ import Testing
     return params.map { BiquadCoefficients.compute(parameters: $0, sampleRate: 48000)! }
   }()
 
-  private func noise(_ frames: Int, seed: UInt64) -> [PrcFmt] {
+  private func noise(_ frames: Int, seed: UInt64) -> [Sample] {
     var state = seed
     return (0..<frames).map { _ in
       state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-      return PrcFmt(Int64(bitPattern: state >> 11) % 2000) / 1000.0 - 1.0
+      return Sample(Int64(bitPattern: state >> 11) % 2000) / 1000.0 - 1.0
     }
   }
 

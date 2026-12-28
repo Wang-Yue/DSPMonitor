@@ -141,7 +141,7 @@ public actor SwiftDSPEngine {
   // MARK: Controls
 
   public func setVolume(_ db: Float) {
-    processingParams.targetVolume = PrcFmt(db)
+    processingParams.targetVolume = Sample(db)
   }
 
   public func setMute(_ mute: Bool) {
@@ -149,7 +149,7 @@ public actor SwiftDSPEngine {
   }
 
   public func setFaderVolume(_ fader: Fader, _ db: Float) {
-    processingParams.fader(fader).targetVolume = PrcFmt(db)
+    processingParams.fader(fader).targetVolume = Sample(db)
   }
 
   public func setFaderMute(_ fader: Fader, _ mute: Bool) {

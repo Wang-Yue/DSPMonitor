@@ -22,8 +22,8 @@ private func config(_ filters: [String: FilterConfig], channels: Int = 1) -> DSP
 }
 
 /// Run `signal` (one channel) through `pipeline` chunk by chunk.
-private func run(_ pipeline: inout Pipeline, _ signal: [PrcFmt]) throws -> [PrcFmt] {
-  var out: [PrcFmt] = []
+private func run(_ pipeline: inout Pipeline, _ signal: [Sample]) throws -> [Sample] {
+  var out: [Sample] = []
   var input = AudioChunk(frames: frames, channels: 1)
   var output = AudioChunk(frames: frames, channels: 1)
   for start in stride(from: 0, to: signal.count, by: frames) {
@@ -34,15 +34,15 @@ private func run(_ pipeline: inout Pipeline, _ signal: [PrcFmt]) throws -> [PrcF
   return out
 }
 
-private func impulse(_ count: Int, at index: Int = 0) -> [PrcFmt] {
-  var signal = [PrcFmt](repeating: 0, count: count)
+private func impulse(_ count: Int, at index: Int = 0) -> [Sample] {
+  var signal = [Sample](repeating: 0, count: count)
   signal[index] = 1
   return signal
 }
 
-private func noise(_ count: Int) -> [PrcFmt] {
+private func noise(_ count: Int) -> [Sample] {
   var generator = SystemRandomNumberGenerator()
-  return (0..<count).map { _ in PrcFmt.random(in: -0.5...0.5, using: &generator) }
+  return (0..<count).map { _ in Sample.random(in: -0.5...0.5, using: &generator) }
 }
 
 /// Group delay in samples of a biquad near DC.
@@ -151,7 +151,7 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
       config: config(["d": .delay(DelayParameters(delay: 12.5, delayUnit: .ms))]),
       format: format, processingParams: params, registry: &registry)
     next.adoptState(from: running)
-    let out = try run(&next, [PrcFmt](repeating: 0, count: frames * 2))
+    let out = try run(&next, [Sample](repeating: 0, count: frames * 2))
     #expect(out[1000 - frames] == 1)
   }
 
@@ -167,7 +167,7 @@ private func comboGainDB(_ p: BiquadComboParameters, at freq: Double) throws -> 
       config: config(["d": .delay(DelayParameters(delay: 700, delayUnit: .samples))]),
       format: format, processingParams: params, registry: &registry)
     next.adoptState(from: running)
-    let out = try run(&next, [PrcFmt](repeating: 0, count: frames * 2))
+    let out = try run(&next, [Sample](repeating: 0, count: frames * 2))
     #expect(out.allSatisfy { $0 == 0 })
   }
 }

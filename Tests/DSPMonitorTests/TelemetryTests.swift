@@ -33,10 +33,10 @@ private func sineChunk(
 
   @Test func silenceReadsAsFloor() {
     let levels = SignalLevels(channels: 3)
-    #expect(levels.decibels().rms == [-100, -100, -100])
+    #expect(levels.decibels().rms == [-.infinity, -.infinity, -.infinity])
     levels.update(sineChunk(frames: 256, channels: 3, amplitude: 1, freq: 1000, rate: 48000))
     levels.clear()
-    #expect(levels.decibels().peak == [-100, -100, -100])
+    #expect(levels.decibels().peak == [-.infinity, -.infinity, -.infinity])
   }
 
   @Test func extraChunkChannelsAreIgnored() {
@@ -50,7 +50,7 @@ private func sineChunk(
   private func ramp(_ start: Int, frames: Int, channels: Int) -> AudioChunk {
     var chunk = AudioChunk(frames: frames, channels: channels)
     for ch in 0..<channels {
-      for t in 0..<frames { chunk[ch, t] = PrcFmt(start + t) + PrcFmt(ch) * 0.5 }
+      for t in 0..<frames { chunk[ch, t] = Sample(start + t) + Sample(ch) * 0.5 }
     }
     return chunk
   }

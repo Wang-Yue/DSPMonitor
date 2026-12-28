@@ -45,7 +45,7 @@ import Testing
     chunk.validFrames = 4
     chunk.withMutableChannel(1) { samples in
       #expect(samples.count == 4)
-      for i in 0..<samples.count { samples[i] = PrcFmt(i + 1) }
+      for i in 0..<samples.count { samples[i] = Sample(i + 1) }
     }
     #expect(chunk.waveforms[0] == [0, 0, 0, 0, 0, 0, 0, 0])
     #expect(chunk.waveforms[1] == [1, 2, 3, 4, 0, 0, 0, 0])
@@ -74,34 +74,34 @@ import Testing
   // MARK: DSPOps
 
   @Test func DSPOpsScalarMultiply() {
-    var buffer: [PrcFmt] = [1.0, 2.0, 3.0]
+    var buffer: [Sample] = [1.0, 2.0, 3.0]
     var span = buffer.mutableSpan
     DSPOps.scalarMultiply(&span, by: 2.0)
     #expect(buffer == [2.0, 4.0, 6.0])
   }
 
   @Test func DSPOpsAdd() {
-    let a: [PrcFmt] = [1.0, 2.0, 3.0]
-    var b: [PrcFmt] = [4.0, 5.0, 6.0]
+    let a: [Sample] = [1.0, 2.0, 3.0]
+    var b: [Sample] = [4.0, 5.0, 6.0]
     var span = b.mutableSpan
     DSPOps.add(a.span, to: &span)
     #expect(b == [5.0, 7.0, 9.0])
   }
 
   @Test func DSPOpsMultiplyAdd() {
-    let a: [PrcFmt] = [1.0, 2.0, 3.0]
-    var acc: [PrcFmt] = [4.0, 5.0, 6.0]
+    let a: [Sample] = [1.0, 2.0, 3.0]
+    var acc: [Sample] = [4.0, 5.0, 6.0]
     var span = acc.mutableSpan
     DSPOps.multiplyAdd(a.span, 2.0, to: &span)  // acc += a * 2
     #expect(acc == [6.0, 9.0, 12.0])
   }
 
   @Test func DSPOpsPeakAbsolute() {
-    #expect(DSPOps.peakAbsolute([PrcFmt]().span) == 0)
-    #expect(DSPOps.peakAbsolute(([1.0, -2.0, 3.0] as [PrcFmt]).span) == 3.0)
+    #expect(DSPOps.peakAbsolute([Sample]().span) == 0)
+    #expect(DSPOps.peakAbsolute(([1.0, -2.0, 3.0] as [Sample]).span) == 3.0)
     // Negative peak, odd length (exercises the non-vector tail).
-    let wave: [PrcFmt] = (0..<37).map { $0 == 21 ? -4.5 : PrcFmt($0 % 5) * 0.1 }
+    let wave: [Sample] = (0..<37).map { $0 == 21 ? -4.5 : Sample($0 % 5) * 0.1 }
     #expect(DSPOps.peakAbsolute(wave.span) == 4.5)
-    #expect(DSPOps.peakAbsolute(([1e-310, -0.0] as [PrcFmt]).span) == 1e-310)
+    #expect(DSPOps.peakAbsolute(([1e-310, -0.0] as [Sample]).span) == 1e-310)
   }
 }

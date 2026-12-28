@@ -49,8 +49,8 @@ public final class SignalLevels: Sendable {
     let frames = chunk.validFrames
     Self.borrow(cells) { cells in
       for ch in 0..<min(channels, chunk.channels) {
-        var sum: PrcFmt = 0
-        var peak: PrcFmt = 0
+        var sum: Sample = 0
+        var peak: Sample = 0
         chunk.withChannel(ch) { samples in
           for i in 0..<frames {
             let x = samples[i]
@@ -58,7 +58,7 @@ public final class SignalLevels: Sendable {
             peak = max(peak, abs(x))
           }
         }
-        let rms = frames > 0 ? (sum / PrcFmt(frames)).squareRoot() : 0
+        let rms = frames > 0 ? (sum / Sample(frames)).squareRoot() : 0
         cells[ch].rms.store(Float(rms).bitPattern, ordering: .relaxed)
         cells[ch].peak.store(Float(peak).bitPattern, ordering: .relaxed)
       }
@@ -75,15 +75,13 @@ public final class SignalLevels: Sendable {
     }
   }
 
-  /// Floor for `decibels`: what silence reads as (the UI's meter floor).
-  public static let silentDB: Float = -100
+  /// Sentinel for silence in `decibels()`.
+  public static let silentDB: Float = -.infinity
 
-  /// The latest levels in dBFS, floored at `silentDB` (control side).
+  /// The latest levels in dBFS (`-.infinity` for silence).
   public func decibels() -> (rms: [Float], peak: [Float]) {
     func db(_ bits: UInt32) -> Float {
-      let value = Float(bitPattern: bits)
-      guard value > 0, value.isFinite else { return Self.silentDB }
-      return max(20 * log10f(value), Self.silentDB)
+      20 * log10f(Float(bitPattern: bits))
     }
     var rms: [Float] = []
     var peak: [Float] = []

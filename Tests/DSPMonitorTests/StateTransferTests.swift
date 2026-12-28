@@ -43,8 +43,8 @@ private func run(_ pipeline: inout Pipeline, chunk index: Int, channels: Int = 2
   return output
 }
 
-private func maxDifference(_ a: AudioChunk, _ b: AudioChunk, scale: PrcFmt = 1) -> PrcFmt {
-  var worst: PrcFmt = 0
+private func maxDifference(_ a: AudioChunk, _ b: AudioChunk, scale: Sample = 1) -> Sample {
+  var worst: Sample = 0
   for ch in 0..<a.channels {
     for t in 0..<a.validFrames {
       worst = max(worst, abs(a[ch, t] - scale * b[ch, t]))
@@ -160,7 +160,7 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
   @Test func nonFiniteStateIsDiscarded() throws {
     let c = try coefficients(gain: 6)
     var source = BiquadFilter(coefficients: BiquadCoefficients(b0: 1, b1: 0, b2: 0, a1: -2.5, a2: 1.5))
-    var wave = [PrcFmt](repeating: 1e300, count: 64)
+    var wave = [Sample](repeating: 1e300, count: 64)
     source.process(waveform: &wave)
     #expect(!source.delayLine.0.isFinite || !source.delayLine.1.isFinite)
     var target = primed(c)
@@ -288,7 +288,7 @@ private func cascade(_ pipeline: Pipeline, chain: Int, filter: Int = 0) -> Biqua
     var continued = running
     let expected = try run(&continued, chunk: 5)
     let got = try run(&next, chunk: 5)
-    #expect(maxDifference(got, expected, scale: PrcFmt.fromDB(-6)) < 1e-12)
+    #expect(maxDifference(got, expected, scale: Sample.fromDB(-6)) < 1e-12)
   }
 
   @Test func addingAStageKeepsTheExistingFiltersState() throws {

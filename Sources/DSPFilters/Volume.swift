@@ -10,10 +10,10 @@ import DSPConfig
 public struct VolumeRamp: Sendable {
   public let rampFrames: Int
   /// Gain of the next sample.
-  public private(set) var gain: PrcFmt = 1.0
+  public private(set) var gain: Sample = 1.0
   /// Gain the ramp ends at.
-  public private(set) var target: PrcFmt = 1.0
-  private var step: PrcFmt = 0.0
+  public private(set) var target: Sample = 1.0
+  private var step: Sample = 0.0
   /// Samples left in the ramp.
   private var remaining = 0
   /// False until the first chunk, which starts at the wanted gain instead
@@ -32,7 +32,7 @@ public struct VolumeRamp: Sendable {
 
   /// Start a ramp towards `wanted` when it differs from the current target,
   /// from wherever a running ramp has got to.
-  public mutating func retarget(_ wanted: PrcFmt) {
+  public mutating func retarget(_ wanted: Sample) {
     if !started {
       started = true
       gain = wanted
@@ -45,19 +45,19 @@ public struct VolumeRamp: Sendable {
         remaining = 0
       } else {
         remaining = rampFrames
-        step = (target - gain) / PrcFmt(rampFrames)
+        step = (target - gain) / Sample(rampFrames)
       }
     }
   }
 
   /// Scale `samples` by the ramp, starting from the current gain. Does not
   /// move the ramp, so every channel of a chunk gets the same gains.
-  public func apply(to samples: inout MutableSpan<PrcFmt>) {
+  public func apply(to samples: inout MutableSpan<Sample>) {
     var start = 0
     if remaining > 0 {
       let count = min(remaining, samples.count)
       for i in 0..<count {
-        samples[i] *= gain + step * PrcFmt(i)
+        samples[i] *= gain + step * Sample(i)
       }
       start = count
       if count == remaining {
@@ -74,7 +74,7 @@ public struct VolumeRamp: Sendable {
     guard remaining > 0 else { return }
     let count = min(remaining, frames)
     remaining -= count
-    gain = remaining == 0 ? target : gain + step * PrcFmt(count)
+    gain = remaining == 0 ? target : gain + step * Sample(count)
   }
 
   /// Continue from `source`'s ramp (keeping this ramp's length for future
@@ -87,7 +87,7 @@ public struct VolumeRamp: Sendable {
     started = source.started
   }
 
-  private static func scale(_ samples: inout MutableSpan<PrcFmt>, from start: Int, by gain: PrcFmt) {
+  private static func scale(_ samples: inout MutableSpan<Sample>, from start: Int, by gain: Sample) {
     guard start < samples.count, gain != 1.0 else { return }
     if gain == 0.0 {
       for i in start..<samples.count { samples[i] = 0.0 }
@@ -111,7 +111,7 @@ public struct VolumeFilter: Filter {
   public static let defaultRampTime = VolumeParameters.defaultRampTime
 
   public let fader: Fader
-  private let limit: PrcFmt
+  private let limit: Sample
   public private(set) var ramp: VolumeRamp
   private var state: FaderState?
 
@@ -151,13 +151,13 @@ public struct VolumeFilter: Filter {
     if state.isAppliedBySystem {
       ramp.retarget(1.0)
     } else {
-      ramp.retarget(state.isMuted ? 0.0 : PrcFmt.fromDB(volume))
+      ramp.retarget(state.isMuted ? 0.0 : Sample.fromDB(volume))
     }
   }
 
   /// Apply this chunk's ramp to one channel (call `update` first and
   /// `advance` after all channels).
-  public func apply(to samples: inout MutableSpan<PrcFmt>) {
+  public func apply(to samples: inout MutableSpan<Sample>) {
     guard state != nil else { return }
     ramp.apply(to: &samples)
   }
@@ -166,7 +166,7 @@ public struct VolumeFilter: Filter {
     ramp.advance(by: frames)
   }
 
-  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+  public mutating func process(_ samples: inout MutableSpan<Sample>) {
     update()
     apply(to: &samples)
     advance(by: samples.count)

@@ -30,10 +30,10 @@ public struct LoudnessFilter: Filter {
     return cascade
   }()
 
-  private var lastVolume: PrcFmt = 0.0
+  private var lastVolume: Sample = 0.0
   private var hasCoefficients = false
   private var isActive = false
-  private var midbandGain: PrcFmt = 1.0
+  private var midbandGain: Sample = 1.0
 
   public let fader: Fader
   private var faderState: FaderState?
@@ -49,7 +49,7 @@ public struct LoudnessFilter: Filter {
     self.fader = parameters.fader ?? .main
   }
 
-  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+  public mutating func process(_ samples: inout MutableSpan<Sample>) {
     guard let volume = faderState?.currentVolume else { return }
 
     if !hasCoefficients || abs(volume - lastVolume) > 0.01 {
@@ -104,10 +104,10 @@ public struct LoudnessFilter: Filter {
 
   /// Allocation-free: only scalar math and in-place coefficient updates,
   /// which keep the shelves' delay lines (no clicks).
-  private mutating func recomputeShelves(volume: PrcFmt) {
+  private mutating func recomputeShelves(volume: Sample) {
     let curve = Self.curve(parameters: params, volume: Double(volume), sampleRate: sampleRate)
     isActive = curve.active
-    midbandGain = abs(curve.midbandDB) > 0.001 ? PrcFmt.fromDB(curve.midbandDB) : 1.0
+    midbandGain = abs(curve.midbandDB) > 0.001 ? Sample.fromDB(curve.midbandDB) : 1.0
     shelves.update(section: 1, coefficients: curve.low)
     shelves.update(section: 0, coefficients: curve.high)
   }

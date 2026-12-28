@@ -12,14 +12,14 @@ public final class FaderState: Sendable {
   init() {}
 
   /// Volume (dB) the user asked for. Written by the control side.
-  public var targetVolume: PrcFmt {
+  public var targetVolume: Sample {
     get { _target.value }
     set { _target.value = newValue }
   }
 
   /// Volume (dB) being applied, published by the filter that applies this
   /// fader; loudness compensation follows it.
-  public var currentVolume: PrcFmt {
+  public var currentVolume: Sample {
     get { _current.value }
     set { _current.value = newValue }
   }
@@ -43,7 +43,7 @@ public final class FaderState: Sendable {
 /// from any thread.
 public final class ProcessingParameters: Sendable {
   /// Default volume (dB) when an engine starts.
-  public static let defaultVolume: PrcFmt = 0.0
+  public static let defaultVolume: Sample = 0.0
   /// Default mute state.
   public static let defaultMute = false
 
@@ -57,13 +57,13 @@ public final class ProcessingParameters: Sendable {
   // The main fader, applied by the pipeline's master volume.
 
   /// Main fader volume (dB) the user asked for.
-  public var targetVolume: PrcFmt {
+  public var targetVolume: Sample {
     get { faders[0].targetVolume }
     set { faders[0].targetVolume = newValue }
   }
 
   /// Main fader volume (dB) the pipeline is currently applying.
-  public var currentVolume: PrcFmt {
+  public var currentVolume: Sample {
     get { faders[0].currentVolume }
     set { faders[0].currentVolume = newValue }
   }

@@ -452,7 +452,7 @@ private func everyStage(
     var output = AudioChunk(frames: frames, channels: 2)
     try pipeline.process(input: input, into: &output)
     #expect(output[0, 5] == 1)
-    #expect(abs(output[1, 5] - PrcFmt.fromDB(-12)) < 1e-12)
+    #expect(abs(output[1, 5] - Sample.fromDB(-12)) < 1e-12)
   }
 
   @Test func loudnessNamesItsFaderOnlyWhenNotMain() {

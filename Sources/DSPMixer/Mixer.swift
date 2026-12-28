@@ -41,7 +41,7 @@ public struct AudioMixer: Sendable {
 
   private struct PreparedSource: Sendable {
     let inChannel: Int
-    let gain: PrcFmt
+    let gain: Sample
   }
   private let mapping: [[PreparedSource]]
 
@@ -66,7 +66,7 @@ public struct AudioMixer: Sendable {
 
         let gain = src.gainValue
         let isLinear = src.scale == .linear
-        var linGain = isLinear ? gain : PrcFmt.fromDB(gain)
+        var linGain = isLinear ? gain : Sample.fromDB(gain)
 
         if src.inverted == true {
           linGain *= -1.0

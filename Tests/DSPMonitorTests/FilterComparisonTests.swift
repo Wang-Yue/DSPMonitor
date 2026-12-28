@@ -401,7 +401,7 @@ import Testing
     filter.processingParameters = params
     // Trigger `updateShelves()` so the internal biquads' coefficients are
     // populated.
-    var primer = [PrcFmt](repeating: 0, count: 8)
+    var primer = [Sample](repeating: 0, count: 8)
     filter.process(waveform: &primer)
 
     var swiftOut = input

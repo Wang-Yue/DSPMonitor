@@ -161,7 +161,7 @@ public final class APOProcessor: Sendable {
               if silent {
                 for i in 0..<frames { destination[i] = 0 }
               } else {
-                for i in 0..<frames { destination[i] = PrcFmt(samples[i * channels + channel]) }
+                for i in 0..<frames { destination[i] = Sample(samples[i * channels + channel]) }
               }
             }
           }

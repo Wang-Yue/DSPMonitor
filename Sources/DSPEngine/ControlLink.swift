@@ -19,7 +19,7 @@ public final class ControlLink {
   /// The spectrum's longest FFT: a power of two the history can be trusted
   /// for.
   private static let maxFFTLength = 16_384
-  private static let silentDb: Float = -100
+  private static let silentDb: Float = -.infinity
 
   /// Per side (capture, playback): the next frame levels start from, and
   /// the last levels measured.
@@ -154,7 +154,6 @@ public final class ControlLink {
   }
 
   private static func decibels(_ linear: Double) -> Float {
-    guard linear > 0 else { return silentDb }
-    return max(Float(20 * log10(linear)), silentDb)
+    Float(20 * log10(linear))
   }
 }

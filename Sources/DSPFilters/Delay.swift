@@ -8,7 +8,7 @@ import DSPConfig
 /// allocates.
 public struct DelayFilter: Filter {
   /// The last `line.count` input samples, oldest at `readIndex`.
-  private var line: [PrcFmt]
+  private var line: [Sample]
   private var readIndex = 0
   /// Fractional-delay all-pass, when `subsample` asked for one.
   private var allpass: BiquadFilter?
@@ -19,7 +19,7 @@ public struct DelayFilter: Filter {
     let design = Self.design(
       samples: parameters.samples(sampleRate: sampleRate),
       subsample: parameters.subsample ?? false)
-    line = [PrcFmt](repeating: 0, count: design.wholeSamples)
+    line = [Sample](repeating: 0, count: design.wholeSamples)
     allpassCoefficients = design.allpass
     allpass = design.allpass.map { BiquadFilter(coefficients: $0) }
   }
@@ -51,7 +51,7 @@ public struct DelayFilter: Filter {
     return (whole, BiquadCoefficients(b0: c2, b1: c1, b2: 1, a1: c1, a2: c2))
   }
 
-  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+  public mutating func process(_ samples: inout MutableSpan<Sample>) {
     let count = line.count
     if count > 0 {
       var r = readIndex

@@ -12,7 +12,7 @@ import Testing
 @testable import DSPShared
 @testable import DSPWindowsAPO
 
-private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
+private func chunk(_ values: [[Sample]]) -> AudioChunk {
   var chunk = AudioChunk(frames: values[0].count, channels: values.count)
   for (ch, samples) in values.enumerated() {
     chunk.withMutableChannel(ch) { out in
@@ -58,7 +58,7 @@ private func chunk(_ values: [[PrcFmt]]) -> AudioChunk {
     let shared = SharedState.inMemory()
     let frames = Int(DSPM_HISTORY_FRAMES)
     for block in 0..<3 {
-      shared.publishPlayback(chunk([[PrcFmt](repeating: PrcFmt(block), count: frames / 2 + 7)]))
+      shared.publishPlayback(chunk([[Sample](repeating: Sample(block), count: frames / 2 + 7)]))
     }
     let latest = shared.history(capture: false, channel: 0, count: 10)
     #expect(latest == [Float](repeating: 2, count: 10))

@@ -115,7 +115,7 @@ public enum AudioBackendError: Error, LocalizedError, Sendable {
 
 // MARK: - Telemetry
 
-/// Per-channel signal levels of the latest chunk, in dBFS (-100 = silent).
+/// Per-channel signal levels of the latest chunk, in dBFS (`-.infinity` = silent).
 public struct VuLevels: Codable, Sendable, Equatable {
   public let playback_rms: [Float]
   public let playback_peak: [Float]

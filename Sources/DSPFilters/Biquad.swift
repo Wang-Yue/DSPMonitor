@@ -97,14 +97,14 @@ extension BiquadParameters {
 /// resetting the delay line, so parameter changes don't click.
 public struct BiquadFilter: Filter {
   private var c: BiquadCoefficients
-  private var s1: PrcFmt = 0
-  private var s2: PrcFmt = 0
+  private var s1: Sample = 0
+  private var s2: Sample = 0
 
   init(coefficients: BiquadCoefficients) {
     self.c = coefficients
   }
 
-  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+  public mutating func process(_ samples: inout MutableSpan<Sample>) {
     // Work on a local copy so the state lives in registers for the loop.
     var f = self
     for i in samples.indices { samples[i] = f.tick(samples[i]) }
@@ -126,7 +126,7 @@ public struct BiquadFilter: Filter {
   /// y -> s1 -> y dependency, so it uses fused multiply-adds (Swift never
   /// contracts `a * b + c` itself): ~1.6x faster than separate ops.
   @inline(__always)
-  fileprivate mutating func tick(_ x: PrcFmt) -> PrcFmt {
+  fileprivate mutating func tick(_ x: Sample) -> Sample {
     let y = s1.addingProduct(c.b0, x)
     s1 = s2.addingProduct(c.b1, x).addingProduct(-c.a1, y)
     s2 = (c.b2 * x).addingProduct(-c.a2, y)
@@ -161,7 +161,7 @@ public struct BiquadFilter: Filter {
 
   /// The delay line. Settable for the multi-channel kernel, which runs
   /// the section on its own copy of the state.
-  var delayLine: (PrcFmt, PrcFmt) {
+  var delayLine: (Sample, Sample) {
     get { (s1, s2) }
     set { (s1, s2) = newValue }
   }
@@ -243,7 +243,7 @@ public struct BiquadCascade: Filter {
     storage[index].copyAll(from: source)
   }
 
-  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+  public mutating func process(_ samples: inout MutableSpan<Sample>) {
     // One loop per section count, so each section's coefficients and
     // state are plain locals the optimiser keeps in registers.
     switch count {

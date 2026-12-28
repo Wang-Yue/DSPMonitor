@@ -122,7 +122,7 @@ final class RenderEngine: Sendable {
       chunk.withMutableChannel(channel) { destination in
         let found = input.withChannel(channel) { source, stride, lane in
           for i in 0..<count {
-            destination[i] = PrcFmt(source[(offset + i) * stride + lane])
+            destination[i] = Sample(source[(offset + i) * stride + lane])
           }
         }
         if !found {

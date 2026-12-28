@@ -19,7 +19,7 @@ import DSPConfig
 /// `process` must not allocate, lock or make system calls.
 public protocol Filter: Sendable {
   /// Process every sample of `samples` in place.
-  mutating func process(_ samples: inout MutableSpan<PrcFmt>)
+  mutating func process(_ samples: inout MutableSpan<Sample>)
 }
 
 /// Any user-definable filter. An enum instead of `any Filter` keeps the
@@ -34,7 +34,7 @@ public enum AnyFilter: Filter {
   case delay(DelayFilter)
   case convolution(ConvolutionFilter)
 
-  public mutating func process(_ samples: inout MutableSpan<PrcFmt>) {
+  public mutating func process(_ samples: inout MutableSpan<Sample>) {
     // Move the payload out instead of copying it: a copy would retain any
     // reference it holds (loudness's `ProcessingParameters`) on every call.
     switch consume self {
