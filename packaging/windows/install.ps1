@@ -210,6 +210,11 @@ function Initialize-DataDirectory {
   New-Item -ItemType Directory -Path $DevicesDir -Force | Out-Null
   & icacls.exe $DevicesDir /grant '*S-1-5-4:(OI)(CI)M' /Q | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Cannot let signed-in users edit $DevicesDir." }
+  # The impulse responses the app saves; the audio engine cannot read them
+  # from a user's profile.
+  New-Item -ItemType Directory -Path $ImpulseResponsesDir -Force | Out-Null
+  & icacls.exe $ImpulseResponsesDir /grant '*S-1-5-4:(OI)(CI)M' /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Cannot let signed-in users edit $ImpulseResponsesDir." }
 }
 
 try {

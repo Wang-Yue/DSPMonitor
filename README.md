@@ -164,6 +164,10 @@ each device as DSPMonitor starts on it). A device without one uses
 `config.json`. Each device keeps its own faders (`devices\{guid}.faders.json`)
 and its own [shared control block](#shared-control-block).
 
+The audio engine runs as LOCAL SERVICE and cannot open files in your user
+folder. Keep convolution files in `%ProgramData%\DSPMonitor\IRs`, where the
+control app saves the ones it imports or generates.
+
 The APO only sees shared-mode playback. Exclusive-mode streams bypass the
 Windows audio engine and are not processed.
 

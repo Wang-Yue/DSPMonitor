@@ -1,6 +1,7 @@
 #include "ui/ConvolutionImportDlg.h"
 
 #include "config/DSPConfigTypes.h"        // for MONITOR_STANDARD_RATES
+#include "engine/EngineInstances.h"       // for impulseResponseDirectory
 #include "models/ConvCoefficientLoader.h" // for WavHeaderInfo, ConvCoefficientLoader
 #include "models/ConvolutionPreset.h"     // for ConvolutionPreset
 
@@ -28,7 +29,6 @@
 #include <QRegularExpression> // for QRegularExpression
 #include <QScrollArea>        // for QScrollArea
 #include <QSpinBox>           // for QSpinBox
-#include <QStandardPaths>     // for QStandardPaths
 #include <QUrl>               // for QUrl
 #include <QUuid>              // for QUuid
 #include <QVBoxLayout>        // for QVBoxLayout
@@ -409,10 +409,7 @@ void ConvolutionImportDlg::onImportClicked() {
     m_scrollArea->setEnabled(false);
     m_errorWidget->setVisible(false);
 
-    QString appDataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir irDir(appDataDir + "/IRs");
-    if (!irDir.exists())
-        irDir.mkpath(".");
+    QDir irDir(EngineInstances::impulseResponseDirectory());
 
     QUuid presetId = QUuid::createUuid();
     QString presetIdStr = presetId.toString(QUuid::WithoutBraces).left(8);

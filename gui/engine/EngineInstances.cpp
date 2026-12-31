@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStringList>
 #include <algorithm> // for sort, find_if
 #include <set>       // for set
@@ -32,6 +33,11 @@ const wchar_t* kLegacyEfx = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
 // The device's name ("Speakers") and its interface ("USB DAC").
 const wchar_t* kNameProperty = L"{a45c254e-df1c-4efd-8020-67d146a850e0},2";
 const wchar_t* kInterfaceProperty = L"{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
+
+/// What the app shares with the engine; the installer lets both use it.
+QString dataDirectory() {
+    return qEnvironmentVariable("ProgramData", "C:/ProgramData") + "/DSPMonitor";
+}
 
 /// A string or multi-string value, as its strings ("" entries dropped).
 std::vector<std::wstring> readStrings(const std::wstring& subkey, const wchar_t* value) {
@@ -202,13 +208,24 @@ std::string blockName(const std::string& instance) {
 
 std::string configPath(const std::string& instance) {
 #if defined(_WIN32)
-    QString base = qEnvironmentVariable("ProgramData", "C:/ProgramData") + "/DSPMonitor";
+    QString base = dataDirectory();
 #else
     QString base = configDirectory();
 #endif
     QString path = instance.empty() ? base + "/config.json"
                                     : base + "/devices/" + QString::fromStdString(instance) + ".json";
     return QDir::toNativeSeparators(path).toStdString();
+}
+
+QString impulseResponseDirectory() {
+#if defined(_WIN32)
+    QString base = dataDirectory();
+#else
+    QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+#endif
+    QDir directory(base + "/IRs");
+    directory.mkpath(".");
+    return directory.absolutePath();
 }
 
 QString key(const QString& name) {

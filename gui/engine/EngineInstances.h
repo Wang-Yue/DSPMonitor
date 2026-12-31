@@ -45,6 +45,11 @@ std::string blockName(const std::string& instance);
 /// The configuration file `instance`'s engine reads by default.
 std::string configPath(const std::string& instance);
 
+/// Where the app saves impulse responses, created if missing. The engine
+/// must be able to read them: on Windows it runs as LOCAL SERVICE, which
+/// has no access to the user's profile, so they go next to the configs.
+QString impulseResponseDirectory();
+
 /// The settings key for `name` scoped to the current instance:
 /// `name` itself for the default one, `instances/<id>/<name>` otherwise.
 QString key(const QString& name);

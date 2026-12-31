@@ -1,6 +1,7 @@
 #include "room_correction/MeasurementSession.h"
 
 #include "config/DSPConfigTypes.h"            // for MONITOR_STANDARD_RATES
+#include "engine/EngineInstances.h"           // for impulseResponseDirectory
 #include "models/ConvCoefficientLoader.h"     // for ConvCoefficientLoader
 #include "room_correction/FIRDesign.h"        // for FIRDesignOptions, FIRDesignMeasurementOptions, FIRDesign
 #include "room_correction/PEQAutoFit.h"       // for PEQAutoFit, PEQAutoFitOptions
@@ -11,7 +12,6 @@
 #include <QFileInfo>      // for QFileInfo
 #include <QMetaObject>    // for QMetaObject
 #include <QPointer>       // for QPointer
-#include <QStandardPaths> // for QStandardPaths
 #include <QString>        // for QString, operator+
 #include <QUuid>          // for QUuid, operator==
 #include <QtConcurrent>   // for run
@@ -615,10 +615,7 @@ std::optional<ConvolutionPreset> MeasurementSession::generateFIR(const std::vect
         }
     }
 
-    QString appDataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir irDir(appDataDir + "/IRs");
-    if (!irDir.exists())
-        irDir.mkpath(".");
+    QDir irDir(EngineInstances::impulseResponseDirectory());
 
     std::map<int, std::string> irPaths;
     QUuid presetId = QUuid::createUuid();

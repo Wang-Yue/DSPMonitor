@@ -30,7 +30,10 @@ with the device's endpoint GUID in lowercase (the installer prints the
 path, and the log names each device DSPMonitor starts on); that device then
 uses it instead of config.json. Each device also keeps its own volume
 faders, in devices\{guid}.faders.json. The DSPMonitor app does this for
-you: pick the device and edit its pipeline. No "device" section is
+you: pick the device and edit its pipeline. Convolution files must be
+readable by the audio engine (the LOCAL SERVICE account), which cannot open
+files in your user folder: keep them in C:\ProgramData\DSPMonitor\IRs, as
+the app does. No "device" section is
 needed: Windows decides the sample rate, channel count and block size, and
 DSPMonitor follows. (Configurations with the old "devices" section are
 rejected; the log says what to change.) If the file is missing or

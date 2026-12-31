@@ -18,6 +18,7 @@ $InstallDir = Join-Path $env:ProgramFiles 'DSPMonitor'
 $DataDir = Join-Path $env:ProgramData 'DSPMonitor'
 $ConfigPath = Join-Path $DataDir 'config.json'
 $DevicesDir = Join-Path $DataDir 'devices'
+$ImpulseResponsesDir = Join-Path $DataDir 'IRs'
 $LogPath = Join-Path $DataDir 'DSPMonitorAPO.log'
 # The control app (DSPMonitor.exe and its Qt libraries), and its Start menu entry.
 $AppDir = Join-Path $InstallDir 'app'
