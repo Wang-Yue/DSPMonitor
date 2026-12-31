@@ -15,7 +15,11 @@ UNAME_S := $(shell uname -s)
 
 # Local builds are tuned for this machine's CPU; GitHub Actions builds stay
 # portable, since what they build is published. NATIVE=0 or 1 overrides.
-ifeq ($(GITHUB_ACTIONS),true)
+# UNIVERSAL=1 builds a macOS universal binary (arm64 + x86_64) and forces NATIVE=0.
+UNIVERSAL ?= 0
+ifeq ($(UNIVERSAL),1)
+	NATIVE = 0
+else ifeq ($(GITHUB_ACTIONS),true)
 	NATIVE ?= 0
 else
 	NATIVE ?= 1
@@ -34,7 +38,12 @@ ifeq ($(UNAME_S),Darwin)
 	CONTENTS = $(APP_BUNDLE)/Contents
 	MACOS = $(CONTENTS)/MacOS
 	RESOURCES = $(CONTENTS)/Resources
+ifeq ($(UNIVERSAL),1)
+	SWIFT_ARCH_FLAGS = --arch arm64 --arch x86_64
+	EXECUTABLE := $(shell swift build $(SWIFT_FLAGS) $(SWIFT_ARCH_FLAGS) --show-bin-path)/$(APP_NAME)
+else
 	EXECUTABLE = .build/$(BUILD_DIR)/$(APP_NAME)
+endif
 else
 	APP_NAME = dspmonitor
 	EXECUTABLE = .build/$(BUILD_DIR)/$(APP_NAME)
@@ -64,7 +73,7 @@ endif
 # Build Swift application / daemon
 $(EXECUTABLE): $(SWIFT_SRCS) Package.swift
 	@echo "🔨 Building $(APP_NAME) ($(MODE))..."
-	$(SWIFT) build $(SWIFT_FLAGS) $(SWIFT_NATIVE_FLAGS)
+	$(SWIFT) build $(SWIFT_FLAGS) $(SWIFT_ARCH_FLAGS) $(SWIFT_NATIVE_FLAGS)
 
 ## build: Build the binary with incremental tracking (and on Linux the control app)
 ifeq ($(UNAME_S),Darwin)

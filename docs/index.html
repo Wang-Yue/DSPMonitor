@@ -1,0 +1,1552 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DSPMonitor — Real-time system-wide audio DSP engine</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #fbfcfa;
+      --ink: #16201c;
+      --muted: #54625b;
+      --line: #d6dfd9;
+      --grid: #a8c5b5;
+      --accent: #1f5b45;
+      --accent-ink: #fbfcfa;
+      --bezel: #1b2320;
+      --tint: #edf2ee;
+      --band: #174535;
+      --serif: "Iowan Old Style", "Noto Serif", Georgia, serif;
+      --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #111614;
+        --ink: #e5ebe7;
+        --muted: #9baaa2;
+        --line: #2a3430;
+        --grid: #34503f;
+        --accent: #93cbaf;
+        --accent-ink: #0f1a15;
+        --bezel: #29332f;
+        --tint: #161d1a;
+        --band: #12372a;
+      }
+    }
+    :lang(ja) { --serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Noto Serif JP", serif; }
+    :lang(zh-Hans) { --serif: "Songti SC", "Noto Serif CJK SC", "Noto Serif SC", SimSun, serif; }
+    :lang(zh-Hant) { --serif: "Songti TC", "Noto Serif CJK TC", "Noto Serif TC", PMingLiU, serif; }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 17px;
+      line-height: 1.8;
+      -webkit-font-smoothing: antialiased;
+    }
+    :lang(ja) :is(h2, h3) { word-break: auto-phrase; }
+    .sans { font-family: var(--sans); }
+    .mono { font-family: var(--mono); }
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 0 32px; }
+    h1, h2, h3, p, figure { margin: 0; }
+    h1, h2, h3 { font-weight: 600; text-wrap: balance; }
+    p { text-wrap: pretty; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--paper);
+      border-bottom: 1px solid var(--line);
+    }
+    .nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; }
+    .brand { font-weight: 600; font-size: 19px; text-decoration: none; color: var(--ink); }
+    .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14px; }
+    .nav-links a { color: var(--muted); text-decoration: none; }
+    .nav-links a:hover { color: var(--ink); }
+    .lang-switch { display: flex; }
+    .lang-switch button {
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: none;
+      color: var(--muted);
+      padding: 6px 9px;
+      font: inherit;
+      font-size: 13px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .lang-switch button:hover { color: var(--ink); }
+    .lang-switch button.active { color: var(--ink); border-color: var(--accent); }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 48px 56px;
+      align-items: center;
+      padding-top: 72px;
+      padding-bottom: 96px;
+    }
+    h1 { font-size: clamp(38px, 5vw, 62px); line-height: 1.12; letter-spacing: -0.02em; margin-bottom: 24px; }
+    .lead { font-size: 20px; max-width: 32em; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; margin-top: 34px; font-size: 15px; }
+    .hero-note { margin-top: 20px; font-size: 13px; color: var(--muted); }
+    .btn {
+      display: inline-block;
+      padding: 12px 26px;
+      border: 0;
+      border-radius: 4px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: 15px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn:hover { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
+    .btn-ghost {
+      display: inline-block;
+      padding: 11px 22px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      color: var(--ink);
+      font-size: 15px;
+      font-weight: 500;
+      text-decoration: none;
+    }
+    .btn-ghost:hover { border-color: var(--ink); }
+    .btn-small {
+      padding: 4px 10px;
+      font-size: 12px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--paper);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .btn-small:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Hero right card: interactive editable stage chain */
+    .signal-card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--tint);
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .signal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .signal-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--accent);
+    }
+    .signal-dot::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      animation: pulse 2s ease-in-out infinite;
+    }
+    .bars {
+      display: grid;
+      grid-template-columns: repeat(20, 1fr);
+      gap: 5px;
+      align-items: end;
+      height: 62px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--paper);
+    }
+    .bars span {
+      display: block;
+      width: 100%;
+      border-radius: 2px 2px 0 0;
+      background: linear-gradient(to top, var(--accent), var(--grid));
+      height: var(--h, 40%);
+      animation: eq 1.8s ease-in-out infinite alternate;
+      animation-delay: calc(var(--i) * 70ms);
+    }
+    .chain-list { display: grid; gap: 8px; }
+    .chain-step {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--paper);
+      font-size: 13.5px;
+      cursor: pointer;
+      transition: opacity 0.2s, border-color 0.2s;
+      user-select: none;
+    }
+    .chain-step:hover { border-color: var(--accent); }
+    .chain-step.bypassed { opacity: 0.45; }
+    .chain-step-left { display: flex; align-items: center; gap: 9px; }
+    .chain-led {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+    .chain-step.bypassed .chain-led { background: var(--muted); }
+    .chain-step strong { font-weight: 600; }
+    .chain-step span { color: var(--muted); font-size: 12.5px; text-align: right; }
+    .chain-foot { font-size: 12px; color: var(--muted); text-align: center; }
+    .signal-step {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding: 10px 14px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--paper);
+      font-size: 14px;
+    }
+    .signal-step strong { font-weight: 600; white-space: nowrap; }
+    .signal-step span { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; }
+
+    @keyframes eq {
+      from { transform: scaleY(0.45); transform-origin: bottom; }
+      to { transform: scaleY(1); transform-origin: bottom; }
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    section { padding: 104px 0; }
+    #features { border-top: 1px solid var(--line); }
+    h2 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1.35; max-width: 24em; }
+    .section-sub { color: var(--muted); max-width: 44em; margin-top: 14px; }
+
+    /* Unified paced chapters inside #features */
+    .pillars { display: grid; gap: 112px; margin-top: 64px; }
+    .pillar {
+      display: grid;
+      grid-template: "show show" auto "title body" auto / minmax(0, 1fr) minmax(0, 1.4fr);
+      gap: 32px 56px;
+      align-items: start;
+    }
+    .pillar.flip {
+      grid-template: "show show" auto "body title" auto / minmax(0, 1.4fr) minmax(0, 1fr);
+    }
+    .pillar.split-lab {
+      grid-template: "title show" auto "body show" auto / minmax(0, 0.95fr) minmax(0, 1.25fr);
+      gap: 18px 56px;
+      align-items: center;
+    }
+    .pillar.split-lab.flip {
+      grid-template: "show title" auto "show body" auto / minmax(0, 1.25fr) minmax(0, 0.95fr);
+    }
+    .pillar h3 { grid-area: title; font-size: 28px; line-height: 1.35; }
+    .pillar-copy { grid-area: body; display: flex; flex-direction: column; gap: 14px; }
+    .pillar-copy p { font-size: 17px; color: var(--muted); text-wrap: wrap; }
+    .feature-bullets {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: var(--ink);
+    }
+    .feature-bullets li + li { margin-top: 4px; }
+
+    .show { grid-area: show; display: grid; gap: 24px; align-items: stretch; }
+    .show.file { grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); }
+    .shot {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--tint);
+    }
+    .shot img { display: block; width: 100%; height: auto; }
+
+    /* Auto-playing slide presentation for monitoring views */
+    .slideshow {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--tint);
+      overflow: hidden;
+    }
+    .slide-frame { position: relative; background: var(--tint); overflow: hidden; }
+    .slide-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+      transition: opacity 0.45s ease;
+    }
+    .slide-frame img.fading { opacity: 0.2; }
+    .slide-caption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--paper);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .slide-dots { display: flex; gap: 6px; }
+    .slide-dots span {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--line);
+      transition: background 0.3s;
+    }
+    .slide-dots span.active { background: var(--accent); }
+
+    /* Dummy desktop stage with draggable mini player */
+    .desktop-stage {
+      position: relative;
+      height: 380px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bezel);
+      user-select: none;
+      touch-action: none;
+    }
+    .desktop-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .mini-draggable {
+      position: absolute;
+      width: min(210px, 48%);
+      cursor: grab;
+      filter: drop-shadow(0 12px 24px #00000055);
+      transition: transform 0.12s ease-out;
+    }
+    .mini-draggable:active { cursor: grabbing; transform: scale(1.015); }
+    .mini-draggable img { display: block; width: 100%; height: auto; pointer-events: none; border-radius: 12px; }
+    .desktop-hint {
+      position: absolute;
+      bottom: 12px;
+      left: 16px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: #00000066;
+      color: #f2f6f3;
+      font-size: 12px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .text-file { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; background: var(--tint); overflow: hidden; }
+    .text-file figcaption { padding: 10px 18px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+    .text-file pre {
+      margin: 0;
+      padding: 16px 18px;
+      font: 12.5px/1.65 var(--mono);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Interactive lab cards inside chapters */
+    .lab-card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--tint);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .lab-canvas {
+      width: 100%;
+      height: 250px;
+      display: block;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--paper);
+    }
+    .lab-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      font-size: 13px;
+    }
+    .lab-controls label { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); }
+    .lab-controls input[type="range"] { accent-color: var(--accent); width: 115px; }
+    .lab-controls input[type="checkbox"] { accent-color: var(--accent); }
+    .lab-controls select {
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--paper);
+      color: var(--ink);
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 12.5px;
+    }
+    .seg-group {
+      display: inline-flex;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--paper);
+    }
+    .seg-group button {
+      border: 0;
+      background: none;
+      color: var(--muted);
+      padding: 5px 11px;
+      font: inherit;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .seg-group button.active { background: var(--accent); color: var(--accent-ink); }
+
+    /* Downloads band */
+    #downloads, footer {
+      --ink: #f2f6f3;
+      --muted: #b9d0c4;
+      --line: #ffffff2b;
+      --accent: #f2f6f3;
+      --accent-ink: #174535;
+      background: var(--band);
+      color: var(--ink);
+    }
+    #downloads { padding-bottom: 64px; }
+    .download-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 18px;
+      margin: 40px 0 32px;
+    }
+    .download-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #ffffff0a;
+    }
+    .download-card h3 { font-size: 20px; margin-bottom: 6px; }
+    .download-card p { font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+    .download-card .btn {
+      text-align: center;
+      padding: 10px 14px;
+      font-size: 13.5px;
+      word-break: break-all;
+    }
+    .release-link { color: var(--ink); text-decoration: none; font-size: 15px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+    .release-link:hover { border-color: var(--ink); }
+
+    footer { font-size: 13px; color: var(--muted); }
+    footer .wrap::before { content: ""; flex: 0 0 100%; margin-bottom: 20px; border-top: 1px solid var(--line); }
+    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-bottom: 44px; }
+
+    @media (max-width: 960px) {
+      .download-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 900px) {
+      .wrap { padding: 0 20px; }
+      .nav-links a { display: none; }
+      .hero { grid-template-columns: minmax(0, 1fr); padding-top: 40px; padding-bottom: 64px; }
+      .lead { font-size: 18px; }
+      section { padding: 64px 0; }
+      .pillars { gap: 72px; margin-top: 40px; }
+      .pillar, .pillar.flip, .pillar.split-lab, .pillar.split-lab.flip {
+        grid-template: "title" auto "body" auto "show" auto / minmax(0, 1fr);
+        gap: 14px;
+      }
+      .pillar h3 { font-size: 24px; }
+      .show { gap: 14px; margin-top: 10px; }
+      .show.file { grid-template-columns: minmax(0, 1fr); }
+      .desktop-stage { height: 320px; }
+      .download-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .bars span, .signal-dot::before { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#" id="brand">DSPMonitor</a>
+      <div class="nav-links sans">
+        <a href="#features" id="nav-features"></a>
+        <a href="#downloads" id="nav-downloads"></a>
+        <a href="https://github.com/Wang-Yue/CamillaDSP-Monitor" id="nav-github" target="_blank" rel="noopener"></a>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" data-lang="en">EN</button>
+          <button type="button" data-lang="zh-Hans">简</button>
+          <button type="button" data-lang="zh-Hant">繁</button>
+          <button type="button" data-lang="ja">日本語</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <div>
+        <h1 id="hero-title"></h1>
+        <p class="lead" id="hero-lead"></p>
+        <div class="cta-row sans">
+          <a href="#downloads" class="btn" id="hero-primary"></a>
+          <a href="https://github.com/Wang-Yue/CamillaDSP-Monitor" class="btn-ghost" id="hero-secondary" target="_blank" rel="noopener"></a>
+        </div>
+        <p class="hero-note sans" id="hero-note"></p>
+      </div>
+      <div class="signal-card sans" aria-hidden="true">
+        <div class="signal-head">
+          <span id="signal-title">SIGNAL PATH</span>
+          <span class="signal-dot">192000 Hz · 64-bit float</span>
+        </div>
+        <div class="bars" id="bars"></div>
+        <div class="chain-list" id="signal-list"></div>
+      </div>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <h2 id="pillars-title"></h2>
+        <p class="section-sub" id="pillars-sub"></p>
+
+        <div class="pillars">
+          <!-- 1. Equalization & Convolution (Title Left) -->
+          <article class="pillar">
+            <h3 id="eq-title"></h3>
+            <div class="pillar-copy">
+              <p id="eq-body"></p>
+              <ul class="feature-bullets sans" id="eq-bullets"></ul>
+            </div>
+            <div class="show">
+              <figure class="shot"><img id="eq-img" loading="lazy"></figure>
+            </div>
+          </article>
+
+          <!-- 2. Headphone EQ Database (Interactive, Title Right) -->
+          <article class="pillar split-lab flip">
+            <h3 id="hp-title"></h3>
+            <div class="pillar-copy">
+              <p id="hp-body"></p>
+              <ul class="feature-bullets sans" id="hp-bullets"></ul>
+            </div>
+            <div class="show">
+              <div class="lab-card sans">
+                <canvas class="lab-canvas" id="hp-canvas"></canvas>
+                <div class="lab-controls">
+                  <label><span id="hp-model-label"></span> <select id="hp-model"></select></label>
+                  <label><input type="checkbox" id="hp-apply" checked> <span id="hp-apply-label"></span></label>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 3. Loudness Compensation (Interactive, Title Left) -->
+          <article class="pillar split-lab">
+            <h3 id="loud-title"></h3>
+            <div class="pillar-copy">
+              <p id="loud-body"></p>
+              <ul class="feature-bullets sans" id="loud-bullets"></ul>
+            </div>
+            <div class="show">
+              <div class="lab-card sans">
+                <canvas class="lab-canvas" id="loud-canvas"></canvas>
+                <div class="lab-controls">
+                  <label><span id="loudness-label"></span> <input type="range" id="loudness-slider" min="-30" max="0" step="0.5" value="-20"> <span class="mono" id="loudness-val">-20.0 dB</span></label>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 4. Editable Chain & System-Wide Capture (Title Right) -->
+          <article class="pillar flip">
+            <h3 id="chain-sec-title"></h3>
+            <div class="pillar-copy">
+              <p id="chain-sec-body"></p>
+              <ul class="feature-bullets sans" id="chain-sec-bullets"></ul>
+            </div>
+            <div class="show file">
+              <div class="signal-card sans">
+                <div class="signal-head">
+                  <span id="chain-title">EDITABLE STAGE CHAIN</span>
+                  <button type="button" class="btn-small" id="chain-shuffle"></button>
+                </div>
+                <div class="chain-list" id="chain-list"></div>
+                <div class="chain-foot" id="chain-hint"></div>
+              </div>
+              <figure class="shot"><img id="chain-img" loading="lazy"></figure>
+            </div>
+          </article>
+
+          <!-- 5. Stereo Image (Interactive Vector Scope, Title Left) -->
+          <article class="pillar split-lab">
+            <h3 id="stereo-title"></h3>
+            <div class="pillar-copy">
+              <p id="stereo-body"></p>
+              <ul class="feature-bullets sans" id="stereo-bullets"></ul>
+            </div>
+            <div class="show">
+              <div class="lab-card sans">
+                <canvas class="lab-canvas" id="vector-canvas"></canvas>
+                <div class="lab-controls">
+                  <label><span id="width-label"></span> <input type="range" id="width-slider" min="0" max="200" value="100"> <span class="mono" id="width-val">100%</span></label>
+                  <label><input type="checkbox" id="phase-toggle"> <span id="phase-label"></span></label>
+                  <label><input type="checkbox" id="crossfeed-toggle"> <span id="crossfeed-label"></span></label>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 6. Studio Monitoring (Auto-play Slide Presentation, Title Right) -->
+          <article class="pillar flip">
+            <h3 id="mon-title"></h3>
+            <div class="pillar-copy">
+              <p id="mon-body"></p>
+              <ul class="feature-bullets sans" id="mon-bullets"></ul>
+            </div>
+            <div class="show">
+              <div class="slideshow sans">
+                <div class="slide-frame">
+                  <img id="slide-img" loading="lazy">
+                </div>
+                <div class="slide-caption">
+                  <span id="slide-label"></span>
+                  <div class="slide-dots" id="slide-dots" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 7. Floating Mini Player on Dummy Desktop (Title Left) -->
+          <article class="pillar split-lab">
+            <h3 id="mini-title"></h3>
+            <div class="pillar-copy">
+              <p id="mini-body"></p>
+            </div>
+            <div class="show">
+              <div class="desktop-stage sans" id="desktop-stage">
+                <canvas class="desktop-canvas" id="desktop-canvas"></canvas>
+                <div class="mini-draggable" id="mini-draggable">
+                  <img id="mini-img" loading="lazy">
+                </div>
+                <div class="desktop-hint" id="mini-hint"></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 8. Room Correction (Interactive Target Curves, Title Right) -->
+          <article class="pillar split-lab flip">
+            <h3 id="room-title"></h3>
+            <div class="pillar-copy">
+              <p id="room-body"></p>
+              <ul class="feature-bullets sans" id="room-bullets"></ul>
+            </div>
+            <div class="show">
+              <div class="lab-card sans">
+                <canvas class="lab-canvas" id="room-canvas"></canvas>
+                <div class="lab-controls">
+                  <span id="target-label"></span>
+                  <div class="seg-group" id="target-group">
+                    <button type="button" data-target="flat" class="active"></button>
+                    <button type="button" data-target="bk"></button>
+                    <button type="button" data-target="harman"></button>
+                  </div>
+                  <label><input type="checkbox" id="correct-toggle" checked> <span id="correct-label"></span></label>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 9. DC Protection (Interactive, Title Left) -->
+          <article class="pillar split-lab">
+            <h3 id="dc-title"></h3>
+            <div class="pillar-copy">
+              <p id="dc-body"></p>
+              <ul class="feature-bullets sans" id="dc-bullets"></ul>
+            </div>
+            <div class="show">
+              <div class="lab-card sans">
+                <canvas class="lab-canvas" id="dc-canvas"></canvas>
+                <div class="lab-controls">
+                  <label><input type="checkbox" id="dc-toggle" checked> <span id="dc-label"></span></label>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="downloads">
+      <div class="wrap">
+        <h2 id="downloads-title"></h2>
+        <p class="section-sub" id="downloads-body"></p>
+        <div class="download-grid sans" id="download-grid"></div>
+        <a href="" class="release-link sans" id="all-releases" target="_blank" rel="noopener"></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="sans">
+    <div class="wrap">
+      <span id="footer-left"></span>
+      <span id="footer-right"></span>
+    </div>
+  </footer>
+
+  <script type="module">
+    import { COPY, LATEST_RELEASE_URL } from "./i18n.js";
+
+    function detectLang() {
+      const saved = localStorage.getItem("dspmonitor-lang");
+      if (saved && COPY[saved]) return saved;
+      const nav = (navigator.language || "en").toLowerCase();
+      if (nav.startsWith("ja")) return "ja";
+      if (nav.includes("hant") || nav.includes("tw") || nav.includes("hk") || nav.includes("mo")) return "zh-Hant";
+      if (nav.startsWith("zh")) return "zh-Hans";
+      return "en";
+    }
+
+    const el = (id) => document.getElementById(id);
+    const setList = (id, items) => { el(id).innerHTML = items.map((i) => `<li>${i}</li>`).join(""); };
+
+    // Hero spectrum bars
+    const heights = [22, 34, 48, 68, 86, 94, 78, 88, 72, 56, 44, 62, 50, 38, 54, 42, 30, 40, 26, 18];
+    el("bars").innerHTML = heights.map((h, i) => `<span style="--h:${h}%;--i:${i}"></span>`).join("");
+
+    // Editable stage chain state
+    let stageOrder = [0, 1, 2, 3, 4];
+    let bypassed = new Set();
+    let currentLang = detectLang();
+
+    function renderChain() {
+      const stages = COPY[currentLang].chainStages;
+      el("chain-list").innerHTML = stageOrder
+        .map((idx) => {
+          const s = stages[idx];
+          const isOff = bypassed.has(idx);
+          return `<div class="chain-step${isOff ? " bypassed" : ""}" data-idx="${idx}" role="button" tabindex="0">
+            <div class="chain-step-left"><span class="chain-led"></span><strong>${s.name}</strong></div>
+            <span>${s.detail}</span>
+          </div>`;
+        })
+        .join("");
+      el("chain-list").querySelectorAll(".chain-step").forEach((node) => {
+        const toggle = () => {
+          const idx = Number(node.dataset.idx);
+          if (bypassed.has(idx)) bypassed.delete(idx);
+          else bypassed.add(idx);
+          renderChain();
+        };
+        node.addEventListener("click", toggle);
+        node.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+        });
+      });
+    }
+
+    el("chain-shuffle").addEventListener("click", () => {
+      stageOrder = [...stageOrder.slice(1), stageOrder[0]];
+      renderChain();
+    });
+
+    // Auto-playing monitoring slideshow
+    let slideIndex = 0;
+    function renderSlide(animate = false) {
+      const slides = COPY[currentLang].chapters.monitoring.slides;
+      const s = slides[slideIndex];
+      const img = el("slide-img");
+      if (animate) {
+        img.classList.add("fading");
+        setTimeout(() => {
+          img.src = s.image;
+          img.alt = s.alt;
+          img.classList.remove("fading");
+        }, 200);
+      } else {
+        img.src = s.image;
+        img.alt = s.alt;
+      }
+      el("slide-label").textContent = s.label;
+      el("slide-dots").innerHTML = slides
+        .map((_, i) => `<span class="${i === slideIndex ? "active" : ""}"></span>`)
+        .join("");
+    }
+    setInterval(() => {
+      const len = COPY[currentLang].chapters.monitoring.slides.length;
+      slideIndex = (slideIndex + 1) % len;
+      renderSlide(true);
+    }, 3400);
+
+    // Dummy desktop canvas + draggable Mini Player
+    const dStage = el("desktop-stage");
+    const dCanvas = el("desktop-canvas");
+    const dCtx = dCanvas.getContext("2d");
+    const miniEl = el("mini-draggable");
+    let miniPos = null; // initialized after layout
+
+    function drawDesktop() {
+      const { w, h, dpr } = resizeCanvas(dCanvas);
+      dCtx.save();
+      dCtx.scale(dpr, dpr);
+
+      // Subtle atmospheric desktop gradient
+      const g = dCtx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, "#17352b");
+      g.addColorStop(0.55, "#234a3c");
+      g.addColorStop(1, "#12211c");
+      dCtx.fillStyle = g;
+      dCtx.fillRect(0, 0, w, h);
+
+      // Soft ambient glow
+      const rad = dCtx.createRadialGradient(w * 0.72, h * 0.28, 10, w * 0.72, h * 0.28, w * 0.6);
+      rad.addColorStop(0, "#93cbaf28");
+      rad.addColorStop(1, "#93cbaf00");
+      dCtx.fillStyle = rad;
+      dCtx.fillRect(0, 0, w, h);
+
+      // macOS-style top menu bar
+      dCtx.fillStyle = "#00000044";
+      dCtx.fillRect(0, 0, w, 26);
+      dCtx.fillStyle = "#f2f6f3cc";
+      dCtx.font = "600 11px system-ui, -apple-system, sans-serif";
+      dCtx.fillText("DSPMonitor", 14, 17);
+      dCtx.font = "11px system-ui, -apple-system, sans-serif";
+      dCtx.fillStyle = "#f2f6f388";
+      dCtx.fillText("File   Edit   Audio   Window", 92, 17);
+
+      // Multiple background desktop windows
+      const drawWin = (x, y, winW, winH, title, lines) => {
+        dCtx.fillStyle = "#0e1a16b8";
+        dCtx.strokeStyle = "#ffffff24";
+        dCtx.lineWidth = 1;
+        dCtx.beginPath();
+        dCtx.roundRect(x, y, winW, winH, 8);
+        dCtx.fill();
+        dCtx.stroke();
+
+        // Title bar
+        dCtx.fillStyle = "#ffffff0d";
+        dCtx.beginPath();
+        dCtx.roundRect(x, y, winW, 24, [8, 8, 0, 0]);
+        dCtx.fill();
+        ["#ff5f57b0", "#febc2eb0", "#28c840b0"].forEach((c, i) => {
+          dCtx.fillStyle = c;
+          dCtx.beginPath();
+          dCtx.arc(x + 14 + i * 12, y + 12, 3.5, 0, Math.PI * 2);
+          dCtx.fill();
+        });
+        dCtx.fillStyle = "#f2f6f388";
+        dCtx.font = "10px system-ui, -apple-system, sans-serif";
+        dCtx.fillText(title, x + 52, y + 15);
+
+        // Subtle content placeholder lines
+        dCtx.fillStyle = "#ffffff16";
+        lines.forEach(([lx, ly, lw, lh]) => {
+          dCtx.beginPath();
+          dCtx.roundRect(x + lx, y + ly, lw, lh, 3);
+          dCtx.fill();
+        });
+      };
+
+      drawWin(22, 46, Math.min(240, w * 0.42), h * 0.56, "Music Player", [
+        [14, 38, 48, 48],
+        [72, 44, 110, 8],
+        [72, 60, 76, 6],
+        [14, 102, 168, 5],
+        [14, 118, 140, 5],
+      ]);
+      drawWin(w * 0.34, h * 0.34, Math.min(270, w * 0.46), h * 0.54, "Browser", [
+        [14, 36, 190, 12],
+        [14, 60, 130, 8],
+        [14, 78, 175, 8],
+        [14, 96, 150, 8],
+      ]);
+      drawWin(w * 0.58, 44, Math.min(210, w * 0.36), h * 0.46, "Notes", [
+        [14, 38, 120, 7],
+        [14, 54, 145, 7],
+        [14, 70, 95, 7],
+      ]);
+
+      dCtx.restore();
+
+      if (!miniPos) {
+        const mw = miniEl.offsetWidth || 210;
+        const mh = miniEl.offsetHeight || 70;
+        miniPos = { x: Math.max(16, w - mw - 18), y: Math.max(36, h - mh - 16) };
+        miniEl.style.left = `${miniPos.x}px`;
+        miniEl.style.top = `${miniPos.y}px`;
+      }
+    }
+
+    let dragState = null;
+    miniEl.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      miniEl.setPointerCapture(e.pointerId);
+      dragState = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: miniPos ? miniPos.x : miniEl.offsetLeft,
+        origY: miniPos ? miniPos.y : miniEl.offsetTop,
+      };
+    });
+    miniEl.addEventListener("pointermove", (e) => {
+      if (!dragState) return;
+      const maxX = dStage.clientWidth - miniEl.offsetWidth - 8;
+      const maxY = dStage.clientHeight - miniEl.offsetHeight - 8;
+      const nx = Math.min(Math.max(8, dragState.origX + e.clientX - dragState.startX), maxX);
+      const ny = Math.min(Math.max(30, dragState.origY + e.clientY - dragState.startY), maxY);
+      miniPos = { x: nx, y: ny };
+      miniEl.style.left = `${nx}px`;
+      miniEl.style.top = `${ny}px`;
+    });
+    miniEl.addEventListener("pointerup", () => { dragState = null; });
+    miniEl.addEventListener("pointercancel", () => { dragState = null; });
+
+    function applyLang(lang) {
+      currentLang = lang;
+      localStorage.setItem("dspmonitor-lang", lang);
+      document.documentElement.lang = lang;
+      const t = COPY[lang];
+      const ch = t.chapters;
+
+      document.title = t.title;
+      el("brand").textContent = t.brand;
+      el("nav-features").textContent = t.navFeatures;
+      el("nav-downloads").textContent = t.navDownloads;
+      el("nav-github").textContent = t.navGithub;
+      el("hero-title").textContent = t.heroTitle;
+      el("hero-lead").textContent = t.heroLead;
+      el("hero-primary").textContent = t.heroPrimary;
+      el("hero-secondary").textContent = t.heroSecondary;
+      el("hero-note").textContent = t.heroNote;
+      el("signal-title").textContent = t.signalTitle;
+      el("signal-list").innerHTML = t.signalSteps
+        .map((s) => `<div class="signal-step"><strong>${s.label}</strong><span>${s.detail}</span></div>`)
+        .join("");
+      el("chain-title").textContent = t.chainTitle;
+      el("chain-shuffle").textContent = t.chainShuffle;
+      el("chain-hint").textContent = t.chainHint;
+      renderChain();
+
+      el("pillars-title").textContent = t.pillarsTitle;
+      el("pillars-sub").textContent = t.pillarsSub;
+
+      // 1. EQ
+      el("eq-title").textContent = ch.eq.title;
+      el("eq-body").textContent = ch.eq.body;
+      setList("eq-bullets", ch.eq.bullets);
+      el("eq-img").src = ch.eq.image;
+      el("eq-img").alt = ch.eq.alt;
+
+      // 2. Headphone EQ Database
+      el("hp-title").textContent = ch.headphone.title;
+      el("hp-body").textContent = ch.headphone.body;
+      setList("hp-bullets", ch.headphone.bullets);
+      el("hp-model-label").textContent = ch.headphone.modelLabel;
+      const curModel = el("hp-model").value || "hd650";
+      el("hp-model").innerHTML = ch.headphone.models
+        .map((m) => `<option value="${m.id}">${m.name}</option>`)
+        .join("");
+      el("hp-model").value = curModel;
+      el("hp-apply-label").textContent = ch.headphone.applyLabel;
+
+      // 3. Loudness Compensation
+      el("loud-title").textContent = ch.loudness.title;
+      el("loud-body").textContent = ch.loudness.body;
+      setList("loud-bullets", ch.loudness.bullets);
+      el("loudness-label").textContent = ch.loudness.volumeLabel;
+
+      // 4. DC Protection
+      el("dc-title").textContent = ch.dc.title;
+      el("dc-body").textContent = ch.dc.body;
+      setList("dc-bullets", ch.dc.bullets);
+      el("dc-label").textContent = ch.dc.toggleLabel;
+
+      // 2. Chain
+      el("chain-sec-title").textContent = ch.chain.title;
+      el("chain-sec-body").textContent = ch.chain.body;
+      setList("chain-sec-bullets", ch.chain.bullets);
+      el("chain-img").src = ch.chain.image;
+      el("chain-img").alt = ch.chain.alt;
+
+      // 3. Stereo Lab
+      el("stereo-title").textContent = ch.stereo.title;
+      el("stereo-body").textContent = ch.stereo.body;
+      setList("stereo-bullets", ch.stereo.bullets);
+      el("width-label").textContent = ch.stereo.widthLabel;
+      el("phase-label").textContent = ch.stereo.phaseLabel;
+      el("crossfeed-label").textContent = ch.stereo.crossfeedLabel;
+
+      // 4. Monitoring (Slides)
+      el("mon-title").textContent = ch.monitoring.title;
+      el("mon-body").textContent = ch.monitoring.body;
+      setList("mon-bullets", ch.monitoring.bullets);
+      renderSlide();
+
+      // 5. Mini Player on Dummy Desktop
+      el("mini-title").textContent = ch.mini.title;
+      el("mini-body").textContent = ch.mini.body;
+      el("mini-img").src = ch.mini.image;
+      el("mini-img").alt = ch.mini.alt;
+      el("mini-hint").textContent = ch.mini.hint;
+
+      // 6. Room Correction Lab
+      el("room-title").textContent = ch.room.title;
+      el("room-body").textContent = ch.room.body;
+      setList("room-bullets", ch.room.bullets);
+      el("target-label").textContent = ch.room.targetLabel;
+      el("correct-label").textContent = ch.room.correctLabel;
+      el("target-group").querySelectorAll("button").forEach((b) => {
+        b.textContent = ch.room.targets[b.dataset.target];
+      });
+
+      // Downloads
+      el("downloads-title").textContent = t.downloadsTitle;
+      el("downloads-body").textContent = t.downloadsBody;
+      el("download-grid").innerHTML = t.downloads
+        .map(
+          (d) => `<div class="download-card">
+            <div><h3>${d.platform}</h3><p>${d.detail}</p></div>
+            <a href="${d.href}" class="btn" target="_blank" rel="noopener">${d.btn}</a>
+          </div>`
+        )
+        .join("");
+      el("all-releases").textContent = t.allReleases;
+      el("all-releases").href = LATEST_RELEASE_URL;
+      el("footer-left").textContent = t.footerLeft;
+      el("footer-right").textContent = t.footerRight;
+
+      document.querySelectorAll(".lang-switch button").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.lang === lang);
+        btn.setAttribute("aria-pressed", btn.dataset.lang === lang);
+      });
+    }
+
+    document.querySelectorAll(".lang-switch button").forEach((btn) => {
+      btn.addEventListener("click", () => applyLang(btn.dataset.lang));
+    });
+
+    // --- Interactive Canvas A: Headphone EQ (Real Oratory1990 Biquads + Harman AE/OE 2018) ---
+    const hpCanvas = el("hp-canvas");
+    const hpCtx = hpCanvas.getContext("2d");
+    const hpSelect = el("hp-model");
+    const hpApply = el("hp-apply");
+    let hpMix = 1;
+
+    // Harman AE/OE 2018 target curve (GRAS 45CA/43AG, dB relative to 500 Hz)
+    const HARMAN_2018_PTS = [
+      [20, 5.5], [30, 5.3], [50, 4.6], [80, 3.3], [105, 2.3],
+      [150, 1.0], [200, 0.3], [300, 0.0], [500, 0.0], [800, 0.5],
+      [1000, 1.2], [1500, 3.5], [2000, 6.2], [2500, 8.2], [3000, 9.5],
+      [3500, 9.0], [4000, 7.6], [5000, 5.2], [6000, 4.0], [8000, 2.5],
+      [10000, 0.5], [13000, -1.5], [16000, -3.5], [20000, -5.5],
+    ];
+
+    function harmanHeadphoneTarget(freq) {
+      const lf = Math.log10(freq);
+      for (let i = 0; i < HARMAN_2018_PTS.length - 1; i++) {
+        const [f1, g1] = HARMAN_2018_PTS[i];
+        const [f2, g2] = HARMAN_2018_PTS[i + 1];
+        if (freq <= f2) {
+          const t = Math.max(0, Math.min(1, (lf - Math.log10(f1)) / (Math.log10(f2) - Math.log10(f1))));
+          return g1 + (g2 - g1) * t;
+        }
+      }
+      return HARMAN_2018_PTS[HARMAN_2018_PTS.length - 1][1];
+    }
+
+    // Real Oratory1990 10-band parametric EQ presets (Fs = 48000 Hz)
+    const ORATORY_PRESETS = {
+      hd650: [
+        ["LSC", 105, 0.70, 6.4], ["PK", 37, 3.96, 0.7], ["PK", 118, 0.50, -3.1],
+        ["PK", 587, 1.19, 0.4], ["PK", 1227, 2.53, -1.2], ["PK", 2055, 3.23, 1.2],
+        ["PK", 3169, 3.89, -1.7], ["PK", 5332, 5.75, -1.1], ["PK", 8800, 1.42, 5.1],
+        ["HSC", 10000, 0.70, -2.1],
+      ],
+      xm5: [
+        ["LSC", 105, 0.71, 5.5], ["LSC", 270, 0.71, -9.5], ["PK", 880, 3.00, -1.4],
+        ["PK", 1170, 2.00, 1.9], ["PK", 1800, 3.00, -1.9], ["PK", 2230, 1.40, 6.0],
+        ["PK", 3200, 1.80, -5.3], ["PK", 4900, 2.00, 3.8], ["PK", 6180, 3.00, -4.8],
+        ["HSC", 10000, 0.71, 3.0],
+      ],
+      airpods: [
+        ["LSC", 105, 0.70, -3.0], ["PK", 66, 1.65, 0.6], ["PK", 218, 1.41, -2.9],
+        ["PK", 1031, 0.99, -3.2], ["PK", 3185, 0.56, 3.1], ["PK", 4045, 5.82, 2.1],
+        ["PK", 4834, 6.00, -1.8], ["PK", 7273, 2.41, 3.6], ["PK", 9508, 2.20, 2.7],
+        ["HSC", 10000, 0.70, -5.5],
+      ],
+    };
+
+    function biquadMagDb(type, fc, q, gainDb, freq, fs = 48000) {
+      const A = Math.pow(10, gainDb / 40);
+      const w0 = (2 * Math.PI * fc) / fs;
+      const cosW0 = Math.cos(w0), sinW0 = Math.sin(w0);
+      const alpha = sinW0 / (2 * q);
+      let b0, b1, b2, a0, a1, a2;
+      if (type === "PK") {
+        b0 = 1 + alpha * A; b1 = -2 * cosW0; b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A; a1 = -2 * cosW0; a2 = 1 - alpha / A;
+      } else if (type === "LSC") {
+        const sq = 2 * Math.sqrt(A) * alpha;
+        b0 = A * ((A + 1) - (A - 1) * cosW0 + sq);
+        b1 = 2 * A * ((A - 1) - (A + 1) * cosW0);
+        b2 = A * ((A + 1) - (A - 1) * cosW0 - sq);
+        a0 = (A + 1) + (A - 1) * cosW0 + sq;
+        a1 = -2 * ((A - 1) + (A + 1) * cosW0);
+        a2 = (A + 1) + (A - 1) * cosW0 - sq;
+      } else {
+        const sq = 2 * Math.sqrt(A) * alpha;
+        b0 = A * ((A + 1) + (A - 1) * cosW0 + sq);
+        b1 = -2 * A * ((A - 1) + (A + 1) * cosW0);
+        b2 = A * ((A + 1) + (A - 1) * cosW0 - sq);
+        a0 = (A + 1) - (A - 1) * cosW0 + sq;
+        a1 = 2 * ((A - 1) - (A + 1) * cosW0);
+        a2 = (A + 1) - (A - 1) * cosW0 - sq;
+      }
+      const w = (2 * Math.PI * freq) / fs;
+      const cw = Math.cos(w), sw = Math.sin(w);
+      const c2w = Math.cos(2 * w), s2w = Math.sin(2 * w);
+      const nr = b0 + b1 * cw + b2 * c2w;
+      const ni = -(b1 * sw + b2 * s2w);
+      const dr = a0 + a1 * cw + a2 * c2w;
+      const di = -(a1 * sw + a2 * s2w);
+      return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+    }
+
+    function headphoneRawResponse(freq, model) {
+      const filters = ORATORY_PRESETS[model] || ORATORY_PRESETS.hd650;
+      let eqDb = 0;
+      for (const [type, fc, q, gain] of filters) {
+        eqDb += biquadMagDb(type, fc, q, gain, freq);
+      }
+      // Oratory1990 EQ brings Raw -> Harman, so Raw = Harman - EQ
+      return harmanHeadphoneTarget(freq) - eqDb;
+    }
+
+    // --- Interactive Canvas B: Loudness Compensation ---
+    const loudCanvas = el("loud-canvas");
+    const loudCtx = loudCanvas.getContext("2d");
+    const loudSlider = el("loudness-slider");
+    loudSlider.addEventListener("input", () => {
+      el("loudness-val").textContent = `${Number(loudSlider.value).toFixed(1)} dB`;
+    });
+
+    function loudnessGainDb(freq, volDb) {
+      // reference_level = -5 dB, low_boost = 10 dB, high_boost = 10 dB
+      const ref = -5;
+      const boost = Math.min(10, Math.max(0, ref - volDb) * 0.5);
+      if (boost <= 0.01) return volDb;
+      const lf = Math.log10(freq);
+      const lowShelf = boost / (1 + Math.exp((lf - 1.85) * 4.5));
+      const highShelf = boost / (1 + Math.exp((3.55 - lf) * 4.2));
+      return volDb + lowShelf + highShelf;
+    }
+
+    // --- Interactive Canvas C: DC Protection (7 Hz HPF) ---
+    const dcCanvas = el("dc-canvas");
+    const dcCtx = dcCanvas.getContext("2d");
+    const dcToggle = el("dc-toggle");
+    let dcMix = 1;
+
+    function dcProtectionDb(freq, mix) {
+      const r = 7 / freq;
+      const magSq = 1 / (1 + Math.pow(r, 4));
+      return mix * Math.max(-24, 10 * Math.log10(magSq));
+    }
+
+    // --- Interactive Canvas 1: Vector Scope ---
+    const vCanvas = el("vector-canvas");
+    const vCtx = vCanvas.getContext("2d");
+    const widthSlider = el("width-slider");
+    const phaseToggle = el("phase-toggle");
+    const crossfeedToggle = el("crossfeed-toggle");
+    widthSlider.addEventListener("input", () => {
+      el("width-val").textContent = `${widthSlider.value}%`;
+    });
+
+    const particles = Array.from({ length: 160 }, (_, i) => ({
+      a: i * 0.21,
+      b: i * 0.37,
+      amp: 0.35 + (i % 17) / 28,
+    }));
+
+    // --- Interactive Canvas 2: Room Correction ---
+    const rCanvas = el("room-canvas");
+    const rCtx = rCanvas.getContext("2d");
+    let targetMode = "flat";
+    let corrMix = 1;
+    el("target-group").querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        targetMode = btn.dataset.target;
+        el("target-group").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    function roomRaw(t) {
+      const mode1 = 6.5 * Math.exp(-Math.pow((t - 0.16) / 0.055, 2));
+      const dip1 = -5.5 * Math.exp(-Math.pow((t - 0.31) / 0.06, 2));
+      const mode2 = 3.2 * Math.exp(-Math.pow((t - 0.48) / 0.08, 2));
+      const roll = -3.5 * Math.max(0, t - 0.72) / 0.28;
+      return mode1 + dip1 + mode2 + roll;
+    }
+
+    function targetCurve(t, mode) {
+      if (mode === "flat") return 0;
+      if (mode === "bk") return 1.5 - t * 4.5;
+      const bass = 3.5 / (1 + Math.exp((t - 0.28) * 14));
+      return bass - t * 2.5 - 0.6;
+    }
+
+    function resizeCanvas(c) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = c.getBoundingClientRect();
+      if (c.width !== Math.round(rect.width * dpr) || c.height !== Math.round(rect.height * dpr)) {
+        c.width = Math.round(rect.width * dpr);
+        c.height = Math.round(rect.height * dpr);
+      }
+      return { w: rect.width, h: rect.height, dpr };
+    }
+
+    function drawFrame(now) {
+      const time = now * 0.001;
+      const style = getComputedStyle(document.documentElement);
+      const muted = style.getPropertyValue("--muted").trim();
+      const line = style.getPropertyValue("--line").trim();
+      const accent = style.getPropertyValue("--accent").trim();
+
+      // A. Headphone EQ Database (Raw -> Harman Target)
+      {
+        const goal = hpApply.checked ? 1 : 0;
+        hpMix += (goal - hpMix) * 0.14;
+        const { w, h, dpr } = resizeCanvas(hpCanvas);
+        hpCtx.save();
+        hpCtx.scale(dpr, dpr);
+        hpCtx.clearRect(0, 0, w, h);
+
+        const padX = 24, padY = 18, gw = w - padX * 2, gh = h - padY * 2;
+        const dbToY = (db) => padY + gh * 0.62 - (db / 16) * (gh * 0.50);
+        const fMin = Math.log10(20), fMax = Math.log10(20000);
+        const fToX = (f) => padX + ((Math.log10(f) - fMin) / (fMax - fMin)) * gw;
+        const model = hpSelect.value || "hd650";
+
+        hpCtx.strokeStyle = line;
+        hpCtx.lineWidth = 1;
+        hpCtx.beginPath();
+        for (const db of [-6, 0, 6, 12]) {
+          const y = dbToY(db);
+          hpCtx.moveTo(padX, y); hpCtx.lineTo(w - padX, y);
+        }
+        for (const f of [20, 100, 1000, 10000]) {
+          const x = fToX(f);
+          hpCtx.moveTo(x, padY); hpCtx.lineTo(x, h - padY);
+        }
+        hpCtx.stroke();
+
+        hpCtx.fillStyle = muted;
+        hpCtx.font = "10px ui-monospace, SF Mono, monospace";
+        hpCtx.textAlign = "center";
+        for (const [f, lbl] of [[20, "20"], [100, "100"], [1000, "1k"], [10000, "10k"]]) {
+          hpCtx.fillText(lbl, fToX(f), h - 4);
+        }
+
+        // Harman target (dashed)
+        hpCtx.strokeStyle = muted;
+        hpCtx.setLineDash([4, 4]);
+        hpCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const freq = Math.pow(10, fMin + t * (fMax - fMin));
+          const x = padX + t * gw;
+          const y = dbToY(harmanHeadphoneTarget(freq));
+          if (i === 0) hpCtx.moveTo(x, y); else hpCtx.lineTo(x, y);
+        }
+        hpCtx.stroke();
+        hpCtx.setLineDash([]);
+
+        // Raw headphone response (faint)
+        hpCtx.strokeStyle = line;
+        hpCtx.lineWidth = 1.5;
+        hpCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const freq = Math.pow(10, fMin + t * (fMax - fMin));
+          const x = padX + t * gw;
+          const y = dbToY(headphoneRawResponse(freq, model));
+          if (i === 0) hpCtx.moveTo(x, y); else hpCtx.lineTo(x, y);
+        }
+        hpCtx.stroke();
+
+        // Active curve (morphs Raw -> Harman)
+        hpCtx.strokeStyle = accent;
+        hpCtx.lineWidth = 2.5;
+        hpCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const freq = Math.pow(10, fMin + t * (fMax - fMin));
+          const raw = headphoneRawResponse(freq, model);
+          const tgt = harmanHeadphoneTarget(freq);
+          const val = raw + (tgt - raw) * hpMix;
+          const x = padX + t * gw;
+          const y = dbToY(val);
+          if (i === 0) hpCtx.moveTo(x, y); else hpCtx.lineTo(x, y);
+        }
+        hpCtx.stroke();
+        hpCtx.restore();
+      }
+
+      // B. Loudness Compensation (official curve family: 10 Hz .. 20 kHz, 0 .. -30 dB)
+      {
+        const { w, h, dpr } = resizeCanvas(loudCanvas);
+        loudCtx.save();
+        loudCtx.scale(dpr, dpr);
+        loudCtx.clearRect(0, 0, w, h);
+
+        const padX = 32, padY = 18, gw = w - padX * 2, gh = h - padY * 2;
+        const dbToY = (db) => padY + ((2 - db) / 34) * (gh - 12);
+        const fMin = Math.log10(10), fMax = Math.log10(20000);
+        const fToX = (f) => padX + ((Math.log10(f) - fMin) / (fMax - fMin)) * gw;
+        const volDb = Number(loudSlider.value);
+
+        // Grid lines
+        loudCtx.strokeStyle = line;
+        loudCtx.lineWidth = 1;
+        loudCtx.beginPath();
+        for (const db of [0, -5, -10, -15, -20, -25, -30]) {
+          const y = dbToY(db);
+          loudCtx.moveTo(padX, y); loudCtx.lineTo(w - padX, y);
+        }
+        for (const f of [10, 100, 1000, 10000]) {
+          const x = fToX(f);
+          loudCtx.moveTo(x, padY); loudCtx.lineTo(x, h - padY);
+        }
+        loudCtx.stroke();
+
+        // Axis labels
+        loudCtx.fillStyle = muted;
+        loudCtx.font = "10px ui-monospace, SF Mono, monospace";
+        loudCtx.textAlign = "right";
+        for (const db of [0, -10, -20, -30]) {
+          loudCtx.fillText(`${db}`, padX - 6, dbToY(db) + 3);
+        }
+        loudCtx.textAlign = "center";
+        for (const [f, lbl] of [[10, "10"], [100, "100"], [1000, "1k"], [10000, "10k"]]) {
+          loudCtx.fillText(lbl, fToX(f), h - 4);
+        }
+
+        // Background reference curves (0, -5 ref, -10, -15, -20, -25, -30)
+        for (const refV of [0, -5, -10, -15, -20, -25, -30]) {
+          loudCtx.strokeStyle = refV === -5 ? muted : line;
+          loudCtx.lineWidth = refV === -5 ? 1.2 : 1;
+          loudCtx.setLineDash(refV === -5 ? [4, 4] : []);
+          loudCtx.beginPath();
+          for (let i = 0; i <= 80; i++) {
+            const t = i / 80;
+            const freq = Math.pow(10, fMin + t * (fMax - fMin));
+            const x = padX + t * gw;
+            const y = dbToY(loudnessGainDb(freq, refV));
+            if (i === 0) loudCtx.moveTo(x, y); else loudCtx.lineTo(x, y);
+          }
+          loudCtx.stroke();
+        }
+        loudCtx.setLineDash([]);
+
+        // Active interactive curve
+        loudCtx.strokeStyle = accent;
+        loudCtx.lineWidth = 2.8;
+        loudCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const freq = Math.pow(10, fMin + t * (fMax - fMin));
+          const x = padX + t * gw;
+          const y = dbToY(loudnessGainDb(freq, volDb));
+          if (i === 0) loudCtx.moveTo(x, y); else loudCtx.lineTo(x, y);
+        }
+        loudCtx.stroke();
+        loudCtx.restore();
+      }
+
+      // C. DC Protection (2 Hz .. 200 Hz)
+      {
+        const goal = dcToggle.checked ? 1 : 0;
+        dcMix += (goal - dcMix) * 0.14;
+        const { w, h, dpr } = resizeCanvas(dcCanvas);
+        dcCtx.save();
+        dcCtx.scale(dpr, dpr);
+        dcCtx.clearRect(0, 0, w, h);
+
+        const padX = 20, padY = 20, gw = w - padX * 2, gh = h - padY * 2;
+        const dbToY = (db) => padY + 12 - (db / 24) * (gh - 24);
+        const fMin = Math.log10(2), fMax = Math.log10(200);
+        const fToX = (f) => padX + ((Math.log10(f) - fMin) / (fMax - fMin)) * gw;
+
+        dcCtx.strokeStyle = line;
+        dcCtx.lineWidth = 1;
+        dcCtx.beginPath();
+        for (const db of [0, -12, -24]) {
+          const y = dbToY(db);
+          dcCtx.moveTo(padX, y); dcCtx.lineTo(w - padX, y);
+        }
+        for (const f of [7, 20, 100]) {
+          const x = fToX(f);
+          dcCtx.moveTo(x, padY); dcCtx.lineTo(x, h - padY);
+        }
+        dcCtx.stroke();
+
+        dcCtx.fillStyle = muted;
+        dcCtx.font = "10px ui-monospace, SF Mono, monospace";
+        dcCtx.textAlign = "center";
+        for (const [f, lbl] of [[2, "2Hz"], [7, "7Hz"], [20, "20Hz"], [100, "100Hz"]]) {
+          dcCtx.fillText(lbl, fToX(f), h - 4);
+        }
+
+        dcCtx.strokeStyle = accent;
+        dcCtx.lineWidth = 2.5;
+        dcCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const freq = Math.pow(10, fMin + t * (fMax - fMin));
+          const x = padX + t * gw;
+          const y = dbToY(dcProtectionDb(freq, dcMix));
+          if (i === 0) dcCtx.moveTo(x, y); else dcCtx.lineTo(x, y);
+        }
+        dcCtx.stroke();
+        dcCtx.restore();
+      }
+
+      // 1. Vector Scope
+      {
+        const { w, h, dpr } = resizeCanvas(vCanvas);
+        vCtx.save();
+        vCtx.scale(dpr, dpr);
+        vCtx.clearRect(0, 0, w, h);
+        const cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.42;
+
+        vCtx.strokeStyle = line;
+        vCtx.lineWidth = 1;
+        vCtx.beginPath();
+        vCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        vCtx.moveTo(cx - r, cy); vCtx.lineTo(cx + r, cy);
+        vCtx.moveTo(cx, cy - r); vCtx.lineTo(cx, cy + r);
+        vCtx.stroke();
+
+        const width = Number(widthSlider.value) / 100;
+        const invertR = phaseToggle.checked ? -1 : 1;
+        const xfeed = crossfeedToggle.checked ? 0.35 : 0;
+
+        vCtx.fillStyle = accent;
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          const mid = Math.sin(time * 2.1 + p.a) * p.amp;
+          const side = Math.cos(time * 2.7 + p.b) * p.amp * 0.72 * width;
+          let l = mid + side;
+          let ri = (mid - side) * invertR;
+          if (xfeed > 0) {
+            const nl = l * (1 - xfeed) + ri * xfeed;
+            const nr = ri * (1 - xfeed) + l * xfeed;
+            l = nl; ri = nr;
+          }
+          const x = cx + (l - ri) * 0.707 * r;
+          const y = cy - (l + ri) * 0.707 * r;
+          vCtx.globalAlpha = 0.28 + 0.55 * (i / particles.length);
+          vCtx.beginPath();
+          vCtx.arc(x, y, 2.1, 0, Math.PI * 2);
+          vCtx.fill();
+        }
+        vCtx.restore();
+      }
+
+      // 2. Room Correction
+      {
+        const goal = el("correct-toggle").checked ? 1 : 0;
+        corrMix += (goal - corrMix) * 0.12;
+        const { w, h, dpr } = resizeCanvas(rCanvas);
+        rCtx.save();
+        rCtx.scale(dpr, dpr);
+        rCtx.clearRect(0, 0, w, h);
+
+        const padX = 18, padY = 18, gw = w - padX * 2, gh = h - padY * 2;
+        const dbToY = (db) => padY + gh / 2 - (db / 12) * (gh / 2);
+
+        rCtx.strokeStyle = line;
+        rCtx.lineWidth = 1;
+        rCtx.beginPath();
+        for (const db of [-6, 0, 6]) {
+          const y = dbToY(db);
+          rCtx.moveTo(padX, y); rCtx.lineTo(w - padX, y);
+        }
+        rCtx.stroke();
+
+        rCtx.strokeStyle = muted;
+        rCtx.setLineDash([4, 4]);
+        rCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const x = padX + t * gw;
+          const y = dbToY(targetCurve(t, targetMode));
+          if (i === 0) rCtx.moveTo(x, y); else rCtx.lineTo(x, y);
+        }
+        rCtx.stroke();
+        rCtx.setLineDash([]);
+
+        rCtx.strokeStyle = line;
+        rCtx.lineWidth = 1.5;
+        rCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const x = padX + t * gw;
+          const y = dbToY(roomRaw(t));
+          if (i === 0) rCtx.moveTo(x, y); else rCtx.lineTo(x, y);
+        }
+        rCtx.stroke();
+
+        rCtx.strokeStyle = accent;
+        rCtx.lineWidth = 2.5;
+        rCtx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const raw = roomRaw(t);
+          const tgt = targetCurve(t, targetMode);
+          const residual = (raw - tgt) * (1 - 0.88 * corrMix) + 0.35 * Math.sin(t * 28 + time * 0.8) * (1 - corrMix * 0.6);
+          const x = padX + t * gw;
+          const y = dbToY(tgt + residual);
+          if (i === 0) rCtx.moveTo(x, y); else rCtx.lineTo(x, y);
+        }
+        rCtx.stroke();
+        rCtx.restore();
+      }
+
+      requestAnimationFrame(drawFrame);
+    }
+
+    applyLang(currentLang);
+    drawDesktop();
+    window.addEventListener("resize", () => { miniPos = null; drawDesktop(); });
+    requestAnimationFrame(drawFrame);
+  </script>
+</body>
+</html>

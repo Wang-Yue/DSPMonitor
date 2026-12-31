@@ -20,8 +20,11 @@ and convolution described in a JSON configuration.
 
 ### macOS
 
-Requires macOS 26 or later, Swift 6.2 or later, and a CoreAudio output
-device with at least two channels.
+Requires macOS 26 or later, and a CoreAudio output device with at least two
+channels.
+
+Download the [latest macOS build](https://github.com/Wang-Yue/CamillaDSP-Monitor/releases/download/latest/DSPMonitor-macos.zip),
+or build from source (requires Swift 6.2 or later):
 
 ```bash
 make            # builds DSPMonitor.app in the repository
@@ -31,6 +34,8 @@ make install    # copies it to /Applications
 
 Pick the output device in the app. The pipeline is edited in the app, so no
 config file is needed on macOS.
+
+![macOS device selection and CoreAudio tap](docs/screenshots/macos-devices.png)
 
 ### Linux
 
@@ -103,7 +108,12 @@ signal.
 ### Windows
 
 Runs on Windows 10 version 1803 or later, x64 or ARM64, and needs the
-Microsoft Visual C++ runtime for that architecture. Building needs Swift 6.2
+Microsoft Visual C++ runtime for that architecture.
+
+Download the latest prebuilt package for
+[Windows x64](https://github.com/Wang-Yue/CamillaDSP-Monitor/releases/download/latest/DSPMonitor-windows-x64.zip)
+or [Windows ARM64](https://github.com/Wang-Yue/CamillaDSP-Monitor/releases/download/latest/DSPMonitor-windows-arm64.zip),
+or build from source. Building needs Swift 6.2
 or later, the Visual Studio C++ tools, the Windows SDK and git, and for the
 control app CMake and Qt 6 for the same architecture (with Qt Multimedia).
 The build script fetches vcpkg and FFTW if needed, and finds Qt under
@@ -281,7 +291,7 @@ It builds every filter, so it also catches biquads above Nyquist and missing
 FIR files. It prints a line for each format. It exits with 0 if the config is
 valid at every format, and with 1 if any format fails.
 
-## macOS app features
+## GUI app features
 
 ### Stereo image
 - **Stereo width**: from mono to extra-wide, or swapped channels.
@@ -302,6 +312,8 @@ valid at every format, and with 1 if any format fails.
 - **Loudness compensation**: boosts bass and treble at low volume.
 - **De-emphasis**: for CDs mastered with pre-emphasis.
 - **DC protection**: a 7 Hz high-pass filter.
+
+![Visual EQ editor in the Qt control app](docs/screenshots/windows-eq-editor.png)
 
 ### Editable chain
 - **Stages**: add, remove, rename and reorder stages from the sidebar. A stage
@@ -342,6 +354,14 @@ valid at every format, and with 1 if any format fails.
 - **Mini player**: a compact floating window with volume, mute and levels,
   shown when the main window is minimized.
 
+![Real-time FFT spectrum analyzer in the Qt control app](docs/screenshots/windows-spectrum.png)
+
+![Dual analog VU meters on macOS](docs/screenshots/macos-vu-meter.png)
+
+![Stereo vector scope on macOS](docs/screenshots/macos-vector-scope.png)
+
+![Floating mini player on macOS](docs/screenshots/macos-mini-player.png)
+
 ## Development
 
 ```bash
@@ -362,8 +382,9 @@ one. Builds on GitHub Actions, which are the published ones, are not;
 per hardware thread (`JOBS=n` to change).
 
 `.github/workflows/ci.yml` builds and tests on macOS, Linux, Windows x64 and
-Windows ARM64, and checks the example config. Pushing a `v*` tag also
-publishes the macOS app and both Windows packages as a release.
+Windows ARM64, and checks the example config. Every push to `main` also
+publishes the macOS app and both Windows packages to the
+[latest](https://github.com/Wang-Yue/CamillaDSP-Monitor/releases/tag/latest) release.
 
 ### FFT backend
 

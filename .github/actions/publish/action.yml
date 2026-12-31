@@ -1,0 +1,20 @@
+name: Publish
+description: Puts a build on the "latest" release, replacing the previous one.
+inputs:
+  file:
+    description: The build archive. A pattern is allowed.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FILE: ${{ inputs.file }}
+      run: |
+        # Several jobs may try to create it at the same time.
+        gh release view latest > /dev/null 2>&1 ||
+          gh release create latest --prerelease --target "$GITHUB_SHA" --title "Latest build" \
+            --notes "Built from main for trying out. The newest file of each system is here." ||
+          gh release view latest > /dev/null
+        gh release upload latest $FILE --clobber

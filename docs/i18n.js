@@ -1,0 +1,698 @@
+export const REPO_URL = "https://github.com/Wang-Yue/CamillaDSP-Monitor";
+export const LATEST_RELEASE_URL = `${REPO_URL}/releases/tag/latest`;
+export const DOWNLOAD_URLS = {
+  macos: `${REPO_URL}/releases/download/latest/DSPMonitor-macos.zip`,
+  winX64: `${REPO_URL}/releases/download/latest/DSPMonitor-windows-x64.zip`,
+  winArm64: `${REPO_URL}/releases/download/latest/DSPMonitor-windows-arm64.zip`,
+  linux: `${REPO_URL}#linux`,
+};
+
+export const COPY = {
+  en: {
+    title: "DSPMonitor — Real-time system-wide audio DSP engine",
+    brand: "DSPMonitor",
+    navFeatures: "Features",
+    navDownloads: "Downloads",
+    navGithub: "GitHub",
+    heroTitle: "Pure sound, shaped in real time.",
+    heroLead:
+      "DSPMonitor is a real-time audio DSP engine written in Swift. It processes everything your computer plays on one output device—with an editable stage chain, parametric EQ, zero-latency convolution, room correction, and studio meters—across macOS, Linux, and Windows.",
+    heroPrimary: "Download Latest Build",
+    heroSecondary: "View on GitHub",
+    heroNote: "macOS 26+ Universal (CoreAudio Tap) · Windows 10/11 x64 & ARM64 (APO) · Linux (PipeWire)",
+    signalTitle: "SIGNAL PATH",
+    signalSteps: [
+      { label: "Platform Native Audio", detail: "CoreAudio, PipeWire, APO" },
+      { label: "Pipeline", detail: "Modular, editable stage chain" },
+      { label: "Output", detail: "Bit-exact device rate · Zero SRC" },
+    ],
+    chainTitle: "EDITABLE STAGE CHAIN",
+    chainShuffle: "Reorder",
+    chainHint: "Click any stage to bypass · Reorder freely without clicks",
+    chainStages: [
+      { name: "DC Protection", detail: "7 Hz HPF" },
+      { name: "Parametric EQ", detail: "13 biquad types" },
+      { name: "Convolution", detail: "Zero-latency FIR" },
+      { name: "Matrix Mixer", detail: "Multichannel route" },
+      { name: "Aux Fader", detail: "Smooth ramp" },
+    ],
+
+    pillarsTitle: "One engine, shaped to your room and ears.",
+    pillarsSub: "From capture to playback, every stage is live, modular, and visible in real time.",
+    chapters: {
+      eq: {
+        title: "Visual EQ & zero-latency convolution",
+        body: "Shape your sound on an interactive frequency response graph with draggable band handles, or import presets directly from EqualizerAPO and CSV.",
+        bullets: [
+          "13 biquad filter types & 2–64 band Graphic EQ (±40 dB)",
+          "Zero-latency partitioned FFT convolution (WAV, raw float/int, text)",
+          "CD de-emphasis & real-time FFT analyzer overlay",
+        ],
+        image: "screenshots/windows-eq-editor.png",
+        alt: "DSPMonitor Qt control app showing the interactive visual EQ editor with draggable handles and real-time analyzer overlay",
+      },
+      headphone: {
+        title: "Headphone EQ database",
+        body: "Pick your headphone model from the built-in AutoEq and Oratory1990 database. Each model starts with its own measured response and corrects smoothly to the Harman target curve.",
+        bullets: [
+          "Built-in AutoEq & Oratory1990 presets for hundreds of headphones",
+          "One-click EQ to bring any headphone to the Harman target",
+        ],
+        modelLabel: "Model",
+        models: [
+          { id: "hd650", name: "Sennheiser HD 650 (Oratory)" },
+          { id: "xm5", name: "Sony WH-1000XM5 (AutoEq)" },
+          { id: "airpods", name: "Apple AirPods Max (Oratory)" },
+        ],
+        applyLabel: "Apply EQ (Harman)",
+      },
+      loudness: {
+        title: "Loudness compensation",
+        body: "Human hearing loses sensitivity to bass and treble at quiet levels. Loudness compensation dynamically boosts lows and highs as you turn the fader down.",
+        bullets: [
+          "Follows the Main fader or any Aux fader in real time",
+          "Recomputes shelf coefficients in place without clicks",
+        ],
+        volumeLabel: "Volume",
+      },
+      dc: {
+        title: "DC protection",
+        body: "Protect your high-end speakers and headphones from DC offset and subsonic transients. A transparent 7 Hz high-pass filter removes dangerous ultra-low-frequency energy before it reaches your drivers.",
+        bullets: [
+          "Steep 7 Hz high-pass filter with zero audible impact above 20 Hz",
+          "Safeguards expensive speakers and headphones from DC offset and voice-coil damage",
+        ],
+        toggleLabel: "Enable 7 Hz DC Protection",
+      },
+      chain: {
+        title: "Editable chain, zero virtual cables",
+        body: "Capture directly via CoreAudio Process Tap on macOS, WirePlumber smart filter on Linux, or Endpoint APO on Windows. Your sample rate and channel count follow your DAC automatically.",
+        bullets: [
+          "Add, remove, rename, and reorder stages from the sidebar without clicks",
+          "Per-channel routing, Matrix Mixer, Split Width & Biquad Combo crossovers",
+          "Delay in ms, µs, s, samples, or mm with subsample Thiran precision",
+          "Main + 4 Aux faders with smooth ramps and system volume linking",
+        ],
+        image: "screenshots/macos-devices.png",
+        alt: "DSPMonitor macOS SwiftUI app showing output device selection, CoreAudio tap, and system volume linking",
+      },
+      stereo: {
+        title: "Interactive stereo imaging",
+        body: "Control the soundstage in real time—narrow to mono, widen past 100%, flip channel polarity, or engage crossfeed for natural headphone listening.",
+        bullets: [
+          "Stereo width from mono to extra-wide, or swapped L/R channels",
+          "Mid/Side encode and decode processing",
+          "Independent L, R, or dual-channel phase inversion",
+          "5-level headphone crossfeed",
+        ],
+        widthLabel: "Stereo Width",
+        phaseLabel: "Invert R Phase",
+        crossfeedLabel: "Crossfeed",
+      },
+      monitoring: {
+        title: "Studio meters & scopes",
+        body: "Inspect your signal before and after processing with calibrated meters, stereo phase scopes, and real-time FFT analysis.",
+        bullets: [
+          "Pre/post Peak & RMS meters and Vintage Amber Analog VU",
+          "Stereo Vector Scope (line & particle modes)",
+          "Real-time FFT Spectrum Analyzer & Spectroscope Waterfall",
+          "Visual Signal Chain topology graph",
+        ],
+        slides: [
+          { image: "screenshots/macos-vu-meter.png", alt: "DSPMonitor macOS app showing dual Vintage Amber analog VU meters", label: "Analog VU" },
+          { image: "screenshots/macos-vector-scope.png", alt: "DSPMonitor macOS app showing the stereo Vector Scope in particle mode", label: "Vector Scope" },
+          { image: "screenshots/windows-spectrum.png", alt: "DSPMonitor Qt control app showing the real-time FFT Spectrum Analyzer", label: "Spectrum Analyzer" },
+        ],
+      },
+      mini: {
+        title: "Floating mini player",
+        body: "Minimize the main window and keep a compact floating controller on your desktop—with live spectrum bars, main volume, mute, and quick scope toggles.",
+        image: "screenshots/macos-mini-player.png",
+        alt: "DSPMonitor macOS floating mini player window",
+        hint: "Drag the Mini Player around the desktop",
+      },
+      room: {
+        title: "Room correction & target curves",
+        body: "Measure your listening space with logarithmic sine sweeps, average multiple positions, and fit Auto PEQ or multi-rate FIR correction filters to your chosen target.",
+        bullets: [
+          "Log-sine sweep measurement with .frd/.txt microphone calibration",
+          "Magnitude, phase, impulse response, group delay & waterfall plots",
+          "Flat, B&K, and Harman target curves with Auto PEQ & 32 kHz+ FIR export",
+          "Subwoofer delay & crossover assist from mains-only and sub-only sweeps",
+        ],
+        targetLabel: "Target",
+        correctLabel: "Apply Correction",
+        targets: { flat: "Flat", bk: "B&K", harman: "Harman" },
+      },
+    },
+
+    downloadsTitle: "Download the latest build.",
+    downloadsBody:
+      "Every commit to main builds fresh binaries for macOS (Universal arm64 + x86_64) and Windows automatically. Linux builds from source with Swift 6.2, PipeWire, FFTW, and Qt 6.",
+    downloads: [
+      {
+        platform: "macOS (Universal)",
+        detail: "macOS 26+ · Apple Silicon & Intel · SwiftUI App",
+        btn: "DSPMonitor-macos.zip",
+        href: DOWNLOAD_URLS.macos,
+      },
+      {
+        platform: "Windows (x64)",
+        detail: "Windows 10/11 · Endpoint APO + Qt 6 Control App",
+        btn: "DSPMonitor-windows-x64.zip",
+        href: DOWNLOAD_URLS.winX64,
+      },
+      {
+        platform: "Windows (ARM64)",
+        detail: "Windows 11 ARM · Endpoint APO + Qt 6 Control App",
+        btn: "DSPMonitor-windows-arm64.zip",
+        href: DOWNLOAD_URLS.winArm64,
+      },
+      {
+        platform: "Linux",
+        detail: "PipeWire Smart Filter + Qt 6 Control App",
+        btn: "Build Instructions",
+        href: DOWNLOAD_URLS.linux,
+      },
+    ],
+    allReleases: "Browse latest release notes on GitHub →",
+    footerLeft: "DSPMonitor — Open-source real-time audio DSP engine written in Swift.",
+    footerRight: "MIT License",
+  },
+
+  "zh-Hans": {
+    title: "DSPMonitor — 跨平台实时音频 DSP 引擎",
+    brand: "DSPMonitor",
+    navFeatures: "功能介绍",
+    navDownloads: "下载安装",
+    navGithub: "GitHub",
+    heroTitle: "纯净之声，实时雕琢。",
+    heroLead:
+      "DSPMonitor 是使用 Swift 编写的跨平台实时音频 DSP 引擎。它接管输出设备上的全部系统音频，提供可自由编排的处理链、可视化参量均衡、零延迟卷积、房间声学校正与专业级电平表，原生支持 macOS、Linux 与 Windows。",
+    heroPrimary: "下载最新构建",
+    heroSecondary: "查看 GitHub 仓库",
+    heroNote: "macOS 26+ Universal (CoreAudio Tap) · Windows 10/11 x64 & ARM64 (APO) · Linux (PipeWire)",
+    signalTitle: "信号链路",
+    signalSteps: [
+      { label: "平台原生音频", detail: "CoreAudio, PipeWire, APO" },
+      { label: "处理管线", detail: "可自由增删重排的模块化处理链" },
+      { label: "输出", detail: "跟随设备采样率 · 零重采样" },
+    ],
+    chainTitle: "可编辑处理链",
+    chainShuffle: "调整顺序",
+    chainHint: "点击任意节点切换旁通 · 自由增删重排且无爆音",
+    chainStages: [
+      { name: "直流保护", detail: "7 Hz 高通" },
+      { name: "参量均衡", detail: "13 种双二阶" },
+      { name: "卷积引擎", detail: "零延迟 FIR" },
+      { name: "矩阵混音", detail: "多声道路由" },
+      { name: "辅助推子", detail: "平滑渐变" },
+    ],
+
+    pillarsTitle: "一套引擎，从声场到房间全面掌控。",
+    pillarsSub: "从捕获到回放，每个处理环节都支持实时编辑与即时可视化反馈。",
+    chapters: {
+      eq: {
+        title: "可视化 EQ 与零延迟卷积",
+        body: "通过可拖拽频点的交互式频响曲线精细调音，或直接导入 EqualizerAPO 与 CSV 预设。",
+        bullets: [
+          "13 种双二阶滤波器与 2–64 段图示均衡（±40 dB）",
+          "基于均匀分段 FFT 的零延迟多采样率卷积（WAV / raw / 文本）",
+          "CD 去加重与实时 FFT 频谱叠加",
+        ],
+        image: "screenshots/windows-eq-editor.png",
+        alt: "DSPMonitor Qt 控制端的可视化 EQ 编辑器，支持拖拽频点与实时频谱叠加",
+      },
+      headphone: {
+        title: "耳机 EQ 数据库（交互演示）",
+        body: "从内置 AutoEq 与 Oratory1990 数据库选择耳机型号。开启前显示耳机自身的原始频响曲线，开启 EQ 后平滑校正至 Harman 目标曲线。",
+        bullets: [
+          "内置 AutoEq 与 Oratory1990 数百款耳机预设",
+          "一键应用 EQ，将耳机频响校正至 Harman 目标曲线",
+        ],
+        modelLabel: "耳机型号",
+        models: [
+          { id: "hd650", name: "Sennheiser HD 650 (Oratory)" },
+          { id: "xm5", name: "Sony WH-1000XM5 (AutoEq)" },
+          { id: "airpods", name: "Apple AirPods Max (Oratory)" },
+        ],
+        applyLabel: "启用 EQ (Harman)",
+      },
+      loudness: {
+        title: "等响度补偿（交互演示）",
+        body: "人耳在低音量下对低频和高频的敏感度会下降。等响度补偿会随着推子音量降低，实时动态抬升低音与高音。",
+        bullets: [
+          "可实时跟随主推子或任意辅助推子音量",
+          "原位平滑更新滤波器系数，调节过程零爆音",
+        ],
+        volumeLabel: "当前音量",
+      },
+      dc: {
+        title: "直流保护（交互演示）",
+        body: "为昂贵的 Hi-Fi 音箱与高端耳机保驾护航。透明的 7 Hz 高通滤波器会在信号到达功放与换能器前，彻底滤除危险的直流偏置与次声波冲击。",
+        bullets: [
+          "7 Hz 陡峭高通滤波，20 Hz 以上听感完全透明",
+          "防止直流偏置导致昂贵音箱与耳机单元音圈过热或损坏",
+        ],
+        toggleLabel: "启用 7 Hz 直流保护",
+      },
+      chain: {
+        title: "可编辑处理链，无需虚拟声卡",
+        body: "macOS 通过 CoreAudio 进程监听捕获，Linux 挂载为 WirePlumber 智能滤镜，Windows 运行于端点 APO。采样率与声道数随 DAC 自动切换。",
+        bullets: [
+          "在侧边栏自由添加、删除、重命名与重排处理阶段，实时调节无爆音",
+          "每阶段独立选择声道、矩阵混音、Split Width 与 Biquad Combo 分频",
+          "支持 ms / µs / s / samples / mm 与亚采样精度延迟",
+          "主推子 + 4 组辅助推子，支持平滑渐变与系统音量联动",
+        ],
+        image: "screenshots/macos-devices.png",
+        alt: "DSPMonitor macOS 版设备选择界面，展示 CoreAudio Tap 与跟随系统音量设置",
+      },
+      stereo: {
+        title: "立体声声像控制（交互演示）",
+        body: "实时调整声场宽度，从单声道收窄到超宽声场，或通过交叉馈送获得更自然的耳机听感。",
+        bullets: [
+          "声场宽度：单声道至超宽声场，或左右声道互换",
+          "Mid / Side 编码与解码处理",
+          "左、右或双声道独立极性反转",
+          "5 档耳机交叉馈送（Crossfeed）",
+        ],
+        widthLabel: "声场宽度",
+        phaseLabel: "右声道反相",
+        crossfeedLabel: "耳机交叉馈送",
+      },
+      monitoring: {
+        title: "专业监听表头与示波器",
+        body: "全方位实时观测处理前后的音频信号，支持多种专业表头与实时频谱分析。",
+        bullets: [
+          "处理前后 Peak / RMS 电平表与复古琥珀色模拟 VU 表",
+          "立体声矢量示波器（线条 / 粒子模式）",
+          "实时 FFT 频谱分析仪与频谱瀑布图",
+          "可视化信号链拓扑图",
+        ],
+        slides: [
+          { image: "screenshots/macos-vu-meter.png", alt: "DSPMonitor macOS 版双声道复古琥珀色模拟 VU 表", label: "模拟 VU 表" },
+          { image: "screenshots/macos-vector-scope.png", alt: "DSPMonitor macOS 版粒子模式立体声矢量示波器", label: "矢量示波器" },
+          { image: "screenshots/windows-spectrum.png", alt: "DSPMonitor Qt 控制端的实时 FFT 频谱分析仪", label: "频谱分析仪" },
+        ],
+      },
+      mini: {
+        title: "浮动迷你播放器",
+        body: "最小化主窗口后，可在桌面保留精巧的浮动控制条——集成实时频谱、主音量、静音与快捷监测切换。",
+        image: "screenshots/macos-mini-player.png",
+        alt: "DSPMonitor macOS 版浮动迷你播放器",
+        hint: "在桌面区域内自由拖动迷你播放器",
+      },
+      room: {
+        title: "房间声学校正（交互演示）",
+        body: "使用对数正弦扫频测量房间响应、多听音位平均，并对照目标曲线自动拟合 PEQ 或生成多采样率 FIR 校正。",
+        bullets: [
+          "对数正弦扫频测量，支持 .frd / .txt 麦克风校准文件",
+          "幅频、相位、脉冲响应、群延迟与瀑布图分析",
+          "Flat / B&K / Harman 目标曲线，自动拟合 PEQ 与 32 kHz+ FIR 导出",
+          "基于主音箱与低音炮独立测量的延迟与分频辅助",
+        ],
+        targetLabel: "目标曲线",
+        correctLabel: "启用校正",
+        targets: { flat: "平直 (Flat)", bk: "B&K", harman: "Harman" },
+      },
+    },
+
+    downloadsTitle: "下载最新构建版本。",
+    downloadsBody:
+      "每次向 main 分支推送提交，CI 都会自动构建并更新 macOS（Universal 通用二进制）与 Windows 的最新包。Linux 版本可通过 Swift 6.2、PipeWire、FFTW 与 Qt 6 从源码编译安装。",
+    downloads: [
+      {
+        platform: "macOS (Universal)",
+        detail: "macOS 26+ · Apple Silicon & Intel · SwiftUI 原生应用",
+        btn: "DSPMonitor-macos.zip",
+        href: DOWNLOAD_URLS.macos,
+      },
+      {
+        platform: "Windows (x64)",
+        detail: "Windows 10/11 · 音频端点 APO + Qt 6 控制端",
+        btn: "DSPMonitor-windows-x64.zip",
+        href: DOWNLOAD_URLS.winX64,
+      },
+      {
+        platform: "Windows (ARM64)",
+        detail: "Windows 11 ARM · 音频端点 APO + Qt 6 控制端",
+        btn: "DSPMonitor-windows-arm64.zip",
+        href: DOWNLOAD_URLS.winArm64,
+      },
+      {
+        platform: "Linux",
+        detail: "PipeWire 智能滤镜 + Qt 6 控制端",
+        btn: "查看编译安装指南",
+        href: DOWNLOAD_URLS.linux,
+      },
+    ],
+    allReleases: "前往 GitHub 查看 latest 发布页面 →",
+    footerLeft: "DSPMonitor — 使用 Swift 构建的开源实时音频 DSP 引擎。",
+    footerRight: "MIT License",
+  },
+
+  "zh-Hant": {
+    title: "DSPMonitor — 跨平台即時音訊 DSP 引擎",
+    brand: "DSPMonitor",
+    navFeatures: "功能介紹",
+    navDownloads: "下載安裝",
+    navGithub: "GitHub",
+    heroTitle: "純淨之聲，即時雕琢。",
+    heroLead:
+      "DSPMonitor 是使用 Swift 編寫的跨平台即時音訊 DSP 引擎。它接管輸出裝置上的全部系統音訊，提供可自由編排的處理鏈、視覺化參量等化、零延遲卷積、房間聲學校正與專業級電平表，原生支援 macOS、Linux 與 Windows。",
+    heroPrimary: "下載最新建置",
+    heroSecondary: "查看 GitHub 倉庫",
+    heroNote: "macOS 26+ Universal (CoreAudio Tap) · Windows 10/11 x64 & ARM64 (APO) · Linux (PipeWire)",
+    signalTitle: "訊號鏈路",
+    signalSteps: [
+      { label: "平台原生音訊", detail: "CoreAudio, PipeWire, APO" },
+      { label: "處理管線", detail: "可自由增刪重排的模組化處理鏈" },
+      { label: "輸出", detail: "跟隨裝置取樣率 · 零重取樣" },
+    ],
+    chainTitle: "可編輯處理鏈",
+    chainShuffle: "調整順序",
+    chainHint: "點擊任意節點切換旁通 · 自由增刪重排且無爆音",
+    chainStages: [
+      { name: "直流保護", detail: "7 Hz 高通" },
+      { name: "參量等化", detail: "13 種雙二階" },
+      { name: "卷積引擎", detail: "零延遲 FIR" },
+      { name: "矩陣混音", detail: "多聲道路由" },
+      { name: "輔助推子", detail: "平滑漸變" },
+    ],
+
+    pillarsTitle: "一套引擎，從聲場到房間全面掌控。",
+    pillarsSub: "從擷取到回放，每個處理環節皆支援即時編輯與即時視覺化回饋。",
+    chapters: {
+      eq: {
+        title: "視覺化 EQ 與零延遲卷積",
+        body: "透過可拖曳頻點的互動式頻響曲線精細調音，或直接匯入 EqualizerAPO 與 CSV 預設。",
+        bullets: [
+          "13 種雙二階濾波器與 2–64 段圖示等化（±40 dB）",
+          "基於均勻分段 FFT 的零延遲多取樣率卷積（WAV / raw / 文字）",
+          "CD 去加重與即時 FFT 頻譜疊加",
+        ],
+        image: "screenshots/windows-eq-editor.png",
+        alt: "DSPMonitor Qt 控制端的視覺化 EQ 編輯器，支援拖曳頻點與即時頻譜疊加",
+      },
+      headphone: {
+        title: "耳機 EQ 資料庫（互動展示）",
+        body: "從內建 AutoEq 與 Oratory1990 資料庫選擇耳機型號。開啟前顯示耳機自身的原始頻響曲線，開啟 EQ 後平滑校正至 Harman 目標曲線。",
+        bullets: [
+          "內建 AutoEq 與 Oratory1990 數百款耳機預設",
+          "一鍵套用 EQ，將耳機頻響校正至 Harman 目標曲線",
+        ],
+        modelLabel: "耳機型號",
+        models: [
+          { id: "hd650", name: "Sennheiser HD 650 (Oratory)" },
+          { id: "xm5", name: "Sony WH-1000XM5 (AutoEq)" },
+          { id: "airpods", name: "Apple AirPods Max (Oratory)" },
+        ],
+        applyLabel: "啟用 EQ (Harman)",
+      },
+      loudness: {
+        title: "等響度補償（互動展示）",
+        body: "人耳在低音量下對低頻與高頻的敏感度會下降。等響度補償會隨著推子音量降低，即時動態抬升低音與高音。",
+        bullets: [
+          "可即時跟隨主推子或任意輔助推子音量",
+          "原位平滑更新濾波器係數，調節過程零爆音",
+        ],
+        volumeLabel: "目前音量",
+      },
+      dc: {
+        title: "直流保護（互動展示）",
+        body: "為昂貴的 Hi-Fi 喇叭與高階耳機提供安全防護。透明的 7 Hz 高通濾波器會在訊號到達擴大機與單體前，徹底濾除危險的直流偏置與次聲波衝擊。",
+        bullets: [
+          "7 Hz 陡峭高通濾波，20 Hz 以上聽感完全透明",
+          "防止直流偏置導致昂貴喇叭與耳機單體音圈受損",
+        ],
+        toggleLabel: "啟用 7 Hz 直流保護",
+      },
+      chain: {
+        title: "可編輯處理鏈，無需虛擬聲卡",
+        body: "macOS 透過 CoreAudio 程序監聽擷取，Linux 掛載為 WirePlumber 智慧濾鏡，Windows 運行於端點 APO。取樣率與聲道數隨 DAC 自動切換。",
+        bullets: [
+          "在側邊欄自由新增、刪除、重新命名與重排處理階段，即時調節無爆音",
+          "每階段獨立選擇聲道、矩陣混音、Split Width 與 Biquad Combo 分頻",
+          "支援 ms / µs / s / samples / mm 與亞取樣精度延遲",
+          "主推子 + 4 組輔助推子，支援平滑漸變與系統音量連動",
+        ],
+        image: "screenshots/macos-devices.png",
+        alt: "DSPMonitor macOS 版裝置選擇介面，展示 CoreAudio Tap 與跟隨系統音量設定",
+      },
+      stereo: {
+        title: "立體聲聲像控制（互動展示）",
+        body: "即時調整聲場寬度，從單聲道收窄到超寬聲場，或透過交叉饋送獲得更自然的耳機聽感。",
+        bullets: [
+          "聲場寬度：單聲道至超寬聲場，或左右聲道互換",
+          "Mid / Side 編碼與解碼處理",
+          "左、右或雙聲道獨立極性反轉",
+          "5 檔耳機交叉饋送（Crossfeed）",
+        ],
+        widthLabel: "聲場寬度",
+        phaseLabel: "右聲道反相",
+        crossfeedLabel: "耳機交叉饋送",
+      },
+      monitoring: {
+        title: "專業監聽錶頭與示波器",
+        body: "全方位即時觀測處理前後的音訊訊號，支援多種專業錶頭與即時頻譜分析。",
+        bullets: [
+          "處理前後 Peak / RMS 電平錶與復古琥珀色類比 VU 錶",
+          "立體聲向量示波器（線條 / 粒子模式）",
+          "即時 FFT 頻譜分析儀與頻譜瀑布圖",
+          "視覺化訊號鏈拓撲圖",
+        ],
+        slides: [
+          { image: "screenshots/macos-vu-meter.png", alt: "DSPMonitor macOS 版雙聲道復古琥珀色類比 VU 錶", label: "類比 VU 錶" },
+          { image: "screenshots/macos-vector-scope.png", alt: "DSPMonitor macOS 版粒子模式立體聲向量示波器", label: "向量示波器" },
+          { image: "screenshots/windows-spectrum.png", alt: "DSPMonitor Qt 控制端的即時 FFT 頻譜分析儀", label: "頻譜分析儀" },
+        ],
+      },
+      mini: {
+        title: "浮動迷你播放器",
+        body: "最小化主視窗後，可在桌面保留精巧的浮動控制列——整合即時頻譜、主音量、靜音與快捷監測切換。",
+        image: "screenshots/macos-mini-player.png",
+        alt: "DSPMonitor macOS 版浮動迷你播放器",
+        hint: "在桌面區域內自由拖動迷你播放器",
+      },
+      room: {
+        title: "房間聲學校正（互動展示）",
+        body: "使用對數正弦掃頻測量房間響應、多聽音位平均，並對照目標曲線自動擬合 PEQ 或生成多取樣率 FIR 校正。",
+        bullets: [
+          "對數正弦掃頻測量，支援 .frd / .txt 麥克風校準檔",
+          "幅頻、相位、脈衝響應、群延遲與瀑布圖分析",
+          "Flat / B&K / Harman 目標曲線，自動擬合 PEQ 與 32 kHz+ FIR 匯出",
+          "基於主喇叭與重低音獨立測量的延遲與分頻輔助",
+        ],
+        targetLabel: "目標曲線",
+        correctLabel: "啟用校正",
+        targets: { flat: "平直 (Flat)", bk: "B&K", harman: "Harman" },
+      },
+    },
+
+    downloadsTitle: "下載最新建置版本。",
+    downloadsBody:
+      "每次向 main 分支推送提交，CI 都會自動建置並更新 macOS（Universal 通用二進位）與 Windows 的最新套件。Linux 版本可透過 Swift 6.2、PipeWire、FFTW 與 Qt 6 從原始碼編譯安裝。",
+    downloads: [
+      {
+        platform: "macOS (Universal)",
+        detail: "macOS 26+ · Apple Silicon & Intel · SwiftUI 原生應用",
+        btn: "DSPMonitor-macos.zip",
+        href: DOWNLOAD_URLS.macos,
+      },
+      {
+        platform: "Windows (x64)",
+        detail: "Windows 10/11 · 音訊端點 APO + Qt 6 控制端",
+        btn: "DSPMonitor-windows-x64.zip",
+        href: DOWNLOAD_URLS.winX64,
+      },
+      {
+        platform: "Windows (ARM64)",
+        detail: "Windows 11 ARM · 音訊端點 APO + Qt 6 控制端",
+        btn: "DSPMonitor-windows-arm64.zip",
+        href: DOWNLOAD_URLS.winArm64,
+      },
+      {
+        platform: "Linux",
+        detail: "PipeWire 智慧濾鏡 + Qt 6 控制端",
+        btn: "查看編譯安裝指南",
+        href: DOWNLOAD_URLS.linux,
+      },
+    ],
+    allReleases: "前往 GitHub 查看 latest 發佈頁面 →",
+    footerLeft: "DSPMonitor — 使用 Swift 建構的開源即時音訊 DSP 引擎。",
+    footerRight: "MIT License",
+  },
+
+  ja: {
+    title: "DSPMonitor — リアルタイム・システムワイド オーディオ DSP エンジン",
+    brand: "DSPMonitor",
+    navFeatures: "機能",
+    navDownloads: "ダウンロード",
+    navGithub: "GitHub",
+    heroTitle: "純粋な音を、リアルタイムで自在に。",
+    heroLead:
+      "DSPMonitor は Swift で書かれたリアルタイム・オーディオ DSP エンジンです。macOS、Linux、Windows 上の出力デバイスへ送られるすべての音声を処理し、編集可能なステージチェーン、ビジュアル PEQ、ゼロレイテンシ畳み込み、ルーム補正、スタジオ品質のメーターを提供します。",
+    heroPrimary: "最新ビルドをダウンロード",
+    heroSecondary: "GitHub で見る",
+    heroNote: "macOS 26+ Universal (CoreAudio Tap) · Windows 10/11 x64 & ARM64 (APO) · Linux (PipeWire)",
+    signalTitle: "シグナルパス",
+    signalSteps: [
+      { label: "ネイティブオーディオ", detail: "CoreAudio, PipeWire, APO" },
+      { label: "パイプライン", detail: "自由に追加・並び替え可能な処理チェーン" },
+      { label: "出力", detail: "デバイスのレートに自動追従 · SRC なし" },
+    ],
+    chainTitle: "編集可能なステージチェーン",
+    chainShuffle: "並び替え",
+    chainHint: "クリックでバイパス切替 · 再生を止めずに自由な順序変更",
+    chainStages: [
+      { name: "DC 保護", detail: "7 Hz HPF" },
+      { name: "パラメトリック EQ", detail: "13種バイクアッド" },
+      { name: "畳み込み", detail: "ゼロレイテンシ FIR" },
+      { name: "マトリックスミキサー", detail: "マルチch" },
+      { name: "Aux フェーダー", detail: "滑らかなランプ" },
+    ],
+
+    pillarsTitle: "ひとつのエンジンで、音場から部屋まで自在に。",
+    pillarsSub: "キャプチャから再生まで、すべてのステージをリアルタイムに編集・可視化できます。",
+    chapters: {
+      eq: {
+        title: "ビジュアル EQ とゼロレイテンシ畳み込み",
+        body: "ドラッグ可能なバンドハンドルを備えた周波数特性グラフで直感的に調整。EqualizerAPO や CSV プリセットの読み込みにも対応しています。",
+        bullets: [
+          "13種類のバイクアッドフィルタ & 2〜64バンド グラフィック EQ（±40 dB）",
+          "ゼロレイテンシ分割 FFT 畳み込み（WAV / raw / テキスト）",
+          "ディエンファシス & リアルタイム FFT アナライザ表示",
+        ],
+        image: "screenshots/windows-eq-editor.png",
+        alt: "リアルタイムアナライザ付きのビジュアル EQ エディタ画面（Qt 6 コントロールアプリ）",
+      },
+      headphone: {
+        title: "ヘッドホン EQ データベース（インタラクティブ）",
+        body: "内蔵の AutoEq / Oratory1990 データベースから機種を選択。EQ オフ時はその機種固有の周波数特性を、オンにすると Harman ターゲットカーブへ補正された特性を表示します。",
+        bullets: [
+          "AutoEq & Oratory1990 の豊富なヘッドホンプリセットを内蔵",
+          "ワンクリックで Harman ターゲットカーブへ補正",
+        ],
+        modelLabel: "機種",
+        models: [
+          { id: "hd650", name: "Sennheiser HD 650 (Oratory)" },
+          { id: "xm5", name: "Sony WH-1000XM5 (AutoEq)" },
+          { id: "airpods", name: "Apple AirPods Max (Oratory)" },
+        ],
+        applyLabel: "EQ を適用 (Harman)",
+      },
+      loudness: {
+        title: "ラウドネス補正（インタラクティブ）",
+        body: "小音量では低音と高音が聞こえにくくなります。ラウドネス補正はフェーダーの音量低下に合わせて低域と高域をリアルタイムに持ち上げます。",
+        bullets: [
+          "Main フェーダーまたは任意の Aux フェーダーに連動",
+          "フィルタ係数をクリックレスでその場更新",
+        ],
+        volumeLabel: "音量",
+      },
+      dc: {
+        title: "DC 保護（インタラクティブ）",
+        body: "大切な高級スピーカーやヘッドホンを DC オフセットや超低周波トランジェントから守ります。7 Hz ハイパスフィルタが 20 Hz 以上の音質に影響を与えず危険な直流成分を遮断します。",
+        bullets: [
+          "20 Hz 以上には影響を与えない急峻な 7 Hz ハイパス特性",
+          "高価なスピーカーやヘッドホンのボイスコイル損傷を防止",
+        ],
+        toggleLabel: "7 Hz DC 保護を有効化",
+      },
+      chain: {
+        title: "編集可能チェーン、仮想デバイス不要",
+        body: "macOS では CoreAudio プロセスタップ、Linux では WirePlumber スマートフィルタ、Windows ではエンドポイント APO として動作。サンプルレートとチャンネル数は DAC に自動追従します。",
+        bullets: [
+          "サイドバーからステージを追加・削除・名前変更・並び替え（クリックレス更新）",
+          "チャンネルごとの適用、マトリックスミキサー、Split Width、Biquad Combo",
+          "ms / µs / s / samples / mm 指定・サブサンプル精度のディレイ",
+          "Main + 4 Aux フェーダー、滑らかなランプ、システム音量連動",
+        ],
+        image: "screenshots/macos-devices.png",
+        alt: "macOS 版 DSPMonitor のデバイス選択および CoreAudio Tap 設定画面",
+      },
+      stereo: {
+        title: "ステレオイメージ（インタラクティブ）",
+        body: "モノラルからエクストラワイドまで音場幅をリアルタイムに調整し、位相反転やヘッドホン向けクロスフィードの効果を即座に確認できます。",
+        bullets: [
+          "モノラル〜エクストラワイドの音場幅調整、左右チャンネル入替",
+          "Mid / Side エンコード・デコード処理",
+          "L / R / 両チャンネルの独立した位相反転",
+          "5段階ヘッドホン・クロスフィード",
+        ],
+        widthLabel: "ステレオ幅",
+        phaseLabel: "R 位相反転",
+        crossfeedLabel: "クロスフィード",
+      },
+      monitoring: {
+        title: "スタジオメーターとスコープ",
+        body: "処理前後の信号をリアルタイムで精密に監視。各種メーター、ベクトルスコープ、FFT スペクトル解析を切り替えて確認できます。",
+        bullets: [
+          "処理前後の Peak / RMS メーター & アナログ VU メーター",
+          "ステレオ・ベクトルスコープ（ライン / パーティクル）",
+          "リアルタイム FFT スペクトラムアナライザ & ウォーターフォール",
+          "シグナルチェーン表示",
+        ],
+        slides: [
+          { image: "screenshots/macos-vu-meter.png", alt: "macOS 版 DSPMonitor のデュアル・アナログ VU メーター（Vintage Amber）", label: "アナログ VU" },
+          { image: "screenshots/macos-vector-scope.png", alt: "macOS 版 DSPMonitor のパーティクル表示ベクトルスコープ", label: "ベクトルスコープ" },
+          { image: "screenshots/windows-spectrum.png", alt: "Qt 6 コントロールアプリのリアルタイム FFT スペクトラムアナライザ", label: "スペクトラム" },
+        ],
+      },
+      mini: {
+        title: "フローティング・ミニプレーヤー",
+        body: "メインウィンドウを最小化すると、ライブスペクトル・音量・ミュート・クイックスコープ切替を備えたコンパクトなミニプレーヤーをデスクトップ上に表示できます。",
+        image: "screenshots/macos-mini-player.png",
+        alt: "macOS 版 DSPMonitor のフローティング・ミニプレーヤー",
+        hint: "デスクトップ上でミニプレーヤーをドラッグして移動できます",
+      },
+      room: {
+        title: "ルーム補正とターゲットカーブ（インタラクティブ）",
+        body: "対数サインスイープで部屋の音響を測定し、複数ポイントの平均化とターゲットカーブへの Auto PEQ / マルチレート FIR 補正を生成します。",
+        bullets: [
+          ".frd / .txt マイク校正ファイル対応の対数サインスイープ測定",
+          "振幅・位相・インパルス応答・群遅延・ウォーターフォール表示",
+          "Flat / B&K / Harman ターゲットカーブ、Auto PEQ & 32 kHz+ FIR 書き出し",
+          "メイン・サブ単体測定からのサブウーファー ディレイ＆クロスオーバー支援",
+        ],
+        targetLabel: "ターゲット",
+        correctLabel: "補正を適用",
+        targets: { flat: "Flat", bk: "B&K", harman: "Harman" },
+      },
+    },
+
+    downloadsTitle: "最新ビルドをダウンロード。",
+    downloadsBody:
+      "main ブランチへのプッシュごとに、macOS（Universal arm64 + x86_64）と Windows 向けの最新バイナリが自動でビルド・公開されます。Linux 版は Swift 6.2、PipeWire、FFTW、Qt 6 を使ってソースからビルドできます。",
+    downloads: [
+      {
+        platform: "macOS (Universal)",
+        detail: "macOS 26+ · Apple Silicon & Intel · SwiftUI アプリ",
+        btn: "DSPMonitor-macos.zip",
+        href: DOWNLOAD_URLS.macos,
+      },
+      {
+        platform: "Windows (x64)",
+        detail: "Windows 10/11 · エンドポイント APO + Qt 6 アプリ",
+        btn: "DSPMonitor-windows-x64.zip",
+        href: DOWNLOAD_URLS.winX64,
+      },
+      {
+        platform: "Windows (ARM64)",
+        detail: "Windows 11 ARM · エンドポイント APO + Qt 6 アプリ",
+        btn: "DSPMonitor-windows-arm64.zip",
+        href: DOWNLOAD_URLS.winArm64,
+      },
+      {
+        platform: "Linux",
+        detail: "PipeWire スマートフィルタ + Qt 6 アプリ",
+        btn: "ビルド手順を見る",
+        href: DOWNLOAD_URLS.linux,
+      },
+    ],
+    allReleases: "GitHub で latest リリースを見る →",
+    footerLeft: "DSPMonitor — Swift で書かれたオープンソースのリアルタイム・オーディオ DSP エンジン。",
+    footerRight: "MIT License",
+  },
+};
